@@ -6,9 +6,15 @@ namespace App\Http\Controllers\Api\Telegram;
 
 use App\Application\Telegram\Ai\AiOverview;
 use App\Http\Controllers\Api\Telegram\Concerns\ChecksReportToken;
+use App\Enums\Drivers\TelegramDriverCheckStatus;
 use App\Http\Controllers\Controller;
+use App\Application\Telegram\Services\OwnerTakeover;
+use App\Models\Telegram\OperationUser;
+use App\Models\Driver\TelegramDriverCheck;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * The AI on prod, for the developer: GET /api/telegram/report/ai with the
@@ -35,6 +41,93 @@ final class AiReportController extends Controller
             'counts' => $overview->counts(now()->subDays($days - 1)->startOfDay()),
             'spend_period' => $overview->spendSince(now()->subDays($days - 1)->startOfDay()),
             'calls' => $calls > 0 ? $overview->calls(is_string($area) ? $area : null, null, $calls) : [],
+            'driver_checks' => $this->driverChecks(),
+            'people' => $this->people(),
         ], 200, [], JSON_UNESCAPED_UNICODE);
+    }
+
+    /**
+     * The people of the penalties and the answers as the AI sees them:
+     * whether they have a profile, and those the owner is talking with
+     * himself now (OwnerTakeover) - nothing automatic writes to them. No
+     * phones, no profile texts.
+     *
+     * @return array<string, mixed>
+     */
+    private function people(): array
+    {
+        try {
+            $minutes = app(OwnerTakeover::class)->minutes();
+
+            return [
+                'owner_quiet_minutes' => $minutes,
+                'owner_talking' => OperationUser::query()
+                    ->where('owner_wrote_at', '>=', now()->subMinutes(max(1, $minutes)))
+                    ->orderByDesc('owner_wrote_at')
+                    ->limit(50)
+                    ->get(['id', 'name', 'role', 'owner_wrote_at'])
+                    ->map(fn (OperationUser $person) => [
+                        'id' => $person->id,
+                        'name' => $person->name,
+                        'role' => $person->roleOrDefault(),
+                        'owner_wrote_at' => $person->owner_wrote_at?->toIso8601String(),
+                    ])
+                    ->all(),
+                'with_profile' => OperationUser::query()->whereNotNull('ai_profile')->where('ai_profile', '!=', '')->count(),
+                'active' => OperationUser::query()->where('is_active', true)->count(),
+            ];
+        } catch (Throwable $e) {
+            return ['error' => $e->getMessage()];
+        }
+    }
+
+    /**
+     * The driver checks around the AI: how many wait (pending / processing,
+     * and since when), the jobs of the telegram queue, the latest checks
+     * with the AI's part. No phones.
+     *
+     * @return array<string, mixed>
+     */
+    private function driverChecks(): array
+    {
+        try {
+            $waiting = TelegramDriverCheck::query()
+                ->whereIn('status', [TelegramDriverCheckStatus::Pending->value, TelegramDriverCheckStatus::Processing->value])
+                ->where('created_at', '>=', now()->subDays(2))
+                ->selectRaw('status, COUNT(*) as total, MIN(updated_at) as oldest')
+                ->groupBy('status')
+                ->get()
+                ->map(fn ($row) => ['status' => $row->status instanceof TelegramDriverCheckStatus ? $row->status->value : $row->status, 'total' => (int) $row->total, 'oldest' => $row->oldest])
+                ->all();
+
+            $latest = TelegramDriverCheck::query()
+                ->latest('id')
+                ->limit(15)
+                ->get()
+                ->map(fn (TelegramDriverCheck $check) => [
+                    'id' => $check->id,
+                    'status' => $check->status?->value,
+                    'created_at' => $check->created_at?->toIso8601String(),
+                    'checked_at' => $check->checked_at?->toIso8601String(),
+                    'reported_at' => $check->reported_at?->toIso8601String(),
+                    'resolver_result' => data_get($check->telegram_raw, 'resolver_result'),
+                    'from_cache' => data_get($check->telegram_raw, 'resolved_from_cache'),
+                    'code_score' => data_get($check->telegram_raw, 'name_match.score'),
+                    'ai' => data_get($check->telegram_raw, 'name_match.ai'),
+                    'error' => $check->error_message ? mb_substr($check->error_message, 0, 200) : null,
+                ])
+                ->all();
+
+            $jobs = DB::table('jobs')
+                ->selectRaw('queue, COUNT(*) as total, MIN(created_at) as oldest')
+                ->groupBy('queue')
+                ->get()
+                ->map(fn ($row) => ['queue' => $row->queue, 'total' => (int) $row->total, 'oldest' => $row->oldest ? date(DATE_ATOM, (int) $row->oldest) : null])
+                ->all();
+
+            return ['waiting' => $waiting, 'jobs' => $jobs, 'latest' => $latest];
+        } catch (Throwable $e) {
+            return ['error' => $e->getMessage()];
+        }
     }
 }

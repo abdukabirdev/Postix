@@ -78,6 +78,11 @@ class OperatorStoreRequest extends FormRequest
             'address' => ['nullable', 'array'],
             'address.uz' => ['nullable', 'string', 'max:60'],
             'address.ru' => ['nullable', 'string', 'max:60'],
+
+            /*
+             * How Shohruh talks with the person, for the AI's prompt.
+             */
+            'ai_profile' => ['nullable', 'string', 'max:2000'],
         ];
     }
 

@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Actions;
 
+use App\Application\Telegram\Ai\AiPenaltyWriter;
 use App\Application\Telegram\Services\AutoReplyDelivery;
 use App\Application\Telegram\Services\ClientCheckEscalation;
 use App\Application\Telegram\Services\DutyOwners;
+use App\Application\Telegram\Services\OwnMessages;
+use App\Application\Telegram\Services\OwnerTakeover;
 use App\Application\Telegram\Services\PersonalAnswers;
 use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramClientCheck;
@@ -43,6 +46,7 @@ final class PingSilentByName
         private readonly ClientCheckEscalation $escalation,
         private readonly AutoReplyDelivery $delivery,
         private readonly PersonalAnswers $personal,
+        private readonly AiPenaltyWriter $ai,
     ) {
     }
 
@@ -104,7 +108,8 @@ final class PingSilentByName
         $wrote = $person->last_private_message_at !== null && $check->sent_at !== null
             && $person->last_private_message_at->greaterThanOrEqualTo($check->sent_at);
 
-        if ($wrote || ! $person->allows('nudge_enabled')) {
+        /* The owner talks with them himself: not for this penalty either. */
+        if ($wrote || ! $person->allows('nudge_enabled') || app(OwnerTakeover::class)->active($person)) {
             $check->update(['pinged_at' => now()]);
 
             return;
@@ -140,15 +145,35 @@ final class PingSilentByName
         $check->update(['pinged_at' => now()]);
 
         $peer = (string) $check->peer;
+        $peer = preg_match('/^-?\d+$/', $peer) === 1 ? (int) $peer : $peer;
+
+        /*
+         * The AI's call instead (AiPenaltyWriter), by the same address.
+         */
+        $address = $person->addressFor($language);
+
+        $draft = $address !== null
+            ? $this->ai->draft($telegram, $peer, 'ping', $person, $check, [], [
+                'Он не отвечает на напоминание уже ' . (int) $check->sent_at?->diffInMinutes(now(), true) . ' мин. Позови его: «' . $address . '» — одно-два слова, можно со знаком вопроса.',
+            ])
+            : null;
 
         try {
-            $text = $this->delivery->send(
-                $telegram,
-                preg_match('/^-?\d+$/', $peer) === 1 ? (int) $peer : $peer,
-                ['language' => $language, 'items' => $names],
-                $check,
-                $person,
-            );
+            if ($draft !== null && $draft->usable()) {
+                OwnMessages::mark($peer);
+
+                $telegram->messages->sendMessage([
+                    'peer' => $peer,
+                    'message' => $draft->text,
+                    'no_webpage' => true,
+                ]);
+
+                $text = (string) $draft->text;
+                $draft->used();
+            } else {
+                $text = $this->delivery->send($telegram, $peer, ['language' => $language, 'items' => $names], $check, $person);
+                $draft?->free($text);
+            }
         } catch (Throwable $e) {
             Log::warning('Client check call by name was not sent', [
                 'check_id' => $check->id,

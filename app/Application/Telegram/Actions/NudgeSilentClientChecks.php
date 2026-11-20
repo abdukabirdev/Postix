@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Actions;
 
+use App\Application\Telegram\Ai\AiPenaltyWriter;
 use App\Application\Telegram\Services\AutoReplyDelivery;
 use App\Application\Telegram\Services\AutoReplyRules;
 use App\Application\Telegram\Services\AutoReplyStore;
 use App\Application\Telegram\Services\ClientCheckEscalation;
 use App\Application\Telegram\Services\ClientCheckRules;
 use App\Application\Telegram\Services\DutyOwners;
+use App\Application\Telegram\Services\OwnMessages;
+use App\Application\Telegram\Services\OwnerTakeover;
 use App\Application\Telegram\Services\PersonalAnswers;
 use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramClientCheck;
@@ -71,6 +74,7 @@ final class NudgeSilentClientChecks
         private readonly ClientCheckEscalation $escalation,
         private readonly AutoReplyDelivery $delivery,
         private readonly PersonalAnswers $personal,
+        private readonly AiPenaltyWriter $ai,
     ) {
     }
 
@@ -123,7 +127,14 @@ final class NudgeSilentClientChecks
                 continue;
             }
 
-            if ($this->ignored($person, $check) < $rules->silence['after_penalties']) {
+            /* The owner is talking with them himself. */
+            if (app(OwnerTakeover::class)->active($person)) {
+                continue;
+            }
+
+            $ignored = $this->ignored($person, $check);
+
+            if ($ignored < $rules->silence['after_penalties']) {
                 continue;
             }
 
@@ -136,7 +147,7 @@ final class NudgeSilentClientChecks
              * seen, and not later than GRACE_MINUTES past that.
              */
             if ($check->seen_at->between($due->copy()->subMinutes(self::GRACE_MINUTES), $due)) {
-                $this->nudge($telegram, $check, $person, $rules);
+                $this->nudge($telegram, $check, $person, $rules, $ignored);
             }
         }
     }
@@ -209,6 +220,7 @@ final class NudgeSilentClientChecks
         TelegramClientCheck $check,
         OperationUser $person,
         AutoReplyRules $rules,
+        int $ignored = 0,
     ): void {
         /*
          * Set first: whatever happens below, this penalty is not nudged
@@ -235,15 +247,36 @@ final class NudgeSilentClientChecks
         }
 
         $peer = (string) $check->peer;
+        $peer = preg_match('/^-?\d+$/', $peer) === 1 ? (int) $peer : $peer;
+
+        /*
+         * Picked here: a text may be the AI's instead (AiPenaltyWriter), a
+         * voice or a GIF goes as it is.
+         */
+        $item = $choices['items'][array_rand($choices['items'])];
+
+        $draft = $item['type'] === PersonalAnswers::TYPE_TEXT
+            ? $this->ai->draft($telegram, $peer, 'nudge', $person, $check, [], [
+                'Он прочитал наши сообщения и молчит: ' . max(1, $ignored) . ' напоминаний подряд без ответа.',
+            ])
+            : null;
 
         try {
-            $text = $this->delivery->send(
-                $telegram,
-                preg_match('/^-?\d+$/', $peer) === 1 ? (int) $peer : $peer,
-                $choices,
-                $check,
-                $person,
-            );
+            if ($draft !== null && $draft->usable()) {
+                OwnMessages::mark($peer);
+
+                $telegram->messages->sendMessage([
+                    'peer' => $peer,
+                    'message' => $draft->text,
+                    'no_webpage' => true,
+                ]);
+
+                $text = (string) $draft->text;
+                $draft->used();
+            } else {
+                $text = $this->delivery->send($telegram, $peer, [...$choices, 'items' => [$item]], $check, $person);
+                $draft?->free($text);
+            }
         } catch (Throwable $e) {
             Log::warning(
                 'Client check nudge was not sent',

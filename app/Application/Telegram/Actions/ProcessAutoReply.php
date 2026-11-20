@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Actions;
 
+use App\Application\Telegram\Ai\AiDraft;
+use App\Application\Telegram\Ai\AiReplier;
 use App\Application\Telegram\Services\AutoReplyDelivery;
 use App\Application\Telegram\Services\AutoReplyMatcher;
 use App\Application\Telegram\Services\AutoReplyRules;
 use App\Application\Telegram\Services\AutoReplyStore;
 use App\Application\Telegram\Services\ClientCheckRules;
 use App\Application\Telegram\Services\DutyOwners;
+use App\Application\Telegram\Services\OwnMessages;
+use App\Application\Telegram\Services\OwnerTakeover;
 use App\Application\Telegram\Services\PenaltyAgent;
 use App\Application\Telegram\Services\PenaltyOpening;
 use App\Application\Telegram\Services\PersonalAnswers;
@@ -52,6 +56,7 @@ final class ProcessAutoReply
         private readonly AutoReplyDelivery $delivery,
         private readonly PersonalAnswers $personal,
         private readonly PenaltyAgent $agent,
+        private readonly AiReplier $replier,
     ) {
     }
 
@@ -161,6 +166,67 @@ final class ProcessAutoReply
             ],
         );
 
+        /*
+         * The owner is talking with them himself (OwnerTakeover): nothing
+         * automatic answers there. The penalty has the reply on it already.
+         */
+        if (app(OwnerTakeover::class)->active($person)) {
+            return $this->skipped($reaction, 'owner_is_writing', $senderId);
+        }
+
+        /*
+         * The AI reads the message and decides - reply, react or leave it
+         * unread for Shohruh (AiReplier). A reaction of theirs, a muted
+         * card or "only after a penalty" stay with the free rules. In
+         * shadow mode, and when the AI fails, the free rules answer as
+         * before, and the journal keeps both.
+         */
+        $draft = $reaction === null
+            && $person->allows('auto_replies_enabled')
+            && ($open || ! $rules->onlyAfterPenalty)
+            ? $this->replier->decide(
+                $telegram,
+                $senderId,
+                $person,
+                $text,
+                $open ? $check : null,
+                Cache::has($this->greetedKey($person)),
+                $open && ! $this->agent->mayAnswer($check, $person),
+            )
+            : null;
+
+        if ($draft !== null && $draft->usable()) {
+            return $this->answerByAi($telegram, $draft, $person, $senderId, $messageId, $open ? $check : null, $greeting !== null);
+        }
+
+        $answer = $this->freeAnswer($telegram, $senderId, $messageId, $text, $reaction, $rules, $person, $check, $open, $greeting, $kind, $needsPerson, $greet);
+
+        $draft?->free($answer);
+
+        return $answer;
+    }
+
+    /**
+     * The free rules' answer: the kind's phrase, GIF or voice, the
+     * greeting back, or nothing.
+     *
+     * @param array{index: int, alone: bool, rest: string}|null $greeting
+     */
+    private function freeAnswer(
+        SimpleEventHandler $telegram,
+        int $senderId,
+        int $messageId,
+        string $text,
+        ?bool $reaction,
+        AutoReplyRules $rules,
+        OperationUser $person,
+        ?TelegramClientCheck $check,
+        bool $open,
+        ?array $greeting,
+        ?int $kind,
+        bool $needsPerson,
+        bool $greet,
+    ): ?string {
         /*
          * Something long is a conversation, not an "ok": left to the person
          * in charge, whatever kind a word in it happens to match. The
@@ -324,6 +390,105 @@ final class ProcessAutoReply
                 'reply_answered_at' => now(),
             ]);
         }
+
+        return $answer;
+    }
+
+    /**
+     * The AI's decision carried out: its words under their message, its
+     * reaction on it, or nothing at all - the message stays unread for
+     * Shohruh (nothing here ever marks a chat read).
+     */
+    private function answerByAi(
+        SimpleEventHandler $telegram,
+        AiDraft $draft,
+        OperationUser $person,
+        int $senderId,
+        int $messageId,
+        ?TelegramClientCheck $penalty,
+        bool $theyGreeted,
+    ): ?string {
+        $action = (string) ($draft->data['action'] ?? 'leave');
+
+        $penalty?->update(['reply_kind' => 'ИИ: ' . $action]);
+
+        Log::info('Auto reply: the AI decided', [
+            'operation_user_id' => $person->id,
+            'action' => $action,
+            'reason' => $draft->data['reason'] ?? null,
+        ]);
+
+        if ($action === 'leave') {
+            $draft->used();
+
+            return null;
+        }
+
+        if (! Cache::add($this->pendingKey($person), true, now()->addMinute())) {
+            return $this->skipped(null, 'another_answer_on_its_way', $senderId);
+        }
+
+        $answer = (string) $draft->text;
+
+        try {
+            if ($action === 'react') {
+                /* A moment, as a person takes - no "typing…" for a reaction. */
+                $min = max(0.0, (float) config('auto_replies.reply_delay.min', 0));
+                $max = max($min, (float) config('auto_replies.reply_delay.max', $min));
+
+                if ($max > 0) {
+                    delay($min + (mt_rand() / mt_getrandmax()) * ($max - $min));
+                }
+
+                $telegram->messages->sendReaction([
+                    'peer' => $senderId,
+                    'msg_id' => $messageId,
+                    'reaction' => [['_' => 'reactionEmoji', 'emoticon' => $answer]],
+                ]);
+            } else {
+                $this->wait($telegram, $senderId, 'text');
+
+                OwnMessages::mark($senderId);
+
+                $telegram->messages->sendMessage([
+                    'peer' => $senderId,
+                    'message' => $answer,
+                    'no_webpage' => true,
+                    'reply_to' => [
+                        '_' => 'inputReplyToMessage',
+                        'reply_to_msg_id' => $messageId,
+                    ],
+                ]);
+            }
+        } catch (Throwable $e) {
+            /*
+             * Left unanswered: their next message gets another go.
+             */
+            Log::warning('Auto reply of the AI was not sent', [
+                'operation_user_id' => $person->id,
+                'action' => $action,
+                'error' => $e->getMessage(),
+            ]);
+
+            return null;
+        } finally {
+            Cache::forget($this->pendingKey($person));
+        }
+
+        $draft->used();
+
+        /*
+         * Their greeting is answered (or liked): not greeted again today,
+         * by the opening neither.
+         */
+        if ($theyGreeted) {
+            Cache::put($this->greetedKey($person), true, now()->endOfDay());
+        }
+
+        $penalty?->update([
+            'reply_answer' => $answer,
+            'reply_answered_at' => now(),
+        ]);
 
         return $answer;
     }

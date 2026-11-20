@@ -83,6 +83,8 @@ function operatorsPage(config) {
         respectful: false,
         /* How to call them, per language: "Ali aka", "jigar". */
         address: { uz: '', ru: '' },
+        /* How Shohruh talks with them, for the AI (OperationUser::ai_profile). */
+        ai_profile: '',
         switches: allOn(),
         deletable: false,
     });
@@ -269,6 +271,7 @@ function operatorsPage(config) {
                 language: row.language || '',
                 respectful: !!row.respectful,
                 address: { uz: row.address?.uz || '', ru: row.address?.ru || '' },
+                ai_profile: row.ai_profile || '',
                 switches: { ...allOn(), ...(row.switches || {}) },
                 deletable: !!row.deletable,
             };
@@ -358,6 +361,7 @@ function operatorsPage(config) {
                             uz: this.form.address.uz.trim() || null,
                             ru: this.form.address.ru.trim() || null,
                         },
+                        ai_profile: this.form.ai_profile.trim() || null,
                         ...this.form.switches,
                     }),
                 });

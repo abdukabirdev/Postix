@@ -217,6 +217,9 @@ return [
             'language_hint' => 'The language penalty comments are written in.',
             'respectful' => 'Respectful',
             'respectful_hint' => 'For people who are older: penalty comments come in the polite version.',
+            'ai_profile' => 'Profile for the AI',
+            'ai_profile_placeholder' => 'Uzbek, «Ali aka», on «sen», short, jokes now and then',
+            'ai_profile_hint' => 'How Shohruh talks with this person: language, ty/vy, address, length, tone. The AI reads it before writing to them.',
             'address' => 'How to call them (:language)',
             'address_short' => 'How to call them',
             'address_hint' => '"Ali aka" for someone older, "jigar" for a close friend, "uka" for someone younger. Goes into the texts as {address}; left empty, it is left out.',
@@ -392,6 +395,7 @@ return [
             'level_off' => 'This role gets nothing at this level',
             'forward_only' => 'Forward only: no comment at this level',
             'quiet' => 'Forward only: this time without "this one too"',
+            'owner_talking' => 'Forward only: the owner was talking with the person himself',
         ],
         'levels' => [
             '0' => 'Calm',

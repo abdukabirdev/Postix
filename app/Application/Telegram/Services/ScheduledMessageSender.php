@@ -238,6 +238,8 @@ final class ScheduledMessageSender
     public function deliver(SimpleEventHandler $telegram, int|string $peer, string $text): ?string
     {
         try {
+            OwnMessages::mark($peer);
+
             $telegram->messages->sendMessage([
                 'peer' => $peer,
                 'message' => $text,

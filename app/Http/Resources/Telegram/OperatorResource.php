@@ -37,6 +37,11 @@ final class OperatorResource extends JsonResource
              */
             'address' => (object) ($this->address ?? []),
 
+            /*
+             * How Shohruh talks with them, for the AI; null when nobody wrote it.
+             */
+            'ai_profile' => $this->ai_profile,
+
             'telegram_username' => $this->telegramUsername(),
 
             'telegram_id' => $this->telegram_id,

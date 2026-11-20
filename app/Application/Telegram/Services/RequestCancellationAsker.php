@@ -161,6 +161,8 @@ final class RequestCancellationAsker
 
             foreach ($peers as $candidate) {
                 try {
+                    OwnMessages::mark($candidate);
+
                     $telegram->messages->sendMessage([
                         'peer' => $candidate,
                         'message' => $question,

@@ -74,6 +74,7 @@ class OperationUser extends Model
         'dm_last_sent_at',
         'dm_last_error',
         'last_private_message_at',
+        'owner_wrote_at',
     ];
 
     protected function casts(): array
@@ -92,6 +93,7 @@ class OperationUser extends Model
             'personal_answers' => 'array',
             'dm_last_sent_at' => 'datetime',
             'last_private_message_at' => 'datetime',
+            'owner_wrote_at' => 'datetime',
         ];
     }
 

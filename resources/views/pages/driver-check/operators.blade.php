@@ -685,6 +685,30 @@
                     </p>
                 </div>
 
+                {{-- How Shohruh talks with them: the AI reads it before it writes (OperationUser::ai_profile) --}}
+                <x-driver-check.field :label="__('telegram.operators.form.ai_profile')" for="operator-ai-profile">
+                    <textarea
+                        id="operator-ai-profile"
+                        x-model="form.ai_profile"
+                        rows="3"
+                        maxlength="2000"
+                        placeholder="{{ __('telegram.operators.form.ai_profile_placeholder') }}"
+                        class="w-full resize-y rounded-lg border border-gray-300 bg-white px-3 py-2 text-[13px] leading-relaxed text-gray-900 placeholder:text-gray-400 dark:border-gray-700 dark:bg-white/[0.03] dark:text-gray-100"
+                    ></textarea>
+
+                    <x-slot:error>
+                        <p
+                            x-show="fieldError('ai_profile')"
+                            x-cloak
+                            class="mt-1 text-[11px] font-medium text-error-600 dark:text-error-400"
+                            x-text="fieldError('ai_profile')"
+                        ></p>
+                    </x-slot:error>
+                </x-driver-check.field>
+                <p class="-mt-1.5 text-[11.5px] leading-snug text-gray-400 dark:text-gray-500">
+                    {{ __('telegram.operators.form.ai_profile_hint') }}
+                </p>
+
                 {{-- Respectful form of address --}}
                 <div class="dc-surface overflow-hidden rounded-xl">
                     <label class="dc-tap flex cursor-pointer items-center justify-between gap-4 px-3.5 py-3 transition hover:bg-gray-25 dark:hover:bg-white/[0.025]">

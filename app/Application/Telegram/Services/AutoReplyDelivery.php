@@ -39,6 +39,8 @@ final class AutoReplyDelivery
     ): string {
         $item = $choices['items'][array_rand($choices['items'])];
 
+        OwnMessages::mark($peer);
+
         if ($item['type'] !== 'text') {
             $this->media->send($telegram, $peer, $item, $replyTo);
 

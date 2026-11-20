@@ -93,6 +93,12 @@ class TelegramClientCheck extends Model
      */
     public const REASON_OUTSIDE_HOURS = 'outside_hours';
 
+    /**
+     * Forwarded without a comment: the account's owner was talking with
+     * the person himself (OwnerTakeover).
+     */
+    public const REASON_OWNER_TALKING = 'owner_talking';
+
     protected $fillable = [
         'telegram_chat_id',
         'telegram_message_id',

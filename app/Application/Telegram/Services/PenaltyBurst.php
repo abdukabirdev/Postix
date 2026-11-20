@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Services;
 
+use App\Application\Telegram\Ai\AiPenaltyWriter;
 use App\Enums\Telegram\TelegramClientCheckStatus;
 use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramClientCheck;
@@ -41,6 +42,7 @@ final class PenaltyBurst
     public function __construct(
         private readonly AutoReplyStore $store,
         private readonly ClientCheckEscalation $escalation,
+        private readonly AiPenaltyWriter $ai,
     ) {
     }
 
@@ -61,6 +63,8 @@ final class PenaltyBurst
             ! $followUp['enabled']
             || ! TelegramSetting::clientCheckCommentsEnabled()
             || ! $person->allows('penalty_comments_enabled')
+            /* The owner is talking with them himself: flush() says so on the row. */
+            || app(OwnerTakeover::class)->active($person)
         ) {
             return false;
         }
@@ -134,16 +138,33 @@ final class PenaltyBurst
         $choices = $fresh !== [] ? $fresh : $rendered;
         $comment = $choices[array_rand($choices)];
 
+        /*
+         * The AI's "это тоже" instead (AiPenaltyWriter), when it is on.
+         */
+        $draft = $this->ai->draft($telegram, $peer, 'follow_up', $person, $check, [], [
+            'Напоминания идут подряд: это ' . $count . '-е за последнюю минуту, про этот уровень мы только что писали.'
+                . ($last && $count >= self::MANY ? ' Это последнее в пачке — можно сказать про все сразу («вот эти все»).' : ''),
+        ]);
+        $ai = $draft !== null && $draft->usable();
+
+        if ($ai) {
+            $comment = (string) $draft->text;
+        }
+
         try {
+            OwnMessages::mark($peer);
+
             $telegram->messages->sendMessage([
                 'peer' => $peer,
                 'message' => $comment,
-                'parse_mode' => 'html',
+                ...($ai ? [] : ['parse_mode' => 'html']),
                 'no_webpage' => true,
             ]);
         } catch (Throwable) {
             return false;
         }
+
+        $ai ? $draft->used() : $draft?->free($comment);
 
         $check->update([
             'status' => TelegramClientCheckStatus::Sent,
@@ -154,7 +175,7 @@ final class PenaltyBurst
             'comment_level' => $level,
             'comment' => $comment,
             'batch_count' => $count,
-            'metrics' => ['follow_up' => true, 'burst' => true, 'language' => $texts['language'], 'tone' => $texts['tone']],
+            'metrics' => ['follow_up' => true, 'burst' => true, 'language' => $texts['language'], 'tone' => $texts['tone'], ...($ai ? ['ai_call' => $draft->call?->id] : [])],
         ]);
 
         return true;

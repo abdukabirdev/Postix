@@ -99,6 +99,8 @@ final class SenderBotNotices
     private function send(SimpleEventHandler $telegram, int $admin, string $text): ?string
     {
         try {
+            OwnMessages::mark($admin);
+
             $telegram->messages->sendMessage([
                 'peer' => $admin,
                 'message' => $text,

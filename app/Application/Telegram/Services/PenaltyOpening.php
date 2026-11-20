@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Services;
 
+use App\Application\Telegram\Ai\AiPenaltyWriter;
 use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramClientCheck;
 use danog\MadelineProto\SimpleEventHandler;
@@ -39,6 +40,7 @@ final class PenaltyOpening
         private readonly AutoReplyStore $store,
         private readonly PersonalAnswers $personal,
         private readonly AutoReplyDelivery $delivery,
+        private readonly AiPenaltyWriter $ai,
     ) {
     }
 
@@ -65,6 +67,8 @@ final class PenaltyOpening
             || ! $person->allows('greet_first_enabled')
             || Cache::has(self::greetedKey($person))
             || Cache::has($this->quietKey($person))
+            /* The owner is talking with them himself. */
+            || app(OwnerTakeover::class)->active($person)
         ) {
             return;
         }
@@ -141,10 +145,34 @@ final class PenaltyOpening
 
             $item = $choices['items'][array_rand($choices['items'])];
 
+            /*
+             * The AI's greeting instead of a text (AiPenaltyWriter), when
+             * it is on; a voice or a GIF goes as it is.
+             */
+            $draft = $item['type'] === PersonalAnswers::TYPE_TEXT
+                ? $this->ai->draft($telegram, $peer, 'opening', $person, $check, [], self::wishesFriday($person) && now()->isFriday()
+                    ? ['Сегодня пятница: можно поздравить «Жума муборак».']
+                    : ['Сегодня не поздравляй с пятницей.'])
+                : null;
+
             $this->pause($telegram, $peer, $item['type']);
 
             try {
-                $text = $this->delivery->send($telegram, $peer, [...$choices, 'items' => [$item]], $check, $person);
+                if ($draft !== null && $draft->usable()) {
+                    OwnMessages::mark($peer);
+
+                    $telegram->messages->sendMessage([
+                        'peer' => $peer,
+                        'message' => $draft->text,
+                        'no_webpage' => true,
+                    ]);
+
+                    $text = (string) $draft->text;
+                    $draft->used();
+                } else {
+                    $text = $this->delivery->send($telegram, $peer, [...$choices, 'items' => [$item]], $check, $person);
+                    $draft?->free($text);
+                }
             } catch (Throwable $e) {
                 Log::warning(
                     'Client check: greeting was not sent',

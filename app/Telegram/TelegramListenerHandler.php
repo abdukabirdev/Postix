@@ -16,6 +16,7 @@ use App\Application\Telegram\Services\ChatReader;
 use App\Application\Telegram\Services\ClientCheckSender;
 use App\Application\Telegram\Services\DutyOwners;
 use App\Application\Telegram\Services\MessageReactions;
+use App\Application\Telegram\Services\OwnerTakeover;
 use App\Application\Telegram\Services\RequestCancellationAsker;
 use App\Application\Telegram\Services\SenderBotNotices;
 use App\Application\Telegram\Services\UntrackedOrdersReminder;
@@ -30,6 +31,7 @@ use danog\MadelineProto\EventHandler\Attributes\Handler;
 use danog\MadelineProto\EventHandler\Media\Document;
 use danog\MadelineProto\EventHandler\Message as TelegramIncomingMessage;
 use danog\MadelineProto\EventHandler\SimpleFilter\Incoming;
+use danog\MadelineProto\EventHandler\SimpleFilter\Outgoing;
 use danog\MadelineProto\Loop\Update\UpdateLoop;
 use danog\MadelineProto\MTProto;
 use danog\MadelineProto\ParseMode;
@@ -317,6 +319,30 @@ final class TelegramListenerHandler extends SimpleEventHandler
                 'exception' => $e::class,
                 'chat_id' => $message->chatId ?? null,
                 'message_id' => $message->id ?? null,
+            ]);
+        }
+    }
+
+    /**
+     * Our own message in a private chat. Telegram hands back every one -
+     * this process's too; one the owner typed by hand on his phone puts the
+     * automatic talk in that chat aside for a while (OwnerTakeover).
+     */
+    #[Handler]
+    public function handleOutgoingMessage(Outgoing&TelegramIncomingMessage $message): void
+    {
+        try {
+            $chatId = (int) ($message->chatId ?? 0);
+
+            if ($chatId <= 0 || $this->restartRequested || ! app(DutyOwners::class)->ownsPenalties(self::$key)) {
+                return;
+            }
+
+            app(OwnerTakeover::class)->outgoing($chatId, self::$key, (int) ($message->date ?? 0));
+        } catch (Throwable $e) {
+            Log::warning('TelegramListenerHandler: outgoing message not read', [
+                'key' => self::$key,
+                'error' => $e->getMessage(),
             ]);
         }
     }

@@ -206,6 +206,9 @@ return [
             'language_hint' => 'Jarima izohlari qaysi tilda yuboriladi.',
             'respectful' => 'Hurmat bilan',
             'respectful_hint' => 'Yoshi kattalar uchun: jarima izohlari hurmatli variantda yuboriladi.',
+            'ai_profile' => 'AI uchun profil',
+            'ai_profile_placeholder' => 'O‘zbekcha, «Ali aka», sen, qisqa, ba’zan hazillashadi',
+            'ai_profile_hint' => 'Shohruh bu odam bilan qanday gaplashadi: til, sen/siz, murojaat, uzunlik, ohang. AI unga yozishdan oldin shuni o‘qiydi.',
             'address' => 'Murojaat (:language)',
             'address_short' => 'Murojaat',
             'address_hint' => '«Ali aka» - kattaga, «jigar» - yaqin do\'stga, «uka» - kichikka. Matnlarga {address} bo\'lib qo\'yiladi; bo\'sh bo\'lsa, tushirib qoldiriladi.',
@@ -380,6 +383,7 @@ return [
             'level_off' => 'Bu darajada bu rolga hech narsa yuborilmaydi',
             'forward_only' => 'Faqat forward: bu darajada izoh kerak emas',
             'quiet' => 'Faqat forward: bu safar «bu ham»siz',
+            'owner_talking' => 'Faqat forward: akkaunt egasi odam bilan o‘zi yozishayotgan edi',
         ],
         'levels' => [
             '0' => 'Xotirjam',

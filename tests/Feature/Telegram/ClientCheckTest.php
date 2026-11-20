@@ -3,6 +3,12 @@
 namespace Tests\Feature\Telegram;
 
 use App\Application\Telegram\Actions\NudgeSilentClientChecks;
+use App\Application\Telegram\Ai\AiModel;
+use App\Application\Telegram\Ai\AiReply;
+use App\Application\Telegram\Ai\AiSettings;
+use App\Application\Telegram\Services\OwnMessages;
+use App\Application\Telegram\Services\OwnerTakeover;
+use App\Models\Telegram\TelegramAiCall;
 use App\Application\Telegram\Actions\ProcessAutoReply;
 use App\Application\Telegram\Actions\ProcessClientCheckMessage;
 use App\Application\Telegram\Actions\ProcessRequestCancellation;
@@ -107,6 +113,13 @@ final class FakeClientCheckMessages
         return ['messages' => $this->history];
     }
 
+    public function sendReaction(array $params): array
+    {
+        $this->calls[] = ['reaction', $params];
+
+        return ['_' => 'updates'];
+    }
+
     public function setTyping(array $params): bool
     {
         $this->calls[] = ['typing', $params];
@@ -155,6 +168,28 @@ final class FakeClientCheckMessages
 
 final class FakeClientCheckHandler extends SimpleEventHandler
 {
+}
+
+/**
+ * Claude for the penalty and reply tests: answers from a queue (the last
+ * one again when it runs out), the questions kept.
+ */
+final class FakeTalkAiModel implements AiModel
+{
+    /** @var list<array<string, mixed>> */
+    public array $answers = [['text' => 'Нарх қачон бўлади?']];
+
+    /** @var list<string> */
+    public array $questions = [];
+
+    public function complete(array $system, string $user, array $schema): AiReply
+    {
+        $this->questions[] = $user;
+
+        $data = count($this->answers) > 1 ? array_shift($this->answers) : $this->answers[0];
+
+        return new AiReply($data, 'end_turn', 500, 20, 0, 0);
+    }
 }
 
 class ClientCheckTest extends TestCase
@@ -370,6 +405,33 @@ class ClientCheckTest extends TestCase
             $table->timestamp('dm_last_sent_at')->nullable();
             $table->text('dm_last_error')->nullable();
             $table->timestamp('last_private_message_at')->nullable();
+            $table->timestamp('owner_wrote_at')->nullable();
+            $table->text('ai_profile')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::dropIfExists('telegram_ai_calls');
+
+        Schema::create('telegram_ai_calls', function (Blueprint $table): void {
+            $table->id();
+            $table->string('area', 32);
+            $table->string('kind', 32)->nullable();
+            $table->string('mode', 16);
+            $table->string('status', 16);
+            $table->boolean('used')->default(false);
+            $table->unsignedBigInteger('operation_user_id')->nullable();
+            $table->string('subject_type', 64)->nullable();
+            $table->unsignedBigInteger('subject_id')->nullable();
+            $table->text('request')->nullable();
+            $table->json('answer')->nullable();
+            $table->text('free_text')->nullable();
+            $table->text('error')->nullable();
+            $table->unsignedInteger('input_tokens')->default(0);
+            $table->unsignedInteger('output_tokens')->default(0);
+            $table->unsignedInteger('cache_read_tokens')->default(0);
+            $table->unsignedInteger('cache_write_tokens')->default(0);
+            $table->decimal('cost_usd', 10, 6)->default(0);
+            $table->unsignedInteger('duration_ms')->default(0);
             $table->timestamps();
         });
 
@@ -3856,5 +3918,230 @@ class ClientCheckTest extends TestCase
 
         $this->assertSame([], $this->messages->sent());
         $this->assertSame(TelegramUntrackedReminder::REASON_DISABLED, TelegramUntrackedReminder::query()->whereNotNull('operation_user_id')->latest('id')->value('reason'));
+    }
+
+    /*
+     * ------------------------------------------------------------------
+     * The AI (Claude) in the penalties and the answers
+     * ------------------------------------------------------------------
+     */
+
+    private function ai(string $area, string $mode): FakeTalkAiModel
+    {
+        config()->set('ai.api_key', 'test-key');
+
+        $model = new FakeTalkAiModel();
+        $this->app->instance(AiModel::class, $model);
+
+        app(AiSettings::class)->setModes([$area => $mode]);
+
+        return $model;
+    }
+
+    /** @return list<string> what went, the reads of the chat left out */
+    private function kindsSent(): array
+    {
+        return array_values(array_filter($this->messages->kinds(), static fn (string $kind): bool => $kind !== 'history'));
+    }
+
+    public function test_live_ai_writes_the_comment_from_a_summary_and_the_chat(): void
+    {
+        $model = $this->ai('penalties', 'live');
+        $this->person(attributes: ['address' => ['uz' => 'Afzal aka']]);
+        $this->messages->history = [
+            ['_' => 'message', 'out' => false, 'message' => 'Mashina qidiryapman', 'date' => now()->subMinutes(5)->getTimestamp()],
+            ['_' => 'message', 'out' => true, 'message' => 'Narx bering', 'date' => now()->subMinutes(10)->getTimestamp()],
+        ];
+
+        $check = $this->penalty(repeat: 3);
+        $this->flushAfterQuiet();
+
+        $sent = $this->messages->sent();
+        $this->assertSame('Нарх қачон бўлади?', end($sent)['message']);
+        $this->assertSame('Нарх қачон бўлади?', $check->refresh()->comment);
+
+        $question = $model->questions[0];
+        $this->assertStringContainsString('Вид сообщения: comment', $question);
+        $this->assertStringContainsString('запрос #TLS04834', $question);
+        $this->assertStringContainsString('3-й раз подряд', $question);
+        $this->assertStringContainsString('«Afzal aka»', $question);
+        /* the chat, oldest first, ours signed as Shohruh */
+        $this->assertMatchesRegularExpression('/Шохрух: Narx bering.*\n.*Afzal: Mashina qidiryapman/u', $question);
+        /* never the penalty itself */
+        $this->assertStringNotContainsString('штраф', mb_strtolower($question));
+
+        $call = TelegramAiCall::query()->sole();
+        $this->assertSame('penalties', $call->area);
+        $this->assertSame('comment', $call->kind);
+        $this->assertTrue($call->used);
+    }
+
+    public function test_shadow_ai_only_writes_down_what_it_would_say(): void
+    {
+        $this->ai('penalties', 'shadow');
+        $this->person();
+
+        $this->penalty(repeat: 1);
+        $this->flushAfterQuiet();
+
+        $sent = $this->messages->sent();
+        $free = end($sent)['message'];
+        $this->assertStringStartsWith('U1 ', $free);
+
+        $call = TelegramAiCall::query()->sole();
+        $this->assertFalse($call->used);
+        $this->assertSame($free, $call->free_text);
+    }
+
+    public function test_a_bad_ai_text_is_not_sent_the_phrase_goes(): void
+    {
+        $model = $this->ai('penalties', 'live');
+        $model->answers = [['text' => 'Яна штраф келди']];
+        $this->person();
+
+        $this->penalty(repeat: 1);
+        $this->flushAfterQuiet();
+
+        $sent = $this->messages->sent();
+        $this->assertStringStartsWith('U1 ', end($sent)['message']);
+
+        $call = TelegramAiCall::query()->sole();
+        $this->assertSame(TelegramAiCall::STATUS_FAILED, $call->status);
+        $this->assertStringContainsString('штраф', (string) $call->error);
+        $this->assertFalse($call->used);
+    }
+
+    public function test_live_ai_greets_first(): void
+    {
+        $model = $this->ai('penalties', 'live');
+        $model->answers = [['text' => 'Ассалому алайкум, яхшимисиз']];
+        $this->openingOn();
+        $this->person();
+
+        $this->penalty(repeat: 1);
+
+        $this->assertSame(['send', 'forward'], $this->kindsSent());
+        $this->assertSame('Ассалому алайкум, яхшимисиз', $this->messages->sent()[0]['message']);
+        $this->assertSame('opening', TelegramAiCall::query()->value('kind'));
+    }
+
+    public function test_live_ai_leaves_a_message_unread_for_the_owner(): void
+    {
+        $model = $this->ai('replies', 'live');
+        $model->answers = [['action' => 'leave', 'text' => '', 'emoji' => '', 'reason' => 'спрашивает про деньги']];
+        $this->person();
+        $check = $this->penaltySent();
+
+        $this->assertNull($this->reply('ok, pul qachon beriladi'));
+
+        $this->assertSame([], $this->kindsSent());
+        $this->assertSame('ИИ: leave', $check->refresh()->reply_kind);
+        $this->assertTrue(TelegramAiCall::query()->sole()->used);
+    }
+
+    public function test_live_ai_reacts_or_replies(): void
+    {
+        $model = $this->ai('replies', 'live');
+        $model->answers = [
+            ['action' => 'react', 'text' => '', 'emoji' => '👍', 'reason' => 'просто ок'],
+            ['action' => 'reply', 'text' => 'Раҳмат, яхши', 'emoji' => '', 'reason' => 'сделал'],
+        ];
+        $this->person();
+        $check = $this->penaltySent();
+
+        $this->assertSame('👍', $this->reply('+'));
+        $reaction = collect($this->messages->calls)->firstWhere(0, 'reaction')[1];
+        $this->assertSame($this->messageId, $reaction['msg_id']);
+        $this->assertSame('👍', $reaction['reaction'][0]['emoticon']);
+        $this->assertSame('👍', $check->refresh()->reply_answer);
+
+        $this->messages->calls = [];
+        Cache::flush();
+        $this->assertSame('Раҳмат, яхши', $this->reply('Narx berdim'));
+        $this->assertSame('Раҳмат, яхши', $this->messages->sent()[0]['message']);
+        $this->assertStringContainsString('Его новое сообщение: «Narx berdim»', $model->questions[1]);
+    }
+
+    public function test_shadow_ai_reply_lets_the_free_rules_answer(): void
+    {
+        $model = $this->ai('replies', 'shadow');
+        $model->answers = [['action' => 'react', 'text' => '', 'emoji' => '👌', 'reason' => 'ок']];
+        $this->person(attributes: ['address' => ['uz' => 'Afzal aka']]);
+        $this->penaltySent();
+
+        $this->assertSame('Rahmat, Afzal aka', $this->reply('+'));
+
+        $call = TelegramAiCall::query()->sole();
+        $this->assertSame('replies', $call->area);
+        $this->assertFalse($call->used);
+        $this->assertSame('Rahmat, Afzal aka', $call->free_text);
+        $this->assertNotContains('reaction', $this->messages->kinds());
+    }
+
+    public function test_the_owner_writing_himself_silences_the_automatic_talk(): void
+    {
+        $person = $this->person();
+
+        /* Our own message comes back from Telegram too: it is not his. */
+        OwnMessages::mark('@afzal');
+        $this->assertNull(app(OwnerTakeover::class)->outgoing(555, null));
+        $this->assertNull($person->refresh()->owner_wrote_at);
+
+        /* His own, typed on the phone. */
+        Cache::flush();
+        $this->assertNotNull(app(OwnerTakeover::class)->outgoing(555, null));
+        $this->assertNotNull($person->refresh()->owner_wrote_at);
+
+        /* The penalty still goes, the comment does not. */
+        $check = $this->penalty(repeat: 1);
+        $this->flushAfterQuiet();
+        $this->assertSame(['forward'], $this->messages->kinds());
+        $this->assertSame(TelegramClientCheck::REASON_OWNER_TALKING, $check->refresh()->reason);
+
+        /* Their "ok" is not answered either. */
+        $this->messages->calls = [];
+        $this->assertNull($this->reply('+'));
+        $this->assertSame([], $this->messages->kinds());
+
+        /* A while later the automatic talk is back. */
+        Carbon::setTestNow(now()->addMinutes((int) config('ai.owner_quiet_minutes') + 1));
+        Cache::flush();
+        $this->assertNotNull($this->reply('+'));
+    }
+
+    public function test_an_old_outgoing_message_caught_up_after_a_restart_is_not_the_owner(): void
+    {
+        $person = $this->person();
+
+        $this->assertNull(app(OwnerTakeover::class)->outgoing(555, null, now()->subMinutes(10)->getTimestamp()));
+        $this->assertNull($person->refresh()->owner_wrote_at);
+    }
+
+    public function test_a_person_without_a_profile_gets_one_written_once(): void
+    {
+        $model = $this->ai('penalties', 'live');
+        $model->answers = [
+            ['profile' => 'Оператор, пишет латиницей, отвечает «hop aka».'],
+            ['text' => 'Нарх қачон бўлади?'],
+        ];
+        $person = $this->person();
+        $this->messages->history = array_map(
+            fn (int $i): array => ['_' => 'message', 'out' => false, 'message' => 'hop aka ' . $i, 'date' => now()->subMinutes($i)->getTimestamp()],
+            range(1, 6),
+        );
+
+        $this->penalty(repeat: 1);
+        $this->flushAfterQuiet();
+
+        $this->assertSame('Оператор, пишет латиницей, отвечает «hop aka».', $person->refresh()->ai_profile);
+        $this->assertSame(['profile', 'comment'], TelegramAiCall::query()->orderBy('id')->pluck('kind')->all());
+        /* the comment's question already carries it */
+        $this->assertStringContainsString('отвечает «hop aka»', $model->questions[1]);
+
+        /* A profile on the card is never rewritten. */
+        $this->penalty(repeat: 2, request: 'TLS00009');
+        Cache::flush();
+        $this->flushAfterQuiet();
+        $this->assertSame(0, TelegramAiCall::query()->where('kind', 'profile')->where('id', '>', 2)->count());
     }
 }

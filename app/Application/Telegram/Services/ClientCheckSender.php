@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Services;
 
+use App\Application\Telegram\Ai\AiPenaltyWriter;
 use App\Enums\Telegram\TelegramClientCheckStatus;
 use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramClientCheck;
@@ -37,6 +38,7 @@ final class ClientCheckSender
         private readonly PenaltyFollowUp $followUp,
         private readonly PenaltyBurst $burst,
         private readonly PenaltyMessageText $text,
+        private readonly AiPenaltyWriter $ai,
     ) {
     }
 
@@ -157,6 +159,8 @@ final class ClientCheckSender
      */
     private function write(SimpleEventHandler $telegram, TelegramClientCheck $check, int|string $peer): ?int
     {
+        OwnMessages::mark($peer);
+
         $result = $telegram->messages->sendMessage([
             'peer' => $peer,
             'message' => $this->text->html((string) $check->message_text),
@@ -355,6 +359,21 @@ final class ClientCheckSender
             return;
         }
 
+        /*
+         * The owner is talking with them himself (OwnerTakeover): the
+         * forward was all this batch gets.
+         */
+        if (app(OwnerTakeover::class)->active($person)) {
+            TelegramClientCheck::query()->whereIn('id', $ids)->update([
+                'status' => TelegramClientCheckStatus::Sent,
+                'reason' => TelegramClientCheck::REASON_OWNER_TALKING,
+                'error' => null,
+                'sent_at' => now(),
+            ]);
+
+            return;
+        }
+
         TelegramClientCheck::query()->whereIn('id', $ids)->increment('attempts');
 
         try {
@@ -401,10 +420,41 @@ final class ClientCheckSender
                 return;
             }
 
-            if ($personal !== null) {
+            $peer = $this->peer($last);
+
+            /*
+             * The AI's words instead of the phrase (AiPenaltyWriter) - for
+             * a text only: a voice or a GIF of their own goes as it is.
+             * Whether to speak was decided above; the AI says how.
+             */
+            $target = $personal['check'] ?? $this->escalation->strongest($batch, $person) ?? $last;
+
+            $draft = ($personal !== null ? ($personal['item']['type'] ?? null) === PersonalAnswers::TYPE_TEXT : $comment !== null)
+                ? $this->ai->draft($telegram, $peer, $followUp !== null ? 'follow_up' : 'comment', $person, $target, $batch)
+                : null;
+
+            if ($draft !== null && $draft->usable()) {
+                OwnMessages::mark($peer);
+
+                $telegram->messages->sendMessage([
+                    'peer' => $peer,
+                    'message' => $draft->text,
+                    'no_webpage' => true,
+                ]);
+
+                $target->update([
+                    'phrase_index' => null,
+                    'comment' => $draft->text,
+                    'batch_count' => $batch->count(),
+                    ...($personal !== null ? ['comment_level' => $personal['level']] : []),
+                    'metrics' => [...(array) ($target->metrics ?? []), 'ai_call' => $draft->call?->id],
+                ]);
+
+                $draft->used();
+            } elseif ($personal !== null) {
                 $sent = $this->delivery->send(
                     $telegram,
-                    $this->peer($last),
+                    $peer,
                     ['language' => $personal['language'], 'items' => [$personal['item']]],
                     $personal['check'],
                     $person,
@@ -417,13 +467,19 @@ final class ClientCheckSender
                     'batch_count' => $batch->count(),
                     'metrics' => ['personal' => true, 'language' => $personal['language']],
                 ]);
+
+                $draft?->free($sent);
             } elseif ($comment !== null) {
+                OwnMessages::mark($peer);
+
                 $telegram->messages->sendMessage([
-                    'peer' => $this->peer($last),
+                    'peer' => $peer,
                     'message' => $comment,
                     'parse_mode' => 'html',
                     'no_webpage' => true,
                 ]);
+
+                $draft?->free($comment);
             }
 
             TelegramClientCheck::query()->whereIn('id', $ids)->update([
