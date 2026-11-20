@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Actions;
 
+use App\Application\Telegram\Ai\DriverNameJudge;
 use App\Application\Telegram\Services\TelegramDriverCheckReporter;
 use App\Enums\Drivers\TelegramDriverCheckStatus;
 use App\Models\Driver\TelegramDriverCheck;
@@ -38,6 +39,8 @@ final class ProcessTelegramDriverCheckResults
         if ($targetChatIds === []) {
             return;
         }
+
+        $this->finishStuckAiChecks($targetChatIds);
 
         $checks = TelegramDriverCheck::query()
             ->whereIn(
@@ -83,6 +86,39 @@ final class ProcessTelegramDriverCheckResults
         }
 
         $this->editChangedReports($telegram, $targetChatIds);
+    }
+
+    /**
+     * Checks left in "processing" with the code's result already in
+     * name_match: they waited for the AI's queue job (the first version of
+     * the AI check) and the job never came. After two minutes the code's
+     * verdict is written, so they are reported like any other. A check the
+     * resolver is still working on has no name_match yet and is left alone.
+     *
+     * @param list<int> $targetChatIds
+     */
+    private function finishStuckAiChecks(array $targetChatIds): void
+    {
+        try {
+            $stuck = TelegramDriverCheck::query()
+                ->whereIn('telegram_chat_id', $targetChatIds)
+                ->where('status', TelegramDriverCheckStatus::Processing)
+                ->where('updated_at', '<', now()->subMinutes(2))
+                ->where('created_at', '>=', now()->subDays(3))
+                ->orderBy('id')
+                ->limit(20)
+                ->get();
+
+            foreach ($stuck as $check) {
+                $match = data_get($check->telegram_raw, 'name_match');
+
+                if (is_array($match) && $match !== []) {
+                    app(DriverNameJudge::class)->finish($check, $match);
+                }
+            }
+        } catch (Throwable $e) {
+            Log::warning('Stuck AI driver checks could not be finished', ['error' => $e->getMessage()]);
+        }
     }
 
     /**

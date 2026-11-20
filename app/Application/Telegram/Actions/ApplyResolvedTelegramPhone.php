@@ -7,7 +7,6 @@ namespace App\Application\Telegram\Actions;
 use App\Application\Telegram\Ai\DriverNameJudge;
 use App\Application\Telegram\Services\TelegramNameMatcher;
 use App\Enums\Drivers\TelegramDriverCheckStatus;
-use App\Jobs\Telegram\JudgeDriverNameJob;
 use App\Models\Driver\TelegramDriverCheck;
 use App\Models\Telegram\TelegramResolvedPhone;
 
@@ -47,24 +46,31 @@ final class ApplyResolvedTelegramPhone
             $resolvedPhone->telegram_username,
         );
 
-        $telegramRaw['name_match'] = $match;
-
         /*
-         * The code found the names different: the AI decides. This path
-         * runs inside a Telegram process, so the call goes to the queue
-         * (JudgeDriverNameJob) and the check waits in "processing".
+         * The code found the names different and Telegram has a name: the
+         * AI decides (DriverNameJudge). Its HTTP client only suspends this
+         * fiber, so the Telegram process goes on meanwhile; any failure
+         * leaves the code's verdict.
          */
-        $waitsForAi = $this->aiJudge->wanted($match);
+        if ($this->aiJudge->wanted($match)) {
+            $match = $this->aiJudge->judge(
+                $check->id,
+                $match,
+                $resolvedPhone->telegram_first_name,
+                $resolvedPhone->telegram_last_name,
+                $resolvedPhone->telegram_username,
+            );
+        }
+
+        $telegramRaw['name_match'] = $match;
 
         $matched = (bool) (
             $match['matched'] ?? false
         );
 
-        $status = $waitsForAi
-            ? TelegramDriverCheckStatus::Processing
-            : ($matched
-                ? TelegramDriverCheckStatus::Confirmed
-                : TelegramDriverCheckStatus::NotConfirmed);
+        $status = $matched
+            ? TelegramDriverCheckStatus::Confirmed
+            : TelegramDriverCheckStatus::NotConfirmed;
 
         $check->update([
             'telegram_resolved_phone_id'
@@ -94,12 +100,6 @@ final class ApplyResolvedTelegramPhone
             'checked_at'
                 => now(),
         ]);
-
-        if ($waitsForAi) {
-            JudgeDriverNameJob::dispatch($check->id)->onQueue('telegram')->afterCommit();
-
-            return;
-        }
 
         /*
          * Current driver state.

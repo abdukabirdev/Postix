@@ -6,6 +6,7 @@ namespace Tests\Feature\Telegram;
 
 use Anthropic\Core\Exceptions\PaymentRequiredException;
 use App\Application\Telegram\Actions\ApplyResolvedTelegramPhone;
+use App\Application\Telegram\Actions\ProcessTelegramDriverCheckResults;
 use App\Application\Telegram\Ai\AiModel;
 use App\Application\Telegram\Ai\AiPrompts;
 use App\Application\Telegram\Ai\AiReply;
@@ -15,7 +16,6 @@ use App\Application\Telegram\Services\TelegramDriverCheckReporter;
 use App\Application\Telegram\Services\TelegramNameMatcher;
 use App\Enums\Drivers\TelegramDriverCheckStatus;
 use App\Enums\Drivers\TelegramDriverMessageType;
-use App\Jobs\Telegram\JudgeDriverNameJob;
 use App\Models\Driver\TelegramDriver;
 use App\Models\Driver\TelegramDriverCheck;
 use App\Models\Telegram\TelegramAiCall;
@@ -251,29 +251,18 @@ final class AiDriverCheckTest extends TestCase
         $this->assertSame('cap', app(AiSettings::class)->blocker());
     }
 
-    public function test_the_cached_path_waits_for_the_queue(): void
+    public function test_the_cached_path_asks_the_ai_itself_and_the_report_says_why(): void
     {
         Queue::fake();
-        app(AiSettings::class)->setModes(['driver_check' => 'live']);
-
-        [$check, $phone] = $this->checkWithPhone('Али');
-
-        app(ApplyResolvedTelegramPhone::class)->execute($check, $phone);
-
-        $this->assertSame(TelegramDriverCheckStatus::Processing, $check->fresh()->status);
-        Queue::assertPushed(JudgeDriverNameJob::class, fn (JudgeDriverNameJob $job): bool => $job->checkId === $check->id);
-        $this->assertSame(0, $this->model->calls);
-    }
-
-    public function test_the_job_writes_the_ai_verdict_and_the_report_says_why(): void
-    {
         app(AiSettings::class)->setModes(['driver_check' => 'live']);
         $this->model->data = ['verdict' => 'match', 'reason' => 'Али — короткая форма имени Курбонали'];
 
         [$check, $phone] = $this->checkWithPhone('Али');
 
-        // QUEUE_CONNECTION=sync: the job runs right away.
         app(ApplyResolvedTelegramPhone::class)->execute($check, $phone);
+
+        Queue::assertNothingPushed();
+        $this->assertSame(1, $this->model->calls);
 
         $check->refresh();
         $this->assertSame(TelegramDriverCheckStatus::Confirmed, $check->status);
@@ -285,6 +274,23 @@ final class AiDriverCheckTest extends TestCase
         $this->assertStringContainsString('• Проверка кодом: не совпадает', $report);
         $this->assertStringContainsString('• Вердикт ИИ: совпадает — Али — короткая форма имени Курбонали', $report);
         $this->assertStringNotContainsString('Short partial-name match', $report);
+    }
+
+    public function test_a_check_left_waiting_for_the_old_queue_job_gets_the_code_verdict(): void
+    {
+        [$check] = $this->checkWithPhone('Али');
+
+        $check->update([
+            'status' => TelegramDriverCheckStatus::Processing,
+            'telegram_raw' => ['name_match' => $this->codeMismatch()],
+        ]);
+        TelegramDriverCheck::query()->whereKey($check->id)->update(['updated_at' => now()->subMinutes(5)]);
+
+        $action = app(ProcessTelegramDriverCheckResults::class);
+        $method = (new ReflectionClass($action))->getMethod('finishStuckAiChecks');
+        $method->invoke($action, [-100]);
+
+        $this->assertSame(TelegramDriverCheckStatus::NotConfirmed, $check->fresh()->status);
     }
 
     public function test_without_the_ai_the_code_decides_as_before(): void

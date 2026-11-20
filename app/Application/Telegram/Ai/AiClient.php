@@ -21,8 +21,10 @@ use Throwable;
  * while (AiSettings::pause), so the next messages do not wait on a call
  * bound to fail.
  *
- * Blocks for the length of the call: never call it from the event loop of
- * a Telegram process - from a queue job or a CLI process only.
+ * Inside a Telegram process the call suspends only its own fiber
+ * (AnthropicAiModel sends through AmpPsr18Client): the process goes on
+ * with its updates and crons meanwhile. Elsewhere it simply waits, at most
+ * config('ai.timeout') seconds.
  */
 final class AiClient
 {

@@ -5,16 +5,16 @@ declare(strict_types=1);
 namespace App\Application\Telegram\Ai;
 
 use Anthropic\Client;
-use GuzzleHttp\Client as Guzzle;
 use RuntimeException;
 
 /**
  * Claude through the official SDK: Haiku 5.5, low effort, the answer
  * constrained to the given JSON schema, the system prompt cached.
  *
- * The SDK leaves the timeout to the HTTP client, so a Guzzle client with
- * our own timeout is handed to it: a slow API must not hold the caller
- * longer than config('ai.timeout').
+ * The SDK leaves the transport and its timeout to the HTTP client, so it
+ * gets AmpPsr18Client: inside a Telegram process the call suspends only
+ * its own fiber, and a slow API never holds anyone longer than
+ * config('ai.timeout').
  */
 final class AnthropicAiModel implements AiModel
 {
@@ -90,11 +90,10 @@ final class AnthropicAiModel implements AiModel
             apiKey: $key,
             requestOptions: [
                 'maxRetries' => 1,
-                'transporter' => new Guzzle([
-                    'timeout' => (float) config('ai.timeout', 20),
-                    'connect_timeout' => (float) config('ai.connect_timeout', 5),
-                    'http_errors' => false,
-                ]),
+                'transporter' => new AmpPsr18Client(
+                    (float) config('ai.timeout', 20),
+                    (float) config('ai.connect_timeout', 5),
+                ),
             ],
         );
     }
