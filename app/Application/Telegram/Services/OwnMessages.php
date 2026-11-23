@@ -21,6 +21,9 @@ final class OwnMessages
     /** How long a mark lasts, seconds: an upload of a voice may take a while. */
     private const TTL = 180;
 
+    /** How long a media send of ours is waited for, seconds. */
+    private const MEDIA_TTL = 600;
+
     /**
      * Before sending to $peer - a Telegram id or a username, with or
      * without "@".
@@ -52,6 +55,56 @@ final class OwnMessages
         } catch (Throwable) {
             return true;
         }
+    }
+
+    /**
+     * Before our process sends a voice, a GIF or a video to $peer. Counted,
+     * not timed like mark(): the owner often answers by voice right after
+     * our text, and that voice must still read as his. Each media message
+     * of ours that comes back takes one off (takeMedia()).
+     */
+    public static function markMedia(int|string $peer): void
+    {
+        try {
+            $key = self::mediaKey($peer);
+
+            Cache::put($key, ((int) Cache::get($key, 0)) + 1, self::MEDIA_TTL);
+        } catch (Throwable) {
+            /* Worst case: one voice of ours lands on the panel as his. */
+        }
+    }
+
+    /**
+     * Whether a media message that just went to this person was ours -
+     * one sent after markMedia(); it is taken off the count.
+     */
+    public static function takeMedia(int $userId, ?string $username = null): bool
+    {
+        try {
+            foreach ([$userId > 0 ? $userId : null, $username !== null && trim($username, ' @') !== '' ? $username : null] as $peer) {
+                if ($peer === null) {
+                    continue;
+                }
+
+                $key = self::mediaKey($peer);
+                $count = (int) Cache::get($key, 0);
+
+                if ($count > 0) {
+                    $count === 1 ? Cache::forget($key) : Cache::put($key, $count - 1, self::MEDIA_TTL);
+
+                    return true;
+                }
+            }
+
+            return false;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    private static function mediaKey(int|string $peer): string
+    {
+        return 'media:' . self::key($peer);
     }
 
     private static function key(int|string $peer): string

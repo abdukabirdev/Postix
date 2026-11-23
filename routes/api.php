@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\Telegram\SilentPeopleReportController;
 use App\Http\Controllers\Api\Telegram\TelegramAccountController;
 use App\Http\Controllers\Api\Telegram\TelegramBotWebhookController;
 use App\Http\Controllers\Api\Telegram\TelegramDriverCheckController;
+use App\Http\Controllers\Api\Telegram\VoicesReportController;
 use App\Http\Controllers\TestController;
 use Illuminate\Support\Facades\Route;
 
@@ -52,6 +53,11 @@ Route::get('/telegram/report/ai', AiReportController::class)
 Route::get('/telegram/report/silent-people', SilentPeopleReportController::class)
     ->middleware('throttle:30,1')
     ->name('telegram.report.silent-people');
+
+// Voices and videos both ways with the words written on the panel, the same token.
+Route::get('/telegram/report/voices', VoicesReportController::class)
+    ->middleware('throttle:30,1')
+    ->name('telegram.report.voices');
 
 // The contact sync's report for the developer, the same token.
 Route::get('/telegram/report/contact-sync', ContactSyncDevReportController::class)

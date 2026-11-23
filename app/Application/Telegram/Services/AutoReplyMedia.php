@@ -135,6 +135,9 @@ final class AutoReplyMedia
      */
     public function send(SimpleEventHandler $telegram, int|string $peer, array $item, ?int $replyTo = null): void
     {
+        /* Ours: a voice of the auto replies is not one of the owner's (OwnerMessageLog). */
+        OwnMessages::markMedia($peer);
+
         /*
          * Telegram's own GIF; should Telegram refuse it, the preview goes
          * as an upload - an answer all the same.

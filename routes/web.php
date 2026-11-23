@@ -1053,6 +1053,7 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
             ->group(function () {
                 Route::get('/', 'index')->name('api.telegram.ai.owner-messages');
                 Route::post('/', 'store')->name('api.telegram.ai.owner-messages.store');
+                Route::post('/backfill', 'backfillStart')->name('api.telegram.ai.owner-messages.backfill');
                 Route::patch('/{message}', 'update')->name('api.telegram.ai.owner-messages.update');
                 Route::delete('/{message}', 'destroy')->name('api.telegram.ai.owner-messages.destroy');
                 Route::get('/{message}/file', 'file')->name('api.telegram.ai.owner-messages.file');

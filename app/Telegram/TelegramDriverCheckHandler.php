@@ -21,6 +21,7 @@ use App\Application\Telegram\Services\ChatReader;
 use App\Application\Telegram\Services\ClientCheckSender;
 use App\Application\Telegram\Services\DutyOwners;
 use App\Application\Telegram\Services\MessageReactions;
+use App\Application\Telegram\Services\OwnerMessageBackfill;
 use App\Application\Telegram\Services\OwnerMessageLog;
 use App\Application\Telegram\Services\OwnerTakeover;
 use App\Application\Telegram\Services\RequestCancellationAsker;
@@ -187,6 +188,11 @@ final class TelegramDriverCheckHandler extends SimpleEventHandler
                 return;
             }
 
+            /* A voice or video: his is kept and stands the talk back, one of ours is passed by. */
+            if (app(OwnerMessageLog::class)->outgoingMedia($message, null)) {
+                return;
+            }
+
             $person = app(OwnerTakeover::class)->outgoing($chatId, null, (int) ($message->date ?? 0));
 
             if ($person !== null) {
@@ -236,6 +242,9 @@ final class TelegramDriverCheckHandler extends SimpleEventHandler
                         messageId: (int) ($message->id ?? 0),
                         text: (string) ($message->message ?? ''),
                     );
+
+                    /* A person's voice or video: kept for its words to be written down. */
+                    app(OwnerMessageLog::class)->incomingMedia($message, null);
                 }
 
                 return;
@@ -694,6 +703,24 @@ final class TelegramDriverCheckHandler extends SimpleEventHandler
                     'exception' => $e::class,
                 ],
             );
+        }
+    }
+
+    /**
+     * The voices and videos already in the chats of the people this account
+     * writes to, when the panel asked for them (OwnerMessageBackfill).
+     */
+    #[Cron(period: 15.0)]
+    public function backfillVoices(): void
+    {
+        if ($this->restartRequested || ! app(DutyOwners::class)->ownsPenalties(null)) {
+            return;
+        }
+
+        try {
+            app(OwnerMessageBackfill::class)->tick($this, null);
+        } catch (Throwable $e) {
+            Log::error('TelegramDriverCheckHandler: voice backfill failed', ['error' => $e->getMessage()]);
         }
     }
 

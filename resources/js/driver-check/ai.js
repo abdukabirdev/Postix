@@ -43,7 +43,7 @@ const MODE_LABELS = { off: 'Выкл', shadow: 'Тень', live: 'Вкл' };
 const VOICE_TABS = [
     { key: 'todo', title: 'Не расписаны' },
     { key: 'voices', title: 'Все голосовые' },
-    { key: 'all', title: 'Всё, что писал сам' },
+    { key: 'all', title: 'Всё' },
 ];
 
 const KIND_LABELS = {
@@ -98,7 +98,8 @@ export function aiPage(config) {
         voicesMore: false,
         voiceCounts: {},
         voiceDrafts: {},
-        voiceFilter: { show: 'todo', person: '' },
+        voiceFilter: { show: 'todo', person: '', side: '' },
+        backfill: null,
         people: [],
         manualOpen: false,
         manual: { operation_user_id: '', link: '', transcript: '', sent_at: '' },
@@ -131,6 +132,10 @@ export function aiPage(config) {
 
                 if (this.part === 'journal' && this.open === null) {
                     this.loadCalls();
+                }
+
+                if (this.part === 'voices' && this.backfillRunning()) {
+                    this.refreshBackfill();
                 }
             }, REFRESH);
         },
@@ -390,6 +395,7 @@ export function aiPage(config) {
 
             params.set('show', this.voiceFilter.show);
             if (this.voiceFilter.person) params.set('person', this.voiceFilter.person);
+            if (this.voiceFilter.side) params.set('side', this.voiceFilter.side);
             if (before) params.set('before', before);
 
             return this.endpoints.voices + '?' + params.toString();
@@ -408,6 +414,7 @@ export function aiPage(config) {
                 this.voices = more ? this.voices.concat(json.data) : json.data;
                 this.voicesMore = json.more;
                 this.voiceCounts = json.counts;
+                this.backfill = json.backfill;
                 this.people = json.people;
                 this.voicesLoaded = true;
             } catch (e) {
@@ -421,7 +428,7 @@ export function aiPage(config) {
         },
 
         isSpoken(row) {
-            return row.kind === 'voice' || row.kind === 'video_note';
+            return row.kind === 'voice' || row.kind === 'video_note' || row.kind === 'video';
         },
 
         kindLabel(row) {
@@ -477,6 +484,40 @@ export function aiPage(config) {
                 await requestJson(this.endpoints.voice.replace('__ID__', row.id), 'DELETE');
                 notify('Удалено');
                 this.loadVoices();
+            } catch (e) {
+                notify(e.message, false);
+            } finally {
+                this.busy = false;
+            }
+        },
+
+        backfillRunning() {
+            return !!(this.backfill && !this.backfill.done);
+        },
+
+        /* The search's progress and the counts, without touching what is being typed. */
+        async refreshBackfill() {
+            try {
+                const json = await requestJson(this.voicesUrl());
+                const wasRunning = this.backfillRunning();
+
+                this.backfill = json.backfill;
+                this.voiceCounts = json.counts;
+
+                if (wasRunning && this.backfill && this.backfill.done) {
+                    notify('Поиск закончен: добавлено ' + this.backfill.kept);
+                }
+            } catch (e) {
+                /* the next tick tries again */
+            }
+        },
+
+        async startBackfill(days) {
+            this.busy = true;
+
+            try {
+                this.backfill = (await requestJson(this.endpoints.backfill, 'POST', { days })).data;
+                notify('Поиск запущен');
             } catch (e) {
                 notify(e.message, false);
             } finally {

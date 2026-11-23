@@ -207,7 +207,7 @@ return [
             'spam_messages' => 'Deleted messages',
             'ai_overview' => 'Modes and spend',
             'ai_journal' => 'AI journal',
-            'ai_voices' => "Shohruh's voices",
+            'ai_voices' => 'Voices',
             'ai_prompts' => 'Prompts',
             'sender_requests' => 'Access requests',
             'sender_leads' => 'Drivers',

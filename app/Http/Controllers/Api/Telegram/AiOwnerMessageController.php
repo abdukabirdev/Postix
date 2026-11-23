@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\Telegram;
 
+use App\Application\Telegram\Services\OwnerMessageBackfill;
 use App\Application\Telegram\Services\OwnerMessageLog;
 use App\Http\Controllers\Controller;
 use App\Models\Telegram\OperationUser;
@@ -18,9 +19,10 @@ use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
- * Behind Driver Check > ИИ > Голосовые Шохруха: what he sent by hand
- * (OwnerMessageLog), his voices to listen to and write down, and the ones
- * added on the panel by hand (a link and the words).
+ * Behind Driver Check > ИИ > Голосовые: what he sent by hand
+ * (OwnerMessageLog), his voices and videos and the people's to him, to
+ * listen to and write down, and the ones added on the panel by hand (a
+ * link and the words).
  *
  * Access: the `role:driverCheck,superadmin` route group.
  */
@@ -35,12 +37,15 @@ final class AiOwnerMessageController extends Controller
     {
         $validated = $request->validate([
             'show' => ['nullable', Rule::in(['todo', 'voices', 'all'])],
+            'side' => ['nullable', Rule::in([TelegramOwnerMessage::DIRECTION_OUT, TelegramOwnerMessage::DIRECTION_IN])],
             'person' => ['nullable', 'integer', 'min:1'],
             'before' => ['nullable', 'integer', 'min:1'],
         ]);
 
-        $query = $this->filtered($validated['show'] ?? 'todo', isset($validated['person']) ? (int) $validated['person'] : null)
-            ->with('person:id,name')
+        $side = $validated['side'] ?? null;
+
+        $query = $this->filtered($validated['show'] ?? 'todo', isset($validated['person']) ? (int) $validated['person'] : null, $side)
+            ->with('person')
             ->orderByDesc('id')
             ->limit(self::LIMIT);
 
@@ -54,10 +59,11 @@ final class AiOwnerMessageController extends Controller
             'data' => $this->rows($rows),
             'more' => $rows->count() === self::LIMIT,
             'counts' => [
-                'todo' => $this->filtered('todo', null)->count(),
-                'voices' => $this->filtered('voices', null)->count(),
-                'all' => TelegramOwnerMessage::query()->count(),
+                'todo' => $this->filtered('todo', null, $side)->count(),
+                'voices' => $this->filtered('voices', null, $side)->count(),
+                'all' => $this->filtered('all', null, $side)->count(),
             ],
+            'backfill' => $this->backfill(),
             'people' => OperationUser::query()
                 ->where('is_active', true)
                 ->orderBy('name')
@@ -90,7 +96,7 @@ final class AiOwnerMessageController extends Controller
 
         $message->save();
 
-        return response()->json(['data' => $this->rows(collect([$message->load('person:id,name')]))[0]]);
+        return response()->json(['data' => $this->rows(collect([$message->load('person')]))[0]]);
     }
 
     /**
@@ -116,7 +122,22 @@ final class AiOwnerMessageController extends Controller
             'sent_at' => isset($validated['sent_at']) ? Carbon::parse($validated['sent_at']) : now(),
         ]);
 
-        return response()->json(['data' => $this->rows(collect([$message->load('person:id,name')]))[0]], 201);
+        return response()->json(['data' => $this->rows(collect([$message->load('person')]))[0]], 201);
+    }
+
+    /**
+     * "Найти за N дней": the chats are read back by the processes holding
+     * the accounts (OwnerMessageBackfill); the page shows how far they got.
+     */
+    public function backfillStart(Request $request, OwnerMessageBackfill $backfill): JsonResponse
+    {
+        $validated = $request->validate([
+            'days' => ['nullable', 'integer', 'min:1', 'max:' . OwnerMessageBackfill::MAX_DAYS],
+        ]);
+
+        $backfill->request((int) ($validated['days'] ?? 7));
+
+        return response()->json(['data' => $this->backfill()]);
     }
 
     public function destroy(TelegramOwnerMessage $message): JsonResponse
@@ -148,11 +169,50 @@ final class AiOwnerMessageController extends Controller
     }
 
     /**
+     * The last search through the chats, summed over the processes.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function backfill(): ?array
+    {
+        $status = app(OwnerMessageBackfill::class)->status();
+
+        if ($status['request'] === null) {
+            return null;
+        }
+
+        $sum = static fn (string $field): int => array_sum(array_map(
+            static fn (array $p): int => is_array($p[$field] ?? null) ? count($p[$field]) : (int) ($p[$field] ?? 0),
+            $status['progress'],
+        ));
+
+        $progress = $status['progress'];
+
+        return [
+            'days' => $status['request']['days'],
+            'requested_at' => $status['request']['requested_at'],
+            'started' => $progress !== [],
+            'done' => $progress !== [] && collect($progress)->every(fn (array $p): bool => ($p['status'] ?? null) === 'done'),
+            'people_total' => $sum('people_total'),
+            'people_done' => $sum('people_done'),
+            'found' => $sum('found'),
+            'kept' => $sum('kept'),
+            'already' => $sum('already'),
+            'files' => $sum('files'),
+            'errors' => $sum('errors'),
+        ];
+    }
+
+    /**
      * @return Builder<TelegramOwnerMessage>
      */
-    private function filtered(string $show, ?int $person): Builder
+    private function filtered(string $show, ?int $person, ?string $side = null): Builder
     {
         $query = TelegramOwnerMessage::query();
+
+        if ($side !== null) {
+            $query->where('direction', $side);
+        }
 
         if ($show !== 'all') {
             $query->whereIn('kind', TelegramOwnerMessage::SPOKEN);
@@ -180,12 +240,15 @@ final class AiOwnerMessageController extends Controller
             'id' => $row->id,
             'person' => $row->person ? ['id' => $row->person->id, 'name' => $row->person->name] : null,
             'kind' => $row->kind,
+            'direction' => $row->direction ?? TelegramOwnerMessage::DIRECTION_OUT,
             'source' => $row->source,
             'text' => $row->text,
             'seconds' => $row->seconds,
             'file_url' => $row->file !== null ? route('api.telegram.ai.owner-messages.file', $row->id) : null,
             'video' => $row->file !== null && str_ends_with($row->file, '.mp4'),
             'link' => $row->link,
+            /* The person's chat in Telegram: where to hear a voice whose file did not come. */
+            'chat_url' => ($username = $row->person?->telegramUsername()) ? 'https://t.me/' . ltrim($username, '@') : null,
             'transcript' => $row->transcript,
             'transcribed_at' => $row->transcribed_at?->toIso8601String(),
             'sent_at' => $row->sent_at?->toIso8601String(),

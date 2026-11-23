@@ -10,7 +10,8 @@ use Illuminate\Support\Carbon;
 
 /**
  * One message Shohruh sent to a person by hand (OwnerMessageLog): his
- * text, or a voice whose words someone writes down on the panel.
+ * text, or a voice whose words someone writes down on the panel - or a
+ * voice / video the person sent him (direction "in").
  *
  * @property int         $id
  * @property int|null    $operation_user_id
@@ -19,6 +20,7 @@ use Illuminate\Support\Carbon;
  * @property int|null    $message_id
  * @property int|null    $reply_to_message_id
  * @property string      $kind
+ * @property string      $direction
  * @property string      $source
  * @property string|null $text
  * @property int|null    $seconds
@@ -36,8 +38,16 @@ class TelegramOwnerMessage extends Model
 
     public const KIND_VIDEO_NOTE = 'video_note';
 
+    public const KIND_VIDEO = 'video';
+
     /** The kinds whose words are heard, not read: they wait for a transcript. */
-    public const SPOKEN = [self::KIND_VOICE, self::KIND_VIDEO_NOTE];
+    public const SPOKEN = [self::KIND_VOICE, self::KIND_VIDEO_NOTE, self::KIND_VIDEO];
+
+    /** Shohruh to the person. */
+    public const DIRECTION_OUT = 'out';
+
+    /** The person to Shohruh. */
+    public const DIRECTION_IN = 'in';
 
     public const SOURCE_AUTO = 'auto';
 
@@ -50,6 +60,7 @@ class TelegramOwnerMessage extends Model
         'message_id',
         'reply_to_message_id',
         'kind',
+        'direction',
         'source',
         'text',
         'seconds',

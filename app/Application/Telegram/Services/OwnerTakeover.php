@@ -33,8 +33,12 @@ final class OwnerTakeover
      *
      * Only a fresh one counts: Telegram catching up after a restart may
      * hand back our own messages of minutes ago, whose marks are gone.
+     *
+     * $byHand: already known to be his (a voice without a media mark of
+     * ours, OwnMessages::takeMedia()) - a text of ours sent a moment
+     * before does not make it ours.
      */
-    public function outgoing(int $chatId, ?string $listenerKey, int $date = 0): ?OperationUser
+    public function outgoing(int $chatId, ?string $listenerKey, int $date = 0, bool $byHand = false): ?OperationUser
     {
         if ($chatId <= 0 || $this->minutes() <= 0) {
             return null;
@@ -57,7 +61,7 @@ final class OwnerTakeover
                 return null;
             }
 
-            if (OwnMessages::recent($chatId, $person->telegramUsername())) {
+            if (! $byHand && OwnMessages::recent($chatId, $person->telegramUsername())) {
                 return null;
             }
 

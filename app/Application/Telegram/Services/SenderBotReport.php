@@ -188,7 +188,7 @@ final class SenderBotReport
      *
      * @return list<string>
      */
-    private static function grep(string $path, string $pattern, int $count): array
+    public static function grep(string $path, string $pattern, int $count): array
     {
         if ($count <= 0 || ! is_file($path) || ! is_readable($path)) {
             return [];

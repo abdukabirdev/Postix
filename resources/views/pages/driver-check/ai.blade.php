@@ -9,7 +9,7 @@
         'overview' => 'Где работает Claude Haiku и сколько это стоит. «Тень» — ИИ пишет, но ничего не отправляется: в журнале видно, что он написал бы. Кончатся деньги или лимит — всё само переходит на бесплатные правила.',
         'journal' => 'Каждый вызов ИИ: что спросили, что он ответил, ушло ли это людям. Нажмите на строку, чтобы увидеть полностью.',
         'prompts' => 'Все тексты, которые получает ИИ. Можно править: ИИ берёт новый текст со следующего вызова. «Вернуть стандартный» отменяет правки.',
-        'voices' => 'Голосовые и кружки, которые Шохрух сам отправил людям. Послушайте и впишите, что он сказал: по этим словам ИИ учится писать как он. Голосовое, которое система не поймала, можно добавить вручную.',
+        'voices' => 'Голосовые, кружки и видео — и те, что Шохрух отправил людям, и те, что люди прислали ему. Система добавляет их сама. Послушайте и впишите, что там сказано: по этим словам ИИ учится писать как он. Голосовое, которое система не поймала, можно добавить вручную.',
     ];
 @endphp
 
@@ -27,6 +27,7 @@
             testDriver: @js(route('api.telegram.ai.test.driver')),
             voices: @js(route('api.telegram.ai.owner-messages')),
             voice: @js(route('api.telegram.ai.owner-messages.update', '__ID__')),
+            backfill: @js(route('api.telegram.ai.owner-messages.backfill')),
         },
     })"
 >
@@ -336,6 +337,24 @@
         {{-- ===================== Shohruh's voices ===================== --}}
 
         <div class="grid gap-4">
+            <x-driver-check.block title="Найти в чатах" :flush="false">
+                <x-slot:actions>
+                    <x-driver-check.button size="sm" variant="primary" x-on:click="startBackfill(7)" ::disabled="busy || backfillRunning()">Найти за 7 дней</x-driver-check.button>
+                </x-slot:actions>
+
+                <p class="text-[13px] text-gray-500">Система пройдёт личные чаты со всеми людьми и добавит сюда голосовые, кружки и видео за эти дни — и Шохруха, и людей. То, что уже есть в списке, второй раз не добавится.</p>
+
+                <template x-if="backfill">
+                    <div class="mt-2 flex flex-wrap items-center gap-2 text-[13px]">
+                        <span class="dc-tag" :data-tone="backfill.done ? 'ok' : 'run'" x-text="backfill.done ? 'готово' : (backfill.started ? 'идёт поиск' : 'ждёт Telegram')"></span>
+                        <span class="tabular-nums text-gray-700 dark:text-gray-300" x-text="'за ' + backfill.days + ' дн. · людей ' + backfill.people_done + ' из ' + backfill.people_total + ' · найдено ' + backfill.found + ' · добавлено ' + backfill.kept + ' · уже были ' + backfill.already"></span>
+                        <span x-show="backfill.errors > 0" class="text-warning-600" x-text="'чатов с ошибкой: ' + backfill.errors"></span>
+                        <x-driver-check.button size="sm" variant="ghost" x-show="backfill.done" x-on:click="loadVoices()">Обновить список</x-driver-check.button>
+                    </div>
+                </template>
+                <p x-show="backfill && !backfill.started" x-cloak class="mt-1 text-[12.5px] text-gray-500">Если долго ничего не меняется — Telegram-процессы не запущены или не перезапущены после обновления.</p>
+            </x-driver-check.block>
+
             <x-driver-check.block title="Добавить голосовое вручную" :flush="false">
                 <x-slot:actions>
                     <x-driver-check.button size="sm" variant="ghost" x-on:click="manualOpen = !manualOpen">
@@ -373,7 +392,7 @@
                 </form>
             </x-driver-check.block>
 
-            <x-driver-check.block title="Что Шохрух отправил сам">
+            <x-driver-check.block title="Голосовые и видео">
                 <x-slot:actions>
                     <div class="inline-flex overflow-hidden rounded-lg border border-gray-300 dark:border-gray-700">
                         <template x-for="tab in voiceTabs" :key="tab.key">
@@ -388,6 +407,11 @@
                             </button>
                         </template>
                     </div>
+                    <select class="rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-[13px] dark:border-gray-700 dark:bg-gray-900 dark:text-white" x-on:change="setVoiceFilter('side', $event.target.value)">
+                        <option value="">Оба направления</option>
+                        <option value="out">Шохрух → человеку</option>
+                        <option value="in">Человек → Шохруху</option>
+                    </select>
                     <select class="rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-[13px] dark:border-gray-700 dark:bg-gray-900 dark:text-white" x-on:change="setVoiceFilter('person', $event.target.value)">
                         <option value="">Все люди</option>
                         <template x-for="person in people" :key="person.id">
@@ -398,12 +422,14 @@
 
                 <ul class="divide-y divide-gray-100 dark:divide-gray-800">
                     <template x-for="row in voices" :key="row.id">
-                        <li class="grid gap-2 px-4 py-3 sm:px-5">
+                        <li class="grid gap-2 px-4 py-3 sm:px-5" :id="'voice-' + row.id">
                             <div class="flex flex-wrap items-center gap-2 text-[13px]">
                                 <span class="tabular-nums text-gray-500" x-text="time(row.sent_at)"></span>
+                                <span class="dc-tag" :data-tone="row.direction === 'in' ? 'run' : undefined" x-text="row.direction === 'in' ? 'от человека' : 'Шохрух'"></span>
                                 <span class="font-medium text-gray-900 dark:text-gray-100" x-text="row.person ? row.person.name : 'кому — не указано'"></span>
                                 <span class="dc-tag" :data-tone="row.transcript ? 'ok' : (isSpoken(row) ? 'warn' : undefined)" x-text="kindLabel(row)"></span>
                                 <span x-show="row.source === 'manual'" class="dc-tag">вручную</span>
+                                <a x-show="row.chat_url" :href="row.chat_url" target="_blank" rel="noopener" class="text-[12.5px] text-brand-600 hover:underline">чат в Telegram</a>
                             </div>
 
                             <p x-show="row.before" class="text-[12.5px] text-gray-500">
@@ -414,7 +440,7 @@
                                 <audio controls preload="none" class="h-9 w-full max-w-md" :src="row.file_url"></audio>
                             </template>
                             <template x-if="row.file_url && row.video">
-                                <video controls preload="none" class="h-40 w-40 rounded-full object-cover" :src="row.file_url"></video>
+                                <video controls preload="none" class="max-w-xs" :class="row.kind === 'video_note' ? 'h-40 w-40 rounded-full object-cover' : 'max-h-64 rounded-lg'" :src="row.file_url"></video>
                             </template>
                             <p x-show="isSpoken(row) && !row.file_url && row.source === 'auto'" class="text-[12.5px] text-warning-600">Файл не скачался — послушайте в Telegram, в чате с этим человеком.</p>
 
@@ -425,7 +451,7 @@
                                     <textarea
                                         x-model="voiceDrafts[row.id].transcript"
                                         rows="2"
-                                        placeholder="Что он сказал"
+                                        placeholder="Что там сказано"
                                         class="w-full max-w-2xl rounded-lg border border-gray-300 bg-white px-3 py-2 text-[14px] dark:border-gray-700 dark:bg-white/[0.03] dark:text-white"
                                         x-on:keydown.ctrl.enter.prevent="saveVoice(row)"
                                     ></textarea>

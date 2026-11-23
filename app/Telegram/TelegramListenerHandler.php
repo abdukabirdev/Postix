@@ -16,6 +16,7 @@ use App\Application\Telegram\Services\ChatReader;
 use App\Application\Telegram\Services\ClientCheckSender;
 use App\Application\Telegram\Services\DutyOwners;
 use App\Application\Telegram\Services\MessageReactions;
+use App\Application\Telegram\Services\OwnerMessageBackfill;
 use App\Application\Telegram\Services\OwnerMessageLog;
 use App\Application\Telegram\Services\OwnerTakeover;
 use App\Application\Telegram\Services\RequestCancellationAsker;
@@ -312,6 +313,9 @@ final class TelegramListenerHandler extends SimpleEventHandler
                     text: (string) ($message->message ?? ''),
                     listenerKey: self::$key,
                 );
+
+                /* A person's voice or video: kept for its words to be written down. */
+                app(OwnerMessageLog::class)->incomingMedia($message, self::$key);
             }
         } catch (Throwable $e) {
             Log::error('TelegramListenerHandler: handle failed', [
@@ -336,6 +340,11 @@ final class TelegramListenerHandler extends SimpleEventHandler
             $chatId = (int) ($message->chatId ?? 0);
 
             if ($chatId <= 0 || $this->restartRequested || ! app(DutyOwners::class)->ownsPenalties(self::$key)) {
+                return;
+            }
+
+            /* A voice or video: his is kept and stands the talk back, one of ours is passed by. */
+            if (app(OwnerMessageLog::class)->outgoingMedia($message, self::$key)) {
                 return;
             }
 
@@ -504,6 +513,27 @@ final class TelegramListenerHandler extends SimpleEventHandler
                 'key' => self::$key,
                 'error' => $e->getMessage(),
                 'exception' => $e::class,
+            ]);
+        }
+    }
+
+    /**
+     * The voices and videos already in the chats of the people this account
+     * writes to, when the panel asked for them (OwnerMessageBackfill).
+     */
+    #[Cron(period: 15.0)]
+    public function backfillVoices(): void
+    {
+        if ($this->restartRequested || ! app(DutyOwners::class)->ownsPenalties(self::$key)) {
+            return;
+        }
+
+        try {
+            app(OwnerMessageBackfill::class)->tick($this, self::$key);
+        } catch (Throwable $e) {
+            Log::error('TelegramListenerHandler: voice backfill failed', [
+                'key' => self::$key,
+                'error' => $e->getMessage(),
             ]);
         }
     }

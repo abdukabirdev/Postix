@@ -207,7 +207,7 @@ return [
             'spam_messages' => 'O\'chirilgan xabarlar',
             'ai_overview' => 'Rejimlar va xarajat',
             'ai_journal' => 'SI jurnali',
-            'ai_voices' => 'Shohruh ovozli xabarlari',
+            'ai_voices' => 'Ovozli xabarlar',
             'ai_prompts' => 'Promptlar',
             'sender_requests' => 'Ruxsat so\'rovlari',
             'sender_leads' => 'Haydovchilar',
