@@ -48,6 +48,7 @@ final class DriverCheckNav
             'work' => [
                 ['ai_overview', 'ai', 'pulse'],
                 ['ai_journal', 'ai/journal', 'layers'],
+                ['ai_voices', 'ai/voices', 'message'],
             ],
             'setup' => [
                 ['ai_prompts', 'ai/prompts', 'pencil'],

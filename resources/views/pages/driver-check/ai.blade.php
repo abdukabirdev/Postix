@@ -9,6 +9,7 @@
         'overview' => 'Где работает Claude Haiku и сколько это стоит. «Тень» — ИИ пишет, но ничего не отправляется: в журнале видно, что он написал бы. Кончатся деньги или лимит — всё само переходит на бесплатные правила.',
         'journal' => 'Каждый вызов ИИ: что спросили, что он ответил, ушло ли это людям. Нажмите на строку, чтобы увидеть полностью.',
         'prompts' => 'Все тексты, которые получает ИИ. Можно править: ИИ берёт новый текст со следующего вызова. «Вернуть стандартный» отменяет правки.',
+        'voices' => 'Голосовые и кружки, которые Шохрух сам отправил людям. Послушайте и впишите, что он сказал: по этим словам ИИ учится писать как он. Голосовое, которое система не поймала, можно добавить вручную.',
     ];
 @endphp
 
@@ -24,6 +25,8 @@
             promptSave: @js(route('api.telegram.ai.prompts.save', '__KEY__')),
             promptReset: @js(route('api.telegram.ai.prompts.reset', '__KEY__')),
             testDriver: @js(route('api.telegram.ai.test.driver')),
+            voices: @js(route('api.telegram.ai.owner-messages')),
+            voice: @js(route('api.telegram.ai.owner-messages.update', '__ID__')),
         },
     })"
 >
@@ -36,7 +39,7 @@
             <x-slot:actions>
                 <x-driver-check.button
                     size="icon"
-                    x-on:click="load(); part === 'journal' && loadCalls(); part === 'prompts' && loadPrompts()"
+                    x-on:click="load(); part === 'journal' && loadCalls(); part === 'prompts' && loadPrompts(); part === 'voices' && loadVoices()"
                     ::disabled="loading"
                     :title="__('telegram.ui.refresh')"
                     :aria-label="__('telegram.ui.refresh')"
@@ -326,6 +329,133 @@
                     </template>
                 </x-driver-check.block>
             </template>
+        </div>
+        @endif
+
+        @if ($part === 'voices')
+        {{-- ===================== Shohruh's voices ===================== --}}
+
+        <div class="grid gap-4">
+            <x-driver-check.block title="Добавить голосовое вручную" :flush="false">
+                <x-slot:actions>
+                    <x-driver-check.button size="sm" variant="ghost" x-on:click="manualOpen = !manualOpen">
+                        <span x-text="manualOpen ? 'Скрыть' : 'Открыть'"></span>
+                    </x-driver-check.button>
+                </x-slot:actions>
+
+                <p x-show="!manualOpen" class="text-[13px] text-gray-500">Если голосового нет в списке ниже (например, его отправили до того, как система начала их ловить).</p>
+
+                <form x-show="manualOpen" x-cloak class="grid gap-3 sm:grid-cols-2" x-on:submit.prevent="addVoice()">
+                    <label class="block">
+                        <span class="mb-1 block text-[12.5px] text-gray-500">Кому</span>
+                        <select x-model="manual.operation_user_id" class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-[14px] dark:border-gray-700 dark:bg-gray-900 dark:text-white">
+                            <option value="">— не важно —</option>
+                            <template x-for="person in people" :key="person.id">
+                                <option :value="person.id" x-text="person.name"></option>
+                            </template>
+                        </select>
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-[12.5px] text-gray-500">Когда</span>
+                        <input type="datetime-local" x-model="manual.sent_at" class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-[14px] dark:border-gray-700 dark:bg-white/[0.03] dark:text-white">
+                    </label>
+                    <label class="block sm:col-span-2">
+                        <span class="mb-1 block text-[12.5px] text-gray-500">Ссылка</span>
+                        <input type="text" x-model="manual.link" placeholder="https://…" class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-[14px] dark:border-gray-700 dark:bg-white/[0.03] dark:text-white">
+                    </label>
+                    <label class="block sm:col-span-2">
+                        <span class="mb-1 block text-[12.5px] text-gray-500">Что он сказал</span>
+                        <textarea x-model="manual.transcript" rows="3" class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-[14px] dark:border-gray-700 dark:bg-white/[0.03] dark:text-white"></textarea>
+                    </label>
+                    <div class="sm:col-span-2">
+                        <x-driver-check.button type="submit" variant="primary" size="sm" ::disabled="busy">Добавить</x-driver-check.button>
+                    </div>
+                </form>
+            </x-driver-check.block>
+
+            <x-driver-check.block title="Что Шохрух отправил сам">
+                <x-slot:actions>
+                    <div class="inline-flex overflow-hidden rounded-lg border border-gray-300 dark:border-gray-700">
+                        <template x-for="tab in voiceTabs" :key="tab.key">
+                            <button
+                                type="button"
+                                class="px-3 py-1.5 text-[12.5px] font-medium transition"
+                                :class="voiceFilter.show === tab.key ? 'bg-gray-800 text-white dark:bg-white dark:text-gray-900' : 'bg-white text-gray-600 hover:bg-gray-50 dark:bg-transparent dark:text-gray-300 dark:hover:bg-white/[0.06]'"
+                                x-on:click="setVoiceFilter('show', tab.key)"
+                            >
+                                <span x-text="tab.title"></span>
+                                <span class="tabular-nums opacity-70" x-text="voiceCounts[tab.key] ?? 0"></span>
+                            </button>
+                        </template>
+                    </div>
+                    <select class="rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-[13px] dark:border-gray-700 dark:bg-gray-900 dark:text-white" x-on:change="setVoiceFilter('person', $event.target.value)">
+                        <option value="">Все люди</option>
+                        <template x-for="person in people" :key="person.id">
+                            <option :value="person.id" x-text="person.name"></option>
+                        </template>
+                    </select>
+                </x-slot:actions>
+
+                <ul class="divide-y divide-gray-100 dark:divide-gray-800">
+                    <template x-for="row in voices" :key="row.id">
+                        <li class="grid gap-2 px-4 py-3 sm:px-5">
+                            <div class="flex flex-wrap items-center gap-2 text-[13px]">
+                                <span class="tabular-nums text-gray-500" x-text="time(row.sent_at)"></span>
+                                <span class="font-medium text-gray-900 dark:text-gray-100" x-text="row.person ? row.person.name : 'кому — не указано'"></span>
+                                <span class="dc-tag" :data-tone="row.transcript ? 'ok' : (isSpoken(row) ? 'warn' : undefined)" x-text="kindLabel(row)"></span>
+                                <span x-show="row.source === 'manual'" class="dc-tag">вручную</span>
+                            </div>
+
+                            <p x-show="row.before" class="text-[12.5px] text-gray-500">
+                                ИИ перед этим: <span class="text-gray-700 dark:text-gray-300" x-text="row.before && ('«' + row.before.text + '»')"></span>
+                            </p>
+
+                            <template x-if="row.file_url && !row.video">
+                                <audio controls preload="none" class="h-9 w-full max-w-md" :src="row.file_url"></audio>
+                            </template>
+                            <template x-if="row.file_url && row.video">
+                                <video controls preload="none" class="h-40 w-40 rounded-full object-cover" :src="row.file_url"></video>
+                            </template>
+                            <p x-show="isSpoken(row) && !row.file_url && row.source === 'auto'" class="text-[12.5px] text-warning-600">Файл не скачался — послушайте в Telegram, в чате с этим человеком.</p>
+
+                            <p x-show="row.text" class="whitespace-pre-wrap text-[13.5px] text-gray-800 dark:text-gray-100" x-text="row.text"></p>
+
+                            <template x-if="isSpoken(row)">
+                                <div class="grid gap-2">
+                                    <textarea
+                                        x-model="voiceDrafts[row.id].transcript"
+                                        rows="2"
+                                        placeholder="Что он сказал"
+                                        class="w-full max-w-2xl rounded-lg border border-gray-300 bg-white px-3 py-2 text-[14px] dark:border-gray-700 dark:bg-white/[0.03] dark:text-white"
+                                        x-on:keydown.ctrl.enter.prevent="saveVoice(row)"
+                                    ></textarea>
+                                    <div class="flex max-w-2xl flex-wrap items-center gap-2">
+                                        <input
+                                            type="text"
+                                            x-model="voiceDrafts[row.id].link"
+                                            placeholder="Ссылка (не обязательно)"
+                                            class="min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-[13px] dark:border-gray-700 dark:bg-white/[0.03] dark:text-white"
+                                        >
+                                        <x-driver-check.button size="sm" variant="primary" x-on:click="saveVoice(row)" ::disabled="busy || !voiceChanged(row)">Сохранить</x-driver-check.button>
+                                        <x-driver-check.button size="sm" variant="ghost" x-on:click="deleteVoice(row)" ::disabled="busy" title="Удалить">
+                                            <x-driver-check.icon name="trash" class="h-4 w-4" />
+                                        </x-driver-check.button>
+                                    </div>
+                                    <a x-show="row.link" :href="row.link" target="_blank" rel="noopener" class="text-[12.5px] text-brand-600 hover:underline" x-text="row.link"></a>
+                                </div>
+                            </template>
+                        </li>
+                    </template>
+                </ul>
+
+                <p x-show="voicesLoaded && voices.length === 0" x-cloak class="dc-none" x-text="voiceFilter.show === 'todo' ? 'Всё расписано' : 'Пока ничего нет'"></p>
+
+                <x-slot:foot>
+                    <div x-show="voicesMore" x-cloak class="flex justify-center p-3">
+                        <x-driver-check.button size="sm" x-on:click="loadVoices(true)">Показать ещё</x-driver-check.button>
+                    </div>
+                </x-slot:foot>
+            </x-driver-check.block>
         </div>
         @endif
 

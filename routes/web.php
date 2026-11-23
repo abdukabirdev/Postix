@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\Telegram\AiController;
+use App\Http\Controllers\Api\Telegram\AiOwnerMessageController;
 use App\Http\Controllers\Api\Telegram\ClientCheckController;
 use App\Http\Controllers\Api\Telegram\ContactAccountsController;
 use App\Http\Controllers\Api\Telegram\ContactCatalogController;
@@ -462,6 +463,7 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
         Route::get('/ai', [DriverCheckController::class, 'ai'])->name('driver-check.ai');
         Route::get('/ai/journal', [DriverCheckController::class, 'aiJournal'])->name('driver-check.ai.journal');
         Route::get('/ai/prompts', [DriverCheckController::class, 'aiPrompts'])->name('driver-check.ai.prompts');
+        Route::get('/ai/voices', [DriverCheckController::class, 'aiVoices'])->name('driver-check.ai.voices');
 
         /*
          * The sender bot: our people write to it, it posts their message
@@ -1041,6 +1043,19 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::put('/prompts/{key}', 'savePrompt')->name('api.telegram.ai.prompts.save');
                 Route::delete('/prompts/{key}', 'resetPrompt')->name('api.telegram.ai.prompts.reset');
                 Route::post('/test/driver', 'testDriver')->name('api.telegram.ai.test.driver');
+            });
+
+        /*
+         * What Shohruh sent by hand: his voices to listen to and write down.
+         */
+        Route::prefix('/ai/owner-messages')
+            ->controller(AiOwnerMessageController::class)
+            ->group(function () {
+                Route::get('/', 'index')->name('api.telegram.ai.owner-messages');
+                Route::post('/', 'store')->name('api.telegram.ai.owner-messages.store');
+                Route::patch('/{message}', 'update')->name('api.telegram.ai.owner-messages.update');
+                Route::delete('/{message}', 'destroy')->name('api.telegram.ai.owner-messages.destroy');
+                Route::get('/{message}/file', 'file')->name('api.telegram.ai.owner-messages.file');
             });
 
         /*

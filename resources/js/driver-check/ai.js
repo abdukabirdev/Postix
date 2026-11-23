@@ -10,6 +10,8 @@
 |   journal   every call: what was asked, what Claude answered, used or not
 |   prompts   every prompt, editable, with "back to the default", and the
 |             whole prompt of each area as Claude receives it
+|   voices    what Shohruh sent by hand: his voices to listen to and write
+|             down, and the ones added by hand (a link and the words)
 |
 */
 
@@ -37,6 +39,23 @@ export const AI_PROMPTS = {
 };
 
 const MODE_LABELS = { off: 'Выкл', shadow: 'Тень', live: 'Вкл' };
+
+const VOICE_TABS = [
+    { key: 'todo', title: 'Не расписаны' },
+    { key: 'voices', title: 'Все голосовые' },
+    { key: 'all', title: 'Всё, что писал сам' },
+];
+
+const KIND_LABELS = {
+    text: 'текст',
+    voice: 'голосовое',
+    video_note: 'кружок',
+    photo: 'фото',
+    sticker: 'стикер',
+    gif: 'GIF',
+    video: 'видео',
+    file: 'файл',
+};
 
 const BLOCKERS = {
     no_key: 'Нет ключа ANTHROPIC_API_KEY в .env — работают бесплатные правила.',
@@ -73,6 +92,17 @@ export function aiPage(config) {
         showDefault: {},
         whole: null,
 
+        voiceTabs: VOICE_TABS,
+        voices: [],
+        voicesLoaded: false,
+        voicesMore: false,
+        voiceCounts: {},
+        voiceDrafts: {},
+        voiceFilter: { show: 'todo', person: '' },
+        people: [],
+        manualOpen: false,
+        manual: { operation_user_id: '', link: '', transcript: '', sent_at: '' },
+
         test: { expected: '', first_name: '', last_name: '', username: '' },
         testing: false,
         testResult: null,
@@ -86,6 +116,10 @@ export function aiPage(config) {
 
             if (this.part === 'prompts') {
                 this.loadPrompts();
+            }
+
+            if (this.part === 'voices') {
+                this.loadVoices();
             }
 
             this.timer = setInterval(() => {
@@ -347,6 +381,133 @@ export function aiPage(config) {
             text += '\n\n\nСООБЩЕНИЕ ДЛЯ ИИ (пример)\n\n' + (spec.user || 'Собирается из события: человек, его профиль, последние сообщения чата, краткая сводка. Появится, когда подключим этот раздел.');
 
             return text;
+        },
+
+        /* ---------- Shohruh's voices ---------- */
+
+        voicesUrl(before = null) {
+            const params = new URLSearchParams();
+
+            params.set('show', this.voiceFilter.show);
+            if (this.voiceFilter.person) params.set('person', this.voiceFilter.person);
+            if (before) params.set('before', before);
+
+            return this.endpoints.voices + '?' + params.toString();
+        },
+
+        async loadVoices(more = false) {
+            const last = more ? this.voices[this.voices.length - 1] : null;
+
+            try {
+                const json = await requestJson(this.voicesUrl(last ? last.id : null));
+
+                for (const row of json.data) {
+                    this.voiceDrafts[row.id] = { transcript: row.transcript || '', link: row.link || '' };
+                }
+
+                this.voices = more ? this.voices.concat(json.data) : json.data;
+                this.voicesMore = json.more;
+                this.voiceCounts = json.counts;
+                this.people = json.people;
+                this.voicesLoaded = true;
+            } catch (e) {
+                this.error = e.message;
+            }
+        },
+
+        setVoiceFilter(key, value) {
+            this.voiceFilter[key] = value;
+            this.loadVoices();
+        },
+
+        isSpoken(row) {
+            return row.kind === 'voice' || row.kind === 'video_note';
+        },
+
+        kindLabel(row) {
+            const label = KIND_LABELS[row.kind] ?? row.kind;
+
+            return row.seconds ? label + ' · ' + row.seconds + ' с' : label;
+        },
+
+        voiceChanged(row) {
+            const draft = this.voiceDrafts[row.id];
+
+            return draft && (draft.transcript.trim() !== (row.transcript || '') || draft.link.trim() !== (row.link || ''));
+        },
+
+        async saveVoice(row) {
+            if (this.busy || !this.voiceChanged(row)) {
+                return;
+            }
+
+            this.busy = true;
+
+            try {
+                const draft = this.voiceDrafts[row.id];
+                const saved = (await requestJson(this.endpoints.voice.replace('__ID__', row.id), 'PATCH', {
+                    transcript: draft.transcript,
+                    link: draft.link,
+                })).data;
+
+                Object.assign(row, saved);
+                this.voiceDrafts[row.id] = { transcript: saved.transcript || '', link: saved.link || '' };
+                notify('Сохранено');
+
+                /* In "not written yet" a written one leaves the list. */
+                if (this.voiceFilter.show === 'todo' && saved.transcript) {
+                    this.voices = this.voices.filter((item) => item.id !== row.id);
+                    this.voiceCounts.todo = Math.max(0, (this.voiceCounts.todo ?? 1) - 1);
+                }
+            } catch (e) {
+                notify(e.message, false);
+            } finally {
+                this.busy = false;
+            }
+        },
+
+        async deleteVoice(row) {
+            if (!window.confirm('Удалить это сообщение из списка? Файл голосового тоже удалится.')) {
+                return;
+            }
+
+            this.busy = true;
+
+            try {
+                await requestJson(this.endpoints.voice.replace('__ID__', row.id), 'DELETE');
+                notify('Удалено');
+                this.loadVoices();
+            } catch (e) {
+                notify(e.message, false);
+            } finally {
+                this.busy = false;
+            }
+        },
+
+        async addVoice() {
+            if (!this.manual.transcript.trim()) {
+                notify('Впишите, что он сказал', false);
+
+                return;
+            }
+
+            this.busy = true;
+
+            try {
+                await requestJson(this.endpoints.voices, 'POST', {
+                    operation_user_id: this.manual.operation_user_id ? Number(this.manual.operation_user_id) : null,
+                    link: this.manual.link || null,
+                    transcript: this.manual.transcript,
+                    sent_at: this.manual.sent_at || null,
+                });
+                notify('Добавлено');
+                this.manual = { operation_user_id: '', link: '', transcript: '', sent_at: '' };
+                this.loadVoices();
+            } catch (e) {
+                notify(e.message, false);
+            } finally {
+                this.busy = false;
+            }
         },
 
         /* ---------- helpers ---------- */

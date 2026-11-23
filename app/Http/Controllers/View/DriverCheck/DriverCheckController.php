@@ -409,6 +409,11 @@ final class DriverCheckController extends Controller
         return view('pages.driver-check.ai', ['part' => 'prompts']);
     }
 
+    public function aiVoices()
+    {
+        return view('pages.driver-check.ai', ['part' => 'voices']);
+    }
+
     public function senderBot()
     {
         return view('pages.driver-check.sender-bot', ['part' => 'requests']);

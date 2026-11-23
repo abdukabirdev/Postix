@@ -16,6 +16,7 @@ use App\Application\Telegram\Services\ChatReader;
 use App\Application\Telegram\Services\ClientCheckSender;
 use App\Application\Telegram\Services\DutyOwners;
 use App\Application\Telegram\Services\MessageReactions;
+use App\Application\Telegram\Services\OwnerMessageLog;
 use App\Application\Telegram\Services\OwnerTakeover;
 use App\Application\Telegram\Services\RequestCancellationAsker;
 use App\Application\Telegram\Services\SenderBotNotices;
@@ -338,7 +339,12 @@ final class TelegramListenerHandler extends SimpleEventHandler
                 return;
             }
 
-            app(OwnerTakeover::class)->outgoing($chatId, self::$key, (int) ($message->date ?? 0));
+            $person = app(OwnerTakeover::class)->outgoing($chatId, self::$key, (int) ($message->date ?? 0));
+
+            /* His own words or voice, kept for the panel and the weekly look at how he talks. */
+            if ($person !== null) {
+                app(OwnerMessageLog::class)->fromTelegram($message, $person, self::$key);
+            }
         } catch (Throwable $e) {
             Log::warning('TelegramListenerHandler: outgoing message not read', [
                 'key' => self::$key,

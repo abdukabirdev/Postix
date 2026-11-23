@@ -207,6 +207,7 @@ return [
             'spam_messages' => 'Удалённые сообщения',
             'ai_overview' => 'Режимы и расходы',
             'ai_journal' => 'Журнал ИИ',
+            'ai_voices' => 'Голосовые Шохруха',
             'ai_prompts' => 'Промпты',
             'sender_requests' => 'Запросы на доступ',
             'sender_leads' => 'Водители',
