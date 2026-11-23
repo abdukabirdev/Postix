@@ -58,11 +58,18 @@ final readonly class ClientCheckRules
 
     /**
      * Penalties are only handled inside these hours (app timezone); what
-     * the bot posts outside them is recorded and ignored.
+     * the bot posts outside them is recorded and ignored. from/to are
+     * Monday to Friday; Saturday and Sunday have their own window, none =
+     * a day off. The office: Mon-Fri 09-18, Sat 10-16, Sunday off (lunch
+     * is not taken out).
      */
     public const DEFAULT_WORK_FROM = '09:00';
 
     public const DEFAULT_WORK_TO = '18:00';
+
+    public const DEFAULT_SATURDAY = ['from' => '10:00', 'to' => '16:00'];
+
+    public const DEFAULT_SUNDAY = null;
 
     /**
      * What a phrase may contain; filled in by ClientCheckEscalation. The
@@ -96,6 +103,11 @@ final readonly class ClientCheckRules
          */
         public ?string $workFrom = self::DEFAULT_WORK_FROM,
         public ?string $workTo = self::DEFAULT_WORK_TO,
+        /*
+         * {from, to} or null - a day off.
+         */
+        public ?array $saturday = self::DEFAULT_SATURDAY,
+        public ?array $sunday = self::DEFAULT_SUNDAY,
     ) {
     }
 
@@ -134,6 +146,13 @@ final readonly class ClientCheckRules
         $from = self::clock($hours['from'] ?? null);
         $to = self::clock($hours['to'] ?? null);
 
+        /*
+         * Rules saved before the weekend had its own hours get the office's:
+         * Saturday 10-16, Sunday off.
+         */
+        $saturday = array_key_exists('saturday', $hours) ? self::window($hours['saturday']) : self::DEFAULT_SATURDAY;
+        $sunday = array_key_exists('sunday', $hours) ? self::window($hours['sunday']) : self::DEFAULT_SUNDAY;
+
         return new self(
             ladders: $ladders,
             /* Same default as config/client_checks.php: 5 seconds. */
@@ -143,6 +162,8 @@ final readonly class ClientCheckRules
             /* One end alone is no window: both or none. */
             workFrom: $from !== null && $to !== null ? $from : null,
             workTo: $from !== null && $to !== null ? $to : null,
+            saturday: $saturday,
+            sunday: $sunday,
         );
     }
 
@@ -173,6 +194,8 @@ final readonly class ClientCheckRules
             'working_hours' => [
                 'from' => $this->workFrom,
                 'to' => $this->workTo,
+                'saturday' => $this->saturday,
+                'sunday' => $this->sunday,
             ],
         ];
     }
@@ -180,21 +203,44 @@ final readonly class ClientCheckRules
     /**
      * Inside the working hours, in the app timezone (Asia/Tashkent): from
      * included, to excluded - 09:00-18:00 takes 09:00 and ignores 18:00.
-     * A window that runs past midnight (22:00-06:00) works too.
+     * A window that runs past midnight (22:00-06:00) works too. Saturday
+     * and Sunday go by their own window; a day without one is off.
      */
     public function withinWorkingHours(?DateTimeInterface $at = null): bool
     {
-        if ($this->workFrom === null || $this->workTo === null || $this->workFrom === $this->workTo) {
+        $local = Carbon::instance($at ?? now())->setTimezone(config('app.timezone'));
+
+        if ($this->isDayOff($local)) {
+            return false;
+        }
+
+        [$from, $to] = match ($local->dayOfWeekIso) {
+            6 => [$this->saturday['from'], $this->saturday['to']],
+            7 => [$this->sunday['from'], $this->sunday['to']],
+            default => [$this->workFrom, $this->workTo],
+        };
+
+        if ($from === null || $to === null || $from === $to) {
             return true;
         }
 
-        $time = Carbon::instance($at ?? now())
-            ->setTimezone(config('app.timezone'))
-            ->format('H:i');
+        $time = $local->format('H:i');
 
-        return $this->workFrom < $this->workTo
-            ? $time >= $this->workFrom && $time < $this->workTo
-            : $time >= $this->workFrom || $time < $this->workTo;
+        return $from < $to
+            ? $time >= $from && $time < $to
+            : $time >= $from || $time < $to;
+    }
+
+    /**
+     * Saturday or Sunday without hours: nobody is written to that day.
+     */
+    public function isDayOff(?DateTimeInterface $at = null): bool
+    {
+        return match (Carbon::instance($at ?? now())->setTimezone(config('app.timezone'))->dayOfWeekIso) {
+            6 => $this->saturday === null,
+            7 => $this->sunday === null,
+            default => false,
+        };
     }
 
     /**
@@ -364,6 +410,22 @@ final readonly class ClientCheckRules
         }
 
         return sprintf('%02d:%s', (int) $m[1], $m[2]);
+    }
+
+    /**
+     * A day's {from, to}; anything without both ends (or with the same
+     * two) is no window - the day is off.
+     *
+     * @return array{from: string, to: string}|null
+     */
+    private static function window(mixed $value): ?array
+    {
+        $value = is_array($value) ? $value : [];
+
+        $from = self::clock($value['from'] ?? null);
+        $to = self::clock($value['to'] ?? null);
+
+        return $from !== null && $to !== null && $from !== $to ? ['from' => $from, 'to' => $to] : null;
     }
 
     private static function positive(mixed $value): ?int

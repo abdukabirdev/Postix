@@ -83,9 +83,14 @@ final class UntrackedOrdersReminder
 
     /**
      * Within `untracked.hours` (app timezone). Both null: every hour.
+     * Never on a day off of the penalties (Sunday).
      */
     public static function withinHours(): bool
     {
+        if (app(ClientCheckRulesStore::class)->current()->isDayOff()) {
+            return false;
+        }
+
         $from = config('client_checks.untracked.hours.from');
         $to = config('client_checks.untracked.hours.to');
 

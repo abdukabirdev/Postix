@@ -459,11 +459,16 @@ return [
             'how_text' => 'Til va ohang odamning kartasidan olinadi: sales uchun standart rus tili, operatorlar uchun o\'zbek tili. «Hurmat bilan» ham o\'sha yerda yoqiladi. Bo\'sh variant eng yaqini bilan almashtiriladi: boshqa ohang, pastki daraja, oxirgi chora sifatida boshqa til.',
         ],
         'hours' => [
-            'hint' => 'Bu vaqtdan tashqari kelgan jarimalar yoziladi, lekin hech kimga yuborilmaydi. Toshkent vaqti.',
+            'hint' => 'Bu vaqtdan tashqari kelgan jarimalar yoziladi, lekin hech kimga yuborilmaydi. Toshkent vaqti. Tushlik hisobga olinmaydi.',
             'from' => 'Dan',
             'to' => 'Gacha',
             'always' => 'Kun bo\'yi',
             'clear' => 'Cheklovsiz',
+            'weekdays' => 'Du–Ju',
+            'saturday' => 'Shanba',
+            'sunday' => 'Yakshanba',
+            'day_off' => 'Dam olish kuni',
+            'make_day_off' => 'Dam olish kuni qilish',
         ],
         'languages' => [
             'uz' => 'O\'zbekcha',

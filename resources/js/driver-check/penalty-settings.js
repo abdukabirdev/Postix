@@ -126,7 +126,26 @@ function toForm(rules) {
         /* '' and '' = no limit; rules saved before hours existed come back with the default. */
         work_from: rules.working_hours ? (rules.working_hours.from ?? '') : '09:00',
         work_to: rules.working_hours ? (rules.working_hours.to ?? '') : '18:00',
+        /* The weekend's own hours; empty = a day off. Not saved yet: Sat 10-16, Sunday off. */
+        sat_from: dayEnd(rules.working_hours, 'saturday', 'from', '10:00'),
+        sat_to: dayEnd(rules.working_hours, 'saturday', 'to', '16:00'),
+        sun_from: dayEnd(rules.working_hours, 'sunday', 'from', ''),
+        sun_to: dayEnd(rules.working_hours, 'sunday', 'to', ''),
     };
+}
+
+/** One end of a weekend day's window as the form holds it. */
+function dayEnd(hours, day, end, fallback) {
+    if (!hours || !(day in hours)) {
+        return fallback;
+    }
+
+    return hours[day]?.[end] ?? '';
+}
+
+/** A weekend day for the API: null (a day off) when both ends are empty; one end alone is left for the server to refuse. */
+function dayWindow(from, to) {
+    return from || to ? { from: from || null, to: to || null } : null;
 }
 
 /** Form shape -> what the API takes. */
@@ -141,6 +160,8 @@ function toPayload(form) {
         working_hours: {
             from: form.work_from || null,
             to: form.work_to || null,
+            saturday: dayWindow(form.sat_from, form.sat_to),
+            sunday: dayWindow(form.sun_from, form.sun_to),
         },
     };
 }
@@ -395,6 +416,16 @@ export function penaltySettingsPage(config) {
 
         hoursSet() {
             return !!(this.form.work_from && this.form.work_to);
+        },
+
+        /** A weekend day off: both ends emptied. */
+        dayOff(day) {
+            this.form[day + '_from'] = '';
+            this.form[day + '_to'] = '';
+        },
+
+        dayWorks(day) {
+            return !!(this.form[day + '_from'] && this.form[day + '_to']);
         },
 
         notify(message, success = true) {

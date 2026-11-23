@@ -291,13 +291,37 @@ class PeoplePanelTest extends TestCase
             ->assertJsonCount(1, 'data.roles.sales.levels')
             ->assertJsonPath('data.roles.sales.levels.0.phrases.ru.plain', ['Только sales'])
             ->assertJsonPath('data.batch_quiet_seconds', 25)
-            ->assertJsonPath('data.working_hours', ['from' => '08:30', 'to' => '19:00'])
+            /* the weekend not sent: Saturday 10-16, Sunday off */
+            ->assertJsonPath('data.working_hours', [
+                'from' => '08:30',
+                'to' => '19:00',
+                'saturday' => ['from' => '10:00', 'to' => '16:00'],
+                'sunday' => null,
+            ])
             ->assertJsonPath('defaults.roles.operation.levels.0.phrases.uz.plain.0', 'cfg');
 
         /* Both ends empty: no limit. */
         $this->putJson('/api/telegram/client-checks/rules', $this->validRules(['working_hours' => ['from' => null, 'to' => null]]))
             ->assertOk()
-            ->assertJsonPath('data.working_hours', ['from' => null, 'to' => null]);
+            ->assertJsonPath('data.working_hours.from', null)
+            ->assertJsonPath('data.working_hours.to', null);
+
+        /* The weekend as the panel sends it. */
+        $this->putJson('/api/telegram/client-checks/rules', $this->validRules(['working_hours' => [
+            'from' => '09:00', 'to' => '18:00',
+            'saturday' => null,
+            'sunday' => ['from' => '11:00', 'to' => '14:00'],
+        ]]))
+            ->assertOk()
+            ->assertJsonPath('data.working_hours.saturday', null)
+            ->assertJsonPath('data.working_hours.sunday', ['from' => '11:00', 'to' => '14:00']);
+
+        $this->putJson('/api/telegram/client-checks/rules', $this->validRules(['working_hours' => [
+            'from' => '09:00', 'to' => '18:00',
+            'saturday' => ['from' => '10:00', 'to' => null],
+        ]]))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('working_hours.saturday.to');
 
         /* One end alone, or a bad time, is refused. */
         $this->putJson('/api/telegram/client-checks/rules', $this->validRules(['working_hours' => ['from' => '09:00', 'to' => null]]))

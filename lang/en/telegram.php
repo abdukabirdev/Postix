@@ -471,11 +471,16 @@ return [
             'how_text' => 'Language and tone come from the person\'s card: Russian for sales and Uzbek for operators by default; "Respectful" is switched on there too. An empty set is filled from the nearest one: the other tone, a lower level, and only as a last resort the other language.',
         ],
         'hours' => [
-            'hint' => 'Penalties outside these hours are recorded but sent to nobody. Tashkent time.',
+            'hint' => 'Penalties outside these hours are recorded but sent to nobody. Tashkent time. Lunch breaks are not taken out.',
             'from' => 'From',
             'to' => 'To',
             'always' => 'Around the clock',
             'clear' => 'No limit',
+            'weekdays' => 'Mon–Fri',
+            'saturday' => 'Saturday',
+            'sunday' => 'Sunday',
+            'day_off' => 'Day off',
+            'make_day_off' => 'Make it a day off',
         ],
         'languages' => [
             'uz' => 'O\'zbekcha',

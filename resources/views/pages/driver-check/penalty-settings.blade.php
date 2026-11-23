@@ -552,7 +552,12 @@
                         ></span>
                     </div>
 
-                    <div class="mt-3 grid grid-cols-2 gap-3">
+                    {{-- Monday to Friday --}}
+                    <p class="mt-3 text-[11px] font-semibold text-gray-700 dark:text-gray-300">
+                        {{ __('telegram.penalty_settings.hours.weekdays') }}
+                    </p>
+
+                    <div class="mt-1 grid grid-cols-2 gap-3">
                         @foreach (['work_from' => 'from', 'work_to' => 'to'] as $field => $end)
                             <label class="min-w-0">
                                 <span class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-gray-400">
@@ -587,6 +592,56 @@
                         class="mt-2 text-[12px] font-medium text-gray-500 underline-offset-2 hover:text-gray-900 hover:underline
                                dark:text-gray-400 dark:hover:text-white"
                     >{{ __('telegram.penalty_settings.hours.clear') }}</button>
+
+                    {{-- Saturday and Sunday: their own hours, empty = a day off --}}
+                    @foreach (['sat' => 'saturday', 'sun' => 'sunday'] as $short => $day)
+                        <div class="mt-3 flex items-center justify-between gap-2">
+                            <p class="text-[11px] font-semibold text-gray-700 dark:text-gray-300">
+                                {{ __("telegram.penalty_settings.hours.{$day}") }}
+                            </p>
+
+                            <span
+                                x-show="! dayWorks('{{ $short }}')"
+                                class="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-semibold text-gray-500 dark:bg-white/[0.06] dark:text-gray-400"
+                            >{{ __('telegram.penalty_settings.hours.day_off') }}</span>
+                        </div>
+
+                        <div class="mt-1 grid grid-cols-2 gap-3">
+                            @foreach (['from', 'to'] as $end)
+                                <label class="min-w-0">
+                                    <span class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-gray-400">
+                                        {{ __("telegram.penalty_settings.hours.{$end}") }}
+                                    </span>
+                                    <input
+                                        type="time"
+                                        step="60"
+                                        x-model="form.{{ $short }}_{{ $end }}"
+                                        class="h-10 w-full rounded-lg border bg-white px-3 text-sm tabular-nums text-gray-900 outline-none
+                                               transition focus:border-brand-500 focus:ring-4 focus:ring-brand-500/10
+                                               dark:bg-gray-900 dark:text-white"
+                                        :class="fieldError('working_hours.{{ $day }}.{{ $end }}')
+                                            ? 'border-error-400 dark:border-error-500/60'
+                                            : 'border-gray-300 dark:border-gray-700'"
+                                    >
+                                    <span
+                                        x-show="fieldError('working_hours.{{ $day }}.{{ $end }}')"
+                                        x-cloak
+                                        class="mt-1 block text-[11px] text-error-600 dark:text-error-400"
+                                        x-text="fieldError('working_hours.{{ $day }}.{{ $end }}')"
+                                    ></span>
+                                </label>
+                            @endforeach
+                        </div>
+
+                        <button
+                            type="button"
+                            x-show="dayWorks('{{ $short }}')"
+                            x-cloak
+                            x-on:click="dayOff('{{ $short }}')"
+                            class="mt-2 text-[12px] font-medium text-gray-500 underline-offset-2 hover:text-gray-900 hover:underline
+                                   dark:text-gray-400 dark:hover:text-white"
+                        >{{ __('telegram.penalty_settings.hours.make_day_off') }}</button>
+                    @endforeach
                 </x-driver-check.surface>
 
                 {{-- Timing --}}

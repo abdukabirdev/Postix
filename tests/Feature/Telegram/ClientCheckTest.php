@@ -1163,6 +1163,52 @@ class ClientCheckTest extends TestCase
     }
 
     /**
+     * The office: Mon-Fri 09-18, Saturday 10-16, Sunday off.
+     */
+    public function test_saturday_has_its_own_hours_and_sunday_is_off(): void
+    {
+        /* 2026-11-21 is a Saturday, 2026-11-22 a Sunday. */
+        $at = static fn (string $t) => Carbon::parse($t, 'Asia/Tashkent');
+
+        /* Saved before the weekend had hours: the office's. */
+        $old = ClientCheckRules::fromArray(['working_hours' => ['from' => '09:00', 'to' => '18:00']]);
+        $this->assertFalse($old->withinWorkingHours($at('2026-11-21 09:30')));
+        $this->assertTrue($old->withinWorkingHours($at('2026-11-21 10:00')));
+        $this->assertTrue($old->withinWorkingHours($at('2026-11-21 15:59')));
+        $this->assertFalse($old->withinWorkingHours($at('2026-11-21 16:00')));
+        $this->assertFalse($old->withinWorkingHours($at('2026-11-22 12:00')));
+        $this->assertTrue($old->isDayOff($at('2026-11-22 12:00')));
+        $this->assertTrue($old->withinWorkingHours($at('2026-11-23 09:00')));
+
+        /* "No limit" on weekdays does not open Sunday. */
+        $always = ClientCheckRules::fromArray(['working_hours' => ['from' => null, 'to' => null]]);
+        $this->assertTrue($always->withinWorkingHours($at('2026-11-20 03:00')));
+        $this->assertFalse($always->withinWorkingHours($at('2026-11-22 12:00')));
+
+        /* Both days as saved: Saturday off, Sunday open. */
+        $saved = ClientCheckRules::fromArray(['working_hours' => [
+            'from' => '09:00', 'to' => '18:00',
+            'saturday' => null,
+            'sunday' => ['from' => '11:00', 'to' => '13:00'],
+        ]]);
+        $this->assertFalse($saved->withinWorkingHours($at('2026-11-21 12:00')));
+        $this->assertTrue($saved->withinWorkingHours($at('2026-11-22 12:00')));
+        $this->assertSame(['from' => '11:00', 'to' => '13:00'], $saved->toArray()['working_hours']['sunday']);
+    }
+
+    public function test_no_penalty_goes_out_on_sunday(): void
+    {
+        $this->person();
+
+        Carbon::setTestNow('2026-11-22 12:00:00');
+        $check = $this->penalty(request: 'SUN1');
+
+        $this->assertSame(TelegramClientCheckStatus::Skipped, $check->refresh()->status);
+        $this->assertSame(TelegramClientCheck::REASON_OUTSIDE_HOURS, $check->reason);
+        $this->assertSame([], $this->messages->calls);
+    }
+
+    /**
      * The shipped defaults: sales get one respectful text on every penalty.
      */
     public function test_sales_get_their_own_respectful_text_by_default(): void
@@ -3672,7 +3718,8 @@ class ClientCheckTest extends TestCase
         $this->ask();
         $this->assertCount($count, $this->messages->sent());
 
-        Carbon::setTestNow('2026-10-03 09:05:00');
+        /* 2026-10-03 is a Saturday: the office opens at 10. */
+        Carbon::setTestNow('2026-10-03 10:05:00');
         $this->ask();
 
         $this->assertCount($count + 1, $this->messages->sent());
@@ -3851,6 +3898,18 @@ class ClientCheckTest extends TestCase
             $this->assertNotSame($last, $text);
             $last = $text;
         }
+    }
+
+    public function test_no_untracked_reminder_on_sunday(): void
+    {
+        $this->person();
+
+        /* 2026-11-22 is a Sunday. */
+        Carbon::setTestNow('2026-11-22 12:00:00');
+        $this->untracked('12:00', 3);
+        $this->remindUntracked();
+
+        $this->assertSame([], $this->messages->sent());
     }
 
     public function test_a_newer_report_replaces_one_not_sent_and_outside_the_hours_nothing_goes(): void

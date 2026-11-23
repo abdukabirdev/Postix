@@ -36,6 +36,16 @@ final class ClientCheckRulesRequest extends FormRequest
             'working_hours' => ['nullable', 'array'],
             'working_hours.from' => ['nullable', 'date_format:H:i', 'required_with:working_hours.to'],
             'working_hours.to' => ['nullable', 'date_format:H:i', 'required_with:working_hours.from'],
+
+            /*
+             * The weekend's own hours; empty = a day off.
+             */
+            'working_hours.saturday' => ['nullable', 'array'],
+            'working_hours.saturday.from' => ['nullable', 'date_format:H:i', 'required_with:working_hours.saturday.to'],
+            'working_hours.saturday.to' => ['nullable', 'date_format:H:i', 'required_with:working_hours.saturday.from'],
+            'working_hours.sunday' => ['nullable', 'array'],
+            'working_hours.sunday.from' => ['nullable', 'date_format:H:i', 'required_with:working_hours.sunday.to'],
+            'working_hours.sunday.to' => ['nullable', 'date_format:H:i', 'required_with:working_hours.sunday.from'],
         ];
 
         foreach (OperationUser::ROLES as $role) {

@@ -109,11 +109,15 @@ return [
      * Penalties are only handled inside these hours (app timezone,
      * Asia/Tashkent): what the bot posts before 09:00 or from 18:00 on is
      * recorded and ignored - nothing is forwarded, no comment follows.
-     * Both null: every hour counts.
+     * Both null: every hour counts. from/to are Monday to Friday;
+     * Saturday and Sunday have their own {from, to}, null = a day off.
+     * Lunch breaks are not taken out.
      */
     'working_hours' => [
         'from' => '09:00',
         'to' => '18:00',
+        'saturday' => ['from' => '10:00', 'to' => '16:00'],
+        'sunday' => null,
     ],
 
     /*
