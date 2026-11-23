@@ -429,7 +429,8 @@
                                 <span class="font-medium text-gray-900 dark:text-gray-100" x-text="row.person ? row.person.name : 'кому — не указано'"></span>
                                 <span class="dc-tag" :data-tone="row.transcript ? 'ok' : (isSpoken(row) ? 'warn' : undefined)" x-text="kindLabel(row)"></span>
                                 <span x-show="row.source === 'manual'" class="dc-tag">вручную</span>
-                                <a x-show="row.chat_url" :href="row.chat_url" target="_blank" rel="noopener" class="text-[12.5px] text-brand-600 hover:underline">чат в Telegram</a>
+                                <a x-show="row.message_url" :href="row.message_url" class="text-[12.5px] font-medium text-brand-600 hover:underline">открыть в Telegram</a>
+                                <a x-show="row.chat_url" :href="row.chat_url" target="_blank" rel="noopener" class="text-[12.5px] text-gray-500 hover:underline">чат</a>
                             </div>
 
                             <p x-show="row.before" class="text-[12.5px] text-gray-500">

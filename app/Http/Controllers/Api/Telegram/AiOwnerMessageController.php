@@ -249,6 +249,10 @@ final class AiOwnerMessageController extends Controller
             'link' => $row->link,
             /* The person's chat in Telegram: where to hear a voice whose file did not come. */
             'chat_url' => ($username = $row->person?->telegramUsername()) ? 'https://t.me/' . ltrim($username, '@') : null,
+            /* The message itself: Telegram opens the chat on this voice. */
+            'message_url' => $row->chat_id > 0 && $row->message_id > 0
+                ? 'tg://openmessage?user_id=' . $row->chat_id . '&message_id=' . $row->message_id
+                : null,
             'transcript' => $row->transcript,
             'transcribed_at' => $row->transcribed_at?->toIso8601String(),
             'sent_at' => $row->sent_at?->toIso8601String(),

@@ -207,7 +207,8 @@ final class OwnerMessageBackfill
         $owners = app(DutyOwners::class);
 
         return OperationUser::query()
-            ->where('telegram_id', '>', 0)
+            /* Some are known only by the username (RAJABOVA, 11-23). */
+            ->where(fn ($query) => $query->where('telegram_id', '>', 0)->orWhere('telegram_username', '!=', ''))
             ->orderBy('id')
             ->get()
             ->filter(fn (OperationUser $person): bool => $owners->penaltyOwner($person->roleOrDefault()) === $listenerKey)
@@ -221,6 +222,21 @@ final class OwnerMessageBackfill
     private function readChat(object $telegram, OperationUser $person, ?string $listenerKey, int $since, array &$progress): void
     {
         $chatId = (int) $person->telegram_id;
+
+        if ($chatId <= 0) {
+            $username = $person->telegramUsername();
+
+            if ($username === null || $username === '' || ! method_exists($telegram, 'getId')) {
+                return;
+            }
+
+            $chatId = (int) $telegram->getId('@' . $username);
+
+            if ($chatId <= 0) {
+                return;
+            }
+        }
+
         $offsetId = 0;
         $read = 0;
 

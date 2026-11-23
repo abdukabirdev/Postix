@@ -358,6 +358,64 @@ final class AiOwnerMessagesTest extends TestCase
 
         /* The panel links the person's chat. */
         $this->assertSame('https://t.me/afzal', $this->getJson(route('api.telegram.ai.owner-messages', ['show' => 'all']))->json('data.0.chat_url'));
+
+        /* ...and the message itself, written by the system. */
+        $this->assertMatchesRegularExpression(
+            '~^tg://openmessage\?user_id=555&message_id=4[01]$~',
+            $this->getJson(route('api.telegram.ai.owner-messages', ['show' => 'all']))->json('data.0.message_url'),
+        );
+    }
+
+    public function test_a_person_known_only_by_the_username_is_read_too(): void
+    {
+        OperationUser::query()->create(['name' => 'Umida', 'name_normalized' => 'umida', 'telegram_username' => '@UmidaEgs']);
+
+        $telegram = new class
+        {
+            public object $messages;
+
+            public array $peers = [];
+
+            public function __construct()
+            {
+                $outer = $this;
+                $this->messages = new class ($outer)
+                {
+                    public function __construct(private object $outer)
+                    {
+                    }
+
+                    public function getHistory(array $params): array
+                    {
+                        $this->outer->peers[] = $params['peer'];
+
+                        return ['messages' => $params['offset_id'] === 0 ? [[
+                            '_' => 'message', 'id' => 7, 'out' => true, 'date' => now()->subDay()->getTimestamp(), 'message' => '',
+                            'media' => ['_' => 'messageMediaDocument', 'document' => ['size' => 10, 'attributes' => [['_' => 'documentAttributeAudio', 'voice' => true, 'duration' => 6]]]],
+                        ]] : []];
+                    }
+                };
+            }
+
+            public function getId(string $peer): int
+            {
+                return $peer === '@UmidaEgs' ? 777 : 0;
+            }
+
+            public function downloadToFile(array $media, string $path): string
+            {
+                return $path;
+            }
+        };
+
+        $backfill = app(OwnerMessageBackfill::class);
+        $backfill->request(7);
+        $backfill->tick($telegram, null);
+
+        $this->assertSame([777], $telegram->peers);
+        $row = TelegramOwnerMessage::query()->sole();
+        $this->assertSame([777, 7], [(int) $row->chat_id, (int) $row->message_id]);
+        $this->assertSame('tg://openmessage?user_id=777&message_id=7', $this->getJson(route('api.telegram.ai.owner-messages', ['show' => 'all']))->json('data.0.message_url'));
     }
 
     /** A raw MTProto message with a document of these attributes. */
