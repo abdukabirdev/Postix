@@ -264,10 +264,16 @@
                                                 x-text="languageOf(row)"
                                             ></span>
                                             <span
-                                                x-show="row.respectful"
+                                                x-show="row.respectful && !row.older"
                                                 x-cloak
                                                 class="rounded bg-brand-50 px-1.5 py-px text-[10px] font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300"
                                                 x-text="translations.table.respectful"
+                                            ></span>
+                                            <span
+                                                x-show="row.older"
+                                                x-cloak
+                                                class="rounded bg-brand-50 px-1.5 py-px text-[10px] font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300"
+                                                x-text="translations.table.older"
                                             ></span>
                                             <span
                                                 x-show="switchesOff(row).length"
@@ -391,10 +397,16 @@
                                 x-text="languageOf(row)"
                             ></span>
                             <span
-                                x-show="row.respectful"
+                                x-show="row.respectful && !row.older"
                                 x-cloak
                                 class="rounded bg-brand-50 px-1.5 py-px text-[10px] font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300"
                                 x-text="translations.table.respectful"
+                            ></span>
+                            <span
+                                x-show="row.older"
+                                x-cloak
+                                class="rounded bg-brand-50 px-1.5 py-px text-[10px] font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300"
+                                x-text="translations.table.older"
                             ></span>
                             <span
                                 x-show="switchesOff(row).length"
@@ -721,6 +733,23 @@
                             </span>
                         </span>
                         <input type="checkbox" x-model="form.respectful" class="peer sr-only">
+                        <span
+                        class="relative h-5 w-9 shrink-0 rounded-full bg-gray-200 transition-colors
+                               after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white
+                               after:shadow-sm after:transition-transform peer-checked:bg-brand-500 peer-checked:after:translate-x-4
+                               peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500/40 dark:bg-white/[0.14]"
+                    ></span>
+                    </label>
+                    <label class="dc-tap border-t border-gray-100 dark:border-gray-800 flex cursor-pointer items-center justify-between gap-4 px-3.5 py-3 transition hover:bg-gray-25 dark:hover:bg-white/[0.025]">
+                        <span class="min-w-0">
+                            <span class="block text-[13px] font-medium text-gray-900 dark:text-white">
+                                {{ __('telegram.operators.form.older') }}
+                            </span>
+                            <span class="mt-0.5 block text-[11.5px] leading-snug text-gray-500 dark:text-gray-400">
+                                {{ __('telegram.operators.form.older_hint') }}
+                            </span>
+                        </span>
+                        <input type="checkbox" x-model="form.older" class="peer sr-only">
                         <span
                         class="relative h-5 w-9 shrink-0 rounded-full bg-gray-200 transition-colors
                                after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white

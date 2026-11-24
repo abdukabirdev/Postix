@@ -75,6 +75,12 @@ $salesRu = [
 return [
 
     /*
+     * One phrase with the penalties to a person in this many minutes; the
+     * penalties in between go without words (PersonQuiet). 0 = no limit.
+     */
+    'phrase_gap_minutes' => (int) env('CLIENT_CHECK_PHRASE_GAP_MINUTES', 10),
+
+    /*
      * The bot often posts several penalties in a burst. One person's
      * penalties within this many seconds of each other get one comment -
      * different requests too - the strongest one's: the highest repeat

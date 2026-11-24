@@ -72,6 +72,9 @@ class OperatorStoreRequest extends FormRequest
 
             'respectful' => ['nullable', 'boolean'],
 
+            /* Older: «вы» and "Имя ака" / "Имя опа" (respectful alone is «вы» without them). */
+            'older' => ['nullable', 'boolean'],
+
             /*
              * How to call the person, per language: "Ali aka", "jigar".
              */

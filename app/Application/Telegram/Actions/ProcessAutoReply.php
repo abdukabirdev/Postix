@@ -22,6 +22,7 @@ use App\Models\Telegram\TelegramClientCheck;
 use danog\MadelineProto\SimpleEventHandler;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Throwable;
 
 use function Amp\delay;
@@ -314,7 +315,7 @@ final class ProcessAutoReply
          * One answer on its way per person: a second "+" written during
          * the wait gets none of its own.
          */
-        if (! Cache::add($this->pendingKey($person), true, now()->addMinute())) {
+        if (! Cache::add($this->pendingKey($person), true, now()->addMinutes(2))) {
             return $this->skipped($reaction, 'another_answer_on_its_way', $senderId);
         }
 
@@ -328,7 +329,7 @@ final class ProcessAutoReply
             $sent = [];
 
             if ($hello !== null) {
-                $this->wait($telegram, $senderId, $hello['items'][0]['type']);
+                $this->wait($telegram, $senderId, $hello['items'][0]['type'], person: $person);
 
                 $sent[] = $this->delivery->send(
                     $telegram,
@@ -347,7 +348,7 @@ final class ProcessAutoReply
                  * After a greeting the thanks follows sooner, as its own
                  * message rather than a second reply to theirs.
                  */
-                $this->wait($telegram, $senderId, $item['type'], $hello !== null ? 'greeting_pause' : 'reply_delay');
+                $this->wait($telegram, $senderId, $item['type'], $hello !== null ? 'greeting_pause' : 'reply_delay', $person);
 
                 /*
                  * Without a penalty, {request} reads "—".
@@ -424,7 +425,7 @@ final class ProcessAutoReply
             return null;
         }
 
-        if (! Cache::add($this->pendingKey($person), true, now()->addMinute())) {
+        if (! Cache::add($this->pendingKey($person), true, now()->addMinutes(2))) {
             return $this->skipped(null, 'another_answer_on_its_way', $senderId);
         }
 
@@ -433,6 +434,7 @@ final class ProcessAutoReply
         try {
             if ($action === 'react') {
                 /* A moment, as a person takes - no "typing…" for a reaction. */
+                $this->read($person);
                 $min = max(0.0, (float) config('auto_replies.reply_delay.min', 0));
                 $max = max($min, (float) config('auto_replies.reply_delay.max', $min));
 
@@ -446,7 +448,7 @@ final class ProcessAutoReply
                     'reaction' => [['_' => 'reactionEmoji', 'emoticon' => $answer]],
                 ]);
             } else {
-                $this->wait($telegram, $senderId, 'text');
+                $this->wait($telegram, $senderId, 'text', person: $person);
 
                 OwnMessages::mark($senderId);
 
@@ -611,12 +613,37 @@ final class ProcessAutoReply
     }
 
     /**
+     * The message read before an answer (auto_replies.reply_read), nothing
+     * shown meanwhile. Shohruh writing there himself in that time takes the
+     * chat over: the answer does not go (thrown - the callers drop it).
+     */
+    private function read(?OperationUser $person): void
+    {
+        $min = max(0.0, (float) config('auto_replies.reply_read.min', 0));
+        $max = max($min, (float) config('auto_replies.reply_read.max', $min));
+
+        if ($max <= 0) {
+            return;
+        }
+
+        delay($min + (mt_rand() / mt_getrandmax()) * ($max - $min));
+
+        if ($person !== null && app(OwnerTakeover::class)->active($person->fresh() ?? $person)) {
+            throw new RuntimeException('Шохрух написал сам, пока ждали');
+        }
+    }
+
+    /**
      * A few seconds (auto_replies.reply_delay, or $delay) with "typing…"
      * on, as a person would take. The delay only suspends this message's
      * fiber: the listener goes on with the others meanwhile.
      */
-    private function wait(SimpleEventHandler $telegram, int $peer, string $type, string $delay = 'reply_delay'): void
+    private function wait(SimpleEventHandler $telegram, int $peer, string $type, string $delay = 'reply_delay', ?OperationUser $person = null): void
     {
+        if ($delay === 'reply_delay') {
+            $this->read($person);
+        }
+
         $min = max(0.0, (float) config("auto_replies.{$delay}.min", 0));
         $max = max($min, (float) config("auto_replies.{$delay}.max", $min));
 

@@ -76,6 +76,7 @@ class PeoplePanelTest extends TestCase
             $table->string('role', 16)->default('operation');
             $table->string('language', 5)->nullable();
             $table->boolean('respectful')->default(false);
+            $table->boolean('older')->default(false);
             $table->json('address')->nullable();
             $table->json('personal_answers')->nullable();
             $table->string('telegram_username')->nullable()->unique();
@@ -434,6 +435,11 @@ class PeoplePanelTest extends TestCase
         /* Left out of an edit, both stay as they are. */
         $this->putJson("/api/telegram/operators/{$sales->id}", ['name' => 'BELYAKOVA ANNA'])
             ->assertJsonPath('data.language', 'uz')
+            ->assertJsonPath('data.respectful', true);
+
+        /* Older is «вы» too: respectful comes with it. */
+        $this->putJson("/api/telegram/operators/{$sales->id}", ['name' => 'BELYAKOVA ANNA', 'respectful' => false, 'older' => true])
+            ->assertJsonPath('data.older', true)
             ->assertJsonPath('data.respectful', true);
 
         /* Back to "by role". */

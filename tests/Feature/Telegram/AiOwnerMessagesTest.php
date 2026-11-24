@@ -69,6 +69,7 @@ final class AiOwnerMessagesTest extends TestCase
             $table->unsignedBigInteger('telegram_id')->nullable();
             $table->string('telegram_username')->nullable();
             $table->timestamp('owner_wrote_at')->nullable();
+            $table->timestamp('quiet_until')->nullable();
             $table->boolean('is_active')->default(true);
             $table->timestamps();
         });

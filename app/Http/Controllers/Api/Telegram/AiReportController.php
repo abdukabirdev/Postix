@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Api\Telegram;
 
 use App\Application\Telegram\Ai\AiOverview;
+use App\Application\Telegram\Ai\AiPrompts;
 use App\Http\Controllers\Api\Telegram\Concerns\ChecksReportToken;
 use App\Enums\Drivers\TelegramDriverCheckStatus;
 use App\Http\Controllers\Controller;
@@ -35,12 +36,17 @@ final class AiReportController extends Controller
         $calls = max(0, min(200, (int) $request->query('calls', 30)));
         $days = max(1, min(30, (int) $request->query('days', 1)));
         $area = $request->query('area');
+        /* Older calls: ?before=<the smallest id of the last page>. */
+        $before = $request->integer('before') ?: null;
 
         return response()->json([
             'state' => $overview->state(),
+            /* Which prompts were changed on the panel: those do not take a new default from a deploy. */
+            'prompts_edited' => array_keys(array_filter(app(AiPrompts::class)->all(), fn (array $prompt): bool => $prompt['edited'])),
             'counts' => $overview->counts(now()->subDays($days - 1)->startOfDay()),
             'spend_period' => $overview->spendSince(now()->subDays($days - 1)->startOfDay()),
-            'calls' => $calls > 0 ? $overview->calls(is_string($area) ? $area : null, null, $calls) : [],
+            'calls' => $list = ($calls > 0 ? $overview->calls(is_string($area) ? $area : null, null, $calls, $before) : []),
+            'next_before' => count($list) === $calls && $list !== [] ? end($list)['id'] : null,
             'driver_checks' => $this->driverChecks(),
             'people' => $this->people(),
         ], 200, [], JSON_UNESCAPED_UNICODE);

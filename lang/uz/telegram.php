@@ -155,6 +155,7 @@ return [
             'open_penalties' => 'Jarimalarni ochish',
             'style' => 'Qanday yozamiz',
             'respectful' => 'Hurmat bilan',
+            'older' => 'Katta',
         ],
 
         'form' => [
@@ -205,7 +206,9 @@ return [
             'language_auto' => 'Rol bo\'yicha: :language',
             'language_hint' => 'Jarima izohlari qaysi tilda yuboriladi.',
             'respectful' => 'Hurmat bilan',
-            'respectful_hint' => 'Yoshi kattalar uchun: jarima izohlari hurmatli variantda yuboriladi.',
+            'respectful_hint' => '«Siz» bilan, «aka» / «opa»siz va ismsiz. Jarima izohlari hurmatli variantda.',
+            'older' => 'Katta',
+            'older_hint' => '«Siz» bilan va ism + «aka» / «opa»: «Zuhra opa», «Oybek aka». «Hurmat bilan»ni ham o‘z ichiga oladi.',
             'ai_profile' => 'AI uchun profil',
             'ai_profile_placeholder' => 'O‘zbekcha, «Ali aka», sen, qisqa, ba’zan hazillashadi',
             'ai_profile_hint' => 'Shohruh bu odam bilan qanday gaplashadi: til, sen/siz, murojaat, uzunlik, ohang. AI unga yozishdan oldin shuni o‘qiydi.',
@@ -384,6 +387,8 @@ return [
             'forward_only' => 'Faqat forward: bu darajada izoh kerak emas',
             'quiet' => 'Faqat forward: bu safar «bu ham»siz',
             'owner_talking' => 'Faqat forward: akkaunt egasi odam bilan o‘zi yozishayotgan edi',
+            'phrase_gap' => 'Faqat forward: bu odamga bir necha daqiqa oldin gap yozilgan',
+            'person_resting' => 'Faqat forward: odam kasal, ishda emas yoki shu bilan band ekanini yozgan',
         ],
         'levels' => [
             '0' => 'Xotirjam',

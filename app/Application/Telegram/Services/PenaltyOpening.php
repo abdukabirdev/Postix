@@ -69,6 +69,8 @@ final class PenaltyOpening
             || Cache::has($this->quietKey($person))
             /* The owner is talking with them himself. */
             || app(OwnerTakeover::class)->active($person)
+            /* Ill or away: no "how are you" either. */
+            || app(PersonQuiet::class)->resting($person)
         ) {
             return;
         }

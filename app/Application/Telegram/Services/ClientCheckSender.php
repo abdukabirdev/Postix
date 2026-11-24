@@ -374,6 +374,28 @@ final class ClientCheckSender
             return;
         }
 
+        /*
+         * Fewer words (PersonQuiet): they said they are ill or on it, or a
+         * phrase went to them a few minutes ago - the forward is enough.
+         */
+        $quiet = app(PersonQuiet::class);
+        $quietReason = match (true) {
+            $quiet->resting($person) => TelegramClientCheck::REASON_PERSON_RESTING,
+            $quiet->gap($person) => TelegramClientCheck::REASON_PHRASE_GAP,
+            default => null,
+        };
+
+        if ($quietReason !== null) {
+            TelegramClientCheck::query()->whereIn('id', $ids)->update([
+                'status' => TelegramClientCheckStatus::Sent,
+                'reason' => $quietReason,
+                'error' => null,
+                'sent_at' => now(),
+            ]);
+
+            return;
+        }
+
         TelegramClientCheck::query()->whereIn('id', $ids)->increment('attempts');
 
         try {
@@ -450,6 +472,9 @@ final class ClientCheckSender
                     'metrics' => [...(array) ($target->metrics ?? []), 'ai_call' => $draft->call?->id],
                 ]);
 
+                $draft->used();
+            } elseif ($draft !== null && $draft->silent()) {
+                /* The AI let it go by: the penalty went, no words with it. */
                 $draft->used();
             } elseif ($personal !== null) {
                 $sent = $this->delivery->send(

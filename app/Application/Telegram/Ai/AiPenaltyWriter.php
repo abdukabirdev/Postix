@@ -31,6 +31,13 @@ final class AiPenaltyWriter
 
     public const KINDS = ['comment', 'opening', 'follow_up', 'nudge', 'ping'];
 
+    /**
+     * The kinds the AI may let go by with an empty text: the person said
+     * they are ill, already answered, will do it - Shohruh would not write
+     * again (Zukhra, ill at home, got six texts on 2026-11-23).
+     */
+    public const MAY_BE_SILENT = ['comment', 'follow_up', 'nudge'];
+
     private const SCHEMA = [
         'type' => 'object',
         'properties' => [
@@ -96,7 +103,11 @@ final class AiPenaltyWriter
             return new AiDraft($mode, null, $answer->call, null, $answer->error);
         }
 
-        [$text, $error] = AiText::check($answer->data['text'] ?? '', $person);
+        if (in_array($kind, self::MAY_BE_SILENT, true) && trim((string) ($answer->data['text'] ?? '')) === '') {
+            return new AiDraft($mode, null, $answer->call, [...$answer->data, 'silent' => true]);
+        }
+
+        [$text, $error] = AiText::check($answer->data['text'] ?? '', $person, AiText::recent($person, $answer->call?->id));
 
         if ($error !== null) {
             $answer->call?->update([

@@ -65,6 +65,9 @@ final class PenaltyBurst
             || ! $person->allows('penalty_comments_enabled')
             /* The owner is talking with them himself: flush() says so on the row. */
             || app(OwnerTakeover::class)->active($person)
+            /* Fewer words: flush() says so on the row. */
+            || app(PersonQuiet::class)->resting($person)
+            || app(PersonQuiet::class)->gap($person)
         ) {
             return false;
         }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Ai;
 
+use App\Application\Telegram\Services\PersonQuiet;
 use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramAiCall;
 use App\Models\Telegram\TelegramClientCheck;
@@ -34,8 +35,10 @@ final class AiReplier
             'text' => ['type' => 'string'],
             'emoji' => ['type' => 'string', 'enum' => ['', ...self::EMOJI]],
             'reason' => ['type' => 'string'],
+            /* The person said they are ill or away (day), or on it now (hour): PersonQuiet. */
+            'quiet' => ['type' => 'string', 'enum' => ['', PersonQuiet::HOUR, PersonQuiet::DAY]],
         ],
-        'required' => ['action', 'text', 'emoji', 'reason'],
+        'required' => ['action', 'text', 'emoji', 'reason', 'quiet'],
         'additionalProperties' => false,
     ];
 
@@ -94,7 +97,7 @@ final class AiReplier
         }
 
         [$out, $error] = match ($data['action'] ?? null) {
-            'reply' => AiText::check($data['text'] ?? '', $person),
+            'reply' => AiText::check($data['text'] ?? '', $person, AiText::recent($person, $answer->call?->id)),
             'react' => in_array($data['emoji'] ?? '', self::EMOJI, true) ? [$data['emoji'], null] : [null, 'Реакция без эмодзи из списка'],
             'leave' => ['', null],
             default => [null, 'Нет действия'],
@@ -105,6 +108,14 @@ final class AiReplier
                 'status' => TelegramAiCall::STATUS_FAILED,
                 'error' => 'Ответ не прошёл проверку: ' . $error,
             ]);
+        }
+
+        /*
+         * Ill, away, on it: only the penalties go to them for a while. Live
+         * only - the shadow changes nothing.
+         */
+        if ($mode === AiSettings::MODE_LIVE && in_array($data['quiet'] ?? '', [PersonQuiet::HOUR, PersonQuiet::DAY], true)) {
+            app(PersonQuiet::class)->rest($person, (string) $data['quiet'], (string) ($data['reason'] ?? ''));
         }
 
         return new AiDraft($mode, $out, $answer->call, $data, $error);

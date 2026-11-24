@@ -164,6 +164,7 @@ return [
             'open_penalties' => 'Open penalties',
             'style' => 'How we write',
             'respectful' => 'Respectful',
+            'older' => 'Older',
         ],
 
         'form' => [
@@ -216,7 +217,9 @@ return [
             'language_auto' => 'By role: :language',
             'language_hint' => 'The language penalty comments are written in.',
             'respectful' => 'Respectful',
-            'respectful_hint' => 'For people who are older: penalty comments come in the polite version.',
+            'respectful_hint' => 'On «вы», without «aka» / «opa» and without the name. Penalty comments come in the polite version.',
+            'older' => 'Older',
+            'older_hint' => 'On «вы» and by name with «aka» / «opa»: «Zukhra opa», «Oybek aka». Includes Respectful.',
             'ai_profile' => 'Profile for the AI',
             'ai_profile_placeholder' => 'Uzbek, «Ali aka», on «sen», short, jokes now and then',
             'ai_profile_hint' => 'How Shohruh talks with this person: language, ty/vy, address, length, tone. The AI reads it before writing to them.',
@@ -396,6 +399,8 @@ return [
             'forward_only' => 'Forward only: no comment at this level',
             'quiet' => 'Forward only: this time without "this one too"',
             'owner_talking' => 'Forward only: the owner was talking with the person himself',
+            'phrase_gap' => 'Forward only: a phrase went to the person a few minutes ago',
+            'person_resting' => 'Forward only: the person said they are ill, away or already on it',
         ],
         'levels' => [
             '0' => 'Calm',

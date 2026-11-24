@@ -163,6 +163,9 @@ final class OperatorController extends Controller
              */
             ...(array_key_exists('language', $validated) ? ['language' => $validated['language']] : []),
             ...(array_key_exists('respectful', $validated) ? ['respectful' => (bool) $validated['respectful']] : []),
+            /* Older is written to on «вы» too: the respectful phrases are theirs. */
+            ...(array_key_exists('older', $validated) ? ['older' => (bool) $validated['older']] : []),
+            ...(($validated['older'] ?? false) ? ['respectful' => true] : []),
             ...(array_key_exists('address', $validated) ? ['address' => $this->address($validated['address'])] : []),
             ...(array_key_exists('ai_profile', $validated) ? ['ai_profile' => trim((string) $validated['ai_profile']) ?: null] : []),
         ];

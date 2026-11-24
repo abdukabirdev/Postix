@@ -40,9 +40,25 @@ final class AiDraft
         return $this->live() && $this->text !== null;
     }
 
+    /**
+     * The AI chose to say nothing (live only): nothing goes, the free
+     * phrase neither.
+     */
+    public function silent(): bool
+    {
+        return $this->live() && ($this->data['silent'] ?? false) === true;
+    }
+
+    /**
+     * The text as it went sits in the answer as "sent" (the AI's own may have
+     * lost a name on the check): AiText::recent() reads it back.
+     */
     public function used(): void
     {
-        $this->save(['used' => true]);
+        $this->save([
+            'used' => true,
+            ...($this->text !== null && $this->call !== null ? ['answer' => [...(array) $this->call->answer, 'sent' => $this->text]] : []),
+        ]);
     }
 
     public function free(?string $sent): void

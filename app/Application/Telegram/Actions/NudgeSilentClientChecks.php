@@ -13,6 +13,7 @@ use App\Application\Telegram\Services\ClientCheckRules;
 use App\Application\Telegram\Services\DutyOwners;
 use App\Application\Telegram\Services\OwnMessages;
 use App\Application\Telegram\Services\OwnerTakeover;
+use App\Application\Telegram\Services\PersonQuiet;
 use App\Application\Telegram\Services\PersonalAnswers;
 use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramClientCheck;
@@ -129,6 +130,11 @@ final class NudgeSilentClientChecks
 
             /* The owner is talking with them himself. */
             if (app(OwnerTakeover::class)->active($person)) {
+                continue;
+            }
+
+            /* Ill, away or on it - or a phrase went a few minutes ago (PersonQuiet). */
+            if (app(PersonQuiet::class)->resting($person) || app(PersonQuiet::class)->gap($person)) {
                 continue;
             }
 
@@ -272,6 +278,9 @@ final class NudgeSilentClientChecks
                 ]);
 
                 $text = (string) $draft->text;
+                $draft->used();
+            } elseif ($draft !== null && $draft->silent()) {
+                $text = '(ИИ промолчал)';
                 $draft->used();
             } else {
                 $text = $this->delivery->send($telegram, $peer, [...$choices, 'items' => [$item]], $check, $person);

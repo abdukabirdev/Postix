@@ -254,6 +254,9 @@ class ClientCheckTest extends TestCase
         /* These tests read the Uzbek phrases as written; the Cyrillic output has its own (UzbekScriptTest). */
         config()->set('auto_replies.uz_script', 'latin');
 
+        /* The chains of phrases are tested as they are; the limit has its own tests (PersonQuiet). */
+        config()->set('client_checks.phrase_gap_minutes', 0);
+
         $this->createTables();
 
         $this->messages = new FakeClientCheckMessages();
@@ -302,6 +305,7 @@ class ClientCheckTest extends TestCase
          * test that looks at the wait.
          */
         config()->set('auto_replies.reply_delay', ['min' => 0, 'max' => 0]);
+        config()->set('auto_replies.reply_read', ['min' => 0, 'max' => 0]);
         config()->set('auto_replies.greeting_pause', ['min' => 0, 'max' => 0]);
 
         config()->set('auto_replies.path', storage_path('framework/testing/auto-replies-' . bin2hex(random_bytes(4)) . '.json'));
@@ -406,6 +410,7 @@ class ClientCheckTest extends TestCase
             $table->text('dm_last_error')->nullable();
             $table->timestamp('last_private_message_at')->nullable();
             $table->timestamp('owner_wrote_at')->nullable();
+            $table->timestamp('quiet_until')->nullable();
             $table->text('ai_profile')->nullable();
             $table->timestamps();
         });
@@ -1452,6 +1457,25 @@ class ClientCheckTest extends TestCase
     }
 
     /**
+     * Read first, with nothing shown, then "typing…": a 5 s answer gave the
+     * bot away (2026-11-24).
+     */
+    public function test_the_message_is_read_before_typing(): void
+    {
+        config()->set('auto_replies.reply_read', ['min' => 0.3, 'max' => 0.3]);
+        config()->set('auto_replies.reply_delay', ['min' => 0.1, 'max' => 0.1]);
+
+        $this->person();
+
+        $started = microtime(true);
+
+        $this->assertSame('Rahmat', $this->reply('+'));
+
+        $this->assertGreaterThanOrEqual(0.4, microtime(true) - $started);
+        $this->assertSame(['typing', 'send'], $this->messages->kinds());
+    }
+
+    /**
      * "Доброе утро. Готово": greeted back first, in a reply to theirs, then
      * thanked in a message of its own.
      */
@@ -1800,6 +1824,55 @@ class ClientCheckTest extends TestCase
             ['send', 'forward', 'send', 'forward', 'send', 'forward', 'send'],
             array_slice($this->messages->kinds(), -7),
         );
+    }
+
+    public function test_one_phrase_in_ten_minutes_the_burst_goes_without_words(): void
+    {
+        config(['auto_replies.burst_pause' => ['min' => 0, 'max' => 0]]);
+        config()->set('client_checks.phrase_gap_minutes', 10);
+        $this->followUpOn();
+        $this->person();
+
+        $this->penalty(repeat: 1);
+        $this->flushAfterQuiet();
+
+        Carbon::setTestNow(now()->addMinutes(5));
+        $this->penalty(repeat: 1, request: 'TLS00001');
+        $this->penalty(repeat: 1, request: 'TLS00002');
+        $this->penalty(repeat: 1, request: 'TLS00003');
+        $this->flushAfterQuiet();
+
+        /* Shadiyeva got five "и эти тоже" at 14:10 (2026-11-23): now the first phrase only. */
+        $this->assertCount(1, $this->comments());
+        $this->assertSame(3, TelegramClientCheck::query()->where('reason', TelegramClientCheck::REASON_PHRASE_GAP)->count());
+        $this->assertSame(4, TelegramClientCheck::query()->where('status', TelegramClientCheckStatus::Sent)->count());
+
+        /* Ten minutes on, words again. */
+        Carbon::setTestNow(now()->addMinutes(11));
+        $this->penalty(repeat: 1, request: 'TLS00004');
+        $this->flushAfterQuiet();
+
+        $this->assertCount(2, $this->comments());
+    }
+
+    public function test_a_person_who_said_they_are_ill_gets_only_the_penalties(): void
+    {
+        $person = $this->person();
+        $person->forceFill(['quiet_until' => now()->endOfDay()])->save();
+
+        $this->penalty(repeat: 1);
+        $this->flushAfterQuiet();
+
+        $this->assertSame([], $this->comments());
+        $this->assertSame(['forward'], $this->messages->kinds());
+        $this->assertSame(TelegramClientCheck::REASON_PERSON_RESTING, TelegramClientCheck::query()->value('reason'));
+
+        /* The next day, words again. */
+        Carbon::setTestNow(now()->addDay()->setTime(10, 0));
+        $this->penalty(repeat: 1, request: 'TLS00001');
+        $this->flushAfterQuiet();
+
+        $this->assertCount(1, $this->comments());
     }
 
     public function test_another_level_or_a_while_later_gets_the_full_phrase(): void
@@ -4070,6 +4143,25 @@ class ClientCheckTest extends TestCase
         $this->assertFalse($call->used);
     }
 
+    public function test_the_ai_may_let_a_comment_go_by(): void
+    {
+        $model = $this->ai('penalties', 'live');
+        $model->answers = [['text' => '']];
+        $this->person();
+
+        $this->penalty(repeat: 1);
+        $this->flushAfterQuiet();
+
+        /* the penalty went, no words with it - not the free phrase either */
+        foreach ($this->messages->sent() as $message) {
+            $this->assertStringStartsNotWith('U1 ', (string) $message['message']);
+        }
+
+        $call = TelegramAiCall::query()->sole();
+        $this->assertTrue($call->used);
+        $this->assertSame(TelegramAiCall::STATUS_OK, $call->status);
+    }
+
     public function test_live_ai_greets_first(): void
     {
         $model = $this->ai('penalties', 'live');
@@ -4082,6 +4174,24 @@ class ClientCheckTest extends TestCase
         $this->assertSame(['send', 'forward'], $this->kindsSent());
         $this->assertSame('Ассалому алайкум, яхшимисиз', $this->messages->sent()[0]['message']);
         $this->assertSame('opening', TelegramAiCall::query()->value('kind'));
+    }
+
+    public function test_ill_says_the_ai_and_the_day_goes_without_words(): void
+    {
+        $model = $this->ai('replies', 'live');
+        $model->answers = [['action' => 'leave', 'text' => '', 'emoji' => '', 'reason' => 'болеет', 'quiet' => 'day']];
+        $person = $this->person();
+        $this->penaltySent();
+
+        $this->assertNull($this->reply('Men kasalman, uydaman'));
+        $this->assertTrue($person->refresh()->quiet_until->isSameDay(now()));
+
+        $this->messages->calls = [];
+        $this->penalty(repeat: 2, request: 'TLS00009');
+        $this->flushAfterQuiet();
+
+        $this->assertSame(['forward'], $this->kindsSent());
+        $this->assertSame(TelegramClientCheck::REASON_PERSON_RESTING, TelegramClientCheck::query()->latest('id')->value('reason'));
     }
 
     public function test_live_ai_leaves_a_message_unread_for_the_owner(): void

@@ -59,6 +59,7 @@ class OperationUser extends Model
         'role',
         'language',
         'respectful',
+        'older',
         'address',
         'personal_answers',
         'ai_profile',
@@ -75,6 +76,7 @@ class OperationUser extends Model
         'dm_last_error',
         'last_private_message_at',
         'owner_wrote_at',
+        'quiet_until',
     ];
 
     protected function casts(): array
@@ -89,11 +91,13 @@ class OperationUser extends Model
             'nudge_enabled' => 'boolean',
             'auto_replies_enabled' => 'boolean',
             'respectful' => 'boolean',
+            'older' => 'boolean',
             'address' => 'array',
             'personal_answers' => 'array',
             'dm_last_sent_at' => 'datetime',
             'last_private_message_at' => 'datetime',
             'owner_wrote_at' => 'datetime',
+            'quiet_until' => 'datetime',
         ];
     }
 

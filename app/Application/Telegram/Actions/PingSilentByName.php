@@ -10,6 +10,7 @@ use App\Application\Telegram\Services\ClientCheckEscalation;
 use App\Application\Telegram\Services\DutyOwners;
 use App\Application\Telegram\Services\OwnMessages;
 use App\Application\Telegram\Services\OwnerTakeover;
+use App\Application\Telegram\Services\PersonQuiet;
 use App\Application\Telegram\Services\PersonalAnswers;
 use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramClientCheck;
@@ -109,7 +110,7 @@ final class PingSilentByName
             && $person->last_private_message_at->greaterThanOrEqualTo($check->sent_at);
 
         /* The owner talks with them himself: not for this penalty either. */
-        if ($wrote || ! $person->allows('nudge_enabled') || app(OwnerTakeover::class)->active($person)) {
+        if ($wrote || ! $person->allows('nudge_enabled') || app(OwnerTakeover::class)->active($person) || app(PersonQuiet::class)->resting($person)) {
             $check->update(['pinged_at' => now()]);
 
             return;

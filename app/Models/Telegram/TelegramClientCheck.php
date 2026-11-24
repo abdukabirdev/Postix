@@ -99,6 +99,12 @@ class TelegramClientCheck extends Model
      */
     public const REASON_OWNER_TALKING = 'owner_talking';
 
+    /** Forward only: a phrase went to the person a few minutes ago (PersonQuiet::gap). */
+    public const REASON_PHRASE_GAP = 'phrase_gap';
+
+    /** Forward only: the person said they are ill, away or on it (PersonQuiet::resting). */
+    public const REASON_PERSON_RESTING = 'person_resting';
+
     protected $fillable = [
         'telegram_chat_id',
         'telegram_message_id',

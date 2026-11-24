@@ -227,6 +227,16 @@ return [
     ],
 
     /*
+     * Before that "typing…": the message is read first, with nothing shown
+     * - 5 s answers gave the bot away (owner, 2026-11-24). Seconds. When
+     * Shohruh writes in the chat himself meanwhile, the answer is dropped.
+     */
+    'reply_read' => [
+        'min' => 30,
+        'max' => 40,
+    ],
+
+    /*
      * Between the greeting and the kind's answer after it (greetings
      * below): a second message is typed faster than the first.
      */

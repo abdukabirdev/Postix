@@ -72,15 +72,56 @@ final class AiChat
         $language = $person->messageLanguage();
         $address = $person->addressFor($language);
         $profile = trim((string) $person->ai_profile);
+        $woman = AiAddress::isWoman($person) === true;
+        $respectful = AiAddress::respectful($person);
+        $older = AiAddress::older($person);
+        $call = AiAddress::callName($person);
 
         return implode("\n", array_filter([
-            'Человек: ' . trim((string) $person->name) . ' (имя из CRM, так к нему не обращаются)',
+            'Человек: ' . trim((string) $person->name) . ' (имя из CRM, так к ' . ($woman ? 'ней' : 'нему') . ' не обращаются)',
             'Роль: ' . ($person->isSales() ? 'менеджер по продажам' : 'оператор (ищет машину и перевозчика)'),
             'Язык: ' . ($language === OperationUser::LANGUAGE_UZ ? 'узбекский, пиши кириллицей' : 'русский'),
-            'Тон: ' . ($person->respectful ? 'уважительно, на «вы» / «сиз» — человек старше' : 'просто, на «ты» / «сен» можно'),
-            'Обращение: ' . ($address !== null ? '«' . $address . '» (не в каждом сообщении)' : 'нет — не обращайся по имени'),
-            $profile !== '' ? "Как Шохрух с ним общается (по их переписке; если расходится со строками выше — верь этому):\n" . $profile : null,
+            $woman ? 'Пол: женщина — только на «вы» / «сиз», никаких «жигар», «укажоним», «ука», «ака», «брат»' : null,
+            'Тон: ' . match (true) {
+                $older => 'уважительно, на «вы» / «сиз» — человек старше; никаких «жигар», «укажоним», «ука», «брат»',
+                $respectful => 'уважительно, на «вы» / «сиз»; без «ака», «опа», «жигар», «укажоним» — просто вежливо на «вы»',
+                default => 'как в профиле ниже; если там не сказано — просто, на «ты» / «сен» можно',
+            },
+            'Обращение: ' . match (true) {
+                $address !== null => '«' . $address . '» (не в каждом сообщении), другие формы имени не придумывай',
+                $call !== null => '«' . $call . '» (не в каждом сообщении); голое имя без «' . AiAddress::suffix($woman) . '» — никогда, уменьшительных нет',
+                $respectful => 'нет — по имени не называй совсем и без «ака» / «опа», просто на «вы»',
+                default => 'нет — не называй по имени совсем: ни полным, ни уменьшительным (никаких «Аня», «Фара»)',
+            },
+            ...$this->lately($person),
+            $profile !== '' ? 'Как Шохрух с ' . ($woman ? 'ней' : 'ним') . " общается (по их переписке; если расходится со строками выше — верь этому, но пол, «вы» и обращение из строк выше главнее):\n" . $profile : null,
         ]));
+    }
+
+    /**
+     * What went to them lately: called a moment ago - not now; and the words
+     * not to say again (AiText checks both, this only spares a wasted text).
+     *
+     * @return list<string>
+     */
+    private function lately(OperationUser $person): array
+    {
+        $recent = AiText::recent($person);
+
+        if ($recent === []) {
+            return [];
+        }
+
+        $called = array_filter(
+            array_slice($recent, 0, AiText::ADDRESS_EVERY - 1),
+            static fn (string $sent): bool => AiText::addressed($sent, $person),
+        ) !== [];
+
+        return [
+            ...($called ? ['Сейчас без обращения: недавно уже звали — ни имени, ни «ака» / «опа», ни «жигар» / «укажоним»'] : []),
+            'Наши последние сообщения ' . (AiAddress::isWoman($person) === true ? 'ей' : 'ему') . ' (не повторяй их слова и начало): '
+                . implode(' / ', array_map(static fn (string $sent): string => '«' . mb_substr($sent, 0, 80) . '»', array_slice($recent, 0, 3))),
+        ];
     }
 
     /**
