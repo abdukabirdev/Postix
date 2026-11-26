@@ -457,12 +457,7 @@
                                         x-on:keydown.ctrl.enter.prevent="saveVoice(row)"
                                     ></textarea>
                                     <div class="flex max-w-2xl flex-wrap items-center gap-2">
-                                        <input
-                                            type="text"
-                                            x-model="voiceDrafts[row.id].link"
-                                            placeholder="Ссылка (не обязательно)"
-                                            class="min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-[13px] dark:border-gray-700 dark:bg-white/[0.03] dark:text-white"
-                                        >
+                                        
                                         <x-driver-check.button size="sm" variant="primary" x-on:click="saveVoice(row)" ::disabled="busy || !voiceChanged(row)">Сохранить</x-driver-check.button>
                                         <x-driver-check.button size="sm" variant="ghost" x-on:click="deleteVoice(row)" ::disabled="busy" title="Удалить">
                                             <x-driver-check.icon name="trash" class="h-4 w-4" />
