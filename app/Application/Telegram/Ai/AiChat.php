@@ -78,7 +78,7 @@ final class AiChat
         $call = AiAddress::callName($person);
 
         return implode("\n", array_filter([
-            'Человек: ' . trim((string) $person->name) . ' (имя из CRM, так к ' . ($woman ? 'ней' : 'нему') . ' не обращаются)',
+            'Человек: ' . trim((string) $person->name) . ' (имя из базы, так к ' . ($woman ? 'ней' : 'нему') . ' не обращаются)',
             'Роль: ' . ($person->isSales() ? 'менеджер по продажам' : 'оператор (ищет машину и перевозчика)'),
             'Язык: ' . ($language === OperationUser::LANGUAGE_UZ ? 'узбекский, пиши кириллицей' : 'русский'),
             $woman ? 'Пол: женщина — только на «вы» / «сиз», никаких «жигар», «укажоним», «ука», «ака», «брат»' : null,

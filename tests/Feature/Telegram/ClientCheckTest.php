@@ -3,6 +3,7 @@
 namespace Tests\Feature\Telegram;
 
 use App\Application\Telegram\Actions\NudgeSilentClientChecks;
+use App\Application\Telegram\Actions\PingSilentByName;
 use App\Application\Telegram\Ai\AiModel;
 use App\Application\Telegram\Ai\AiReply;
 use App\Application\Telegram\Ai\AiSettings;
@@ -395,6 +396,7 @@ class ClientCheckTest extends TestCase
             $table->string('role', 16)->default('operation');
             $table->string('language', 5)->nullable();
             $table->boolean('respectful')->default(false);
+            $table->boolean('older')->default(false);
             $table->json('address')->nullable();
             $table->json('personal_answers')->nullable();
             $table->string('telegram_username')->nullable();
@@ -2666,6 +2668,53 @@ class ClientCheckTest extends TestCase
         $this->ping();
 
         $this->assertSame('Пулатов', $this->messages->sent()[0]['message']);
+    }
+
+    public function test_a_nickname_to_one_on_vy_goes_once_in_a_hundred(): void
+    {
+        /* No greeting first (a 50% chance): the comment goes at once. */
+        config()->set('auto_replies.send_chance.opening', 0);
+        config()->set('client_checks.name_ping.max_per_day', 10);
+        $this->at('09:00:00');
+
+        /*
+         * "Бабуля!" went to Xosiyat almost every day, "Уми" to Umida
+         * (owner, 2026-11-26): to one on «вы», "Имя опа" / "Имя ака" instead.
+         */
+        $person = $this->person(attributes: [
+            'older' => true,
+            'personal_answers' => ['ping' => ['only' => false, 'items' => [['type' => 'text', 'text' => 'Афзалжон!'], ['type' => 'text', 'text' => 'Афзалжон']]]],
+        ]);
+        $this->penaltySent();
+        Carbon::setTestNow(now()->addMinutes(21));
+        $this->ping();
+        $this->assertContains($this->messages->sent()[0]['message'], ['Афзал ака', 'Афзал ака?']);
+
+        /* A hundred penalties since, none with a nickname: it may go once. */
+        $old = TelegramClientCheck::query()->firstOrFail();
+
+        for ($i = 1; $i <= PingSilentByName::PLAYFUL_EVERY; $i++) {
+            $old->replicate()->fill([
+                'telegram_message_id' => 900000 + $i,
+                'comment' => null,
+                'ping_text' => null,
+                'sent_at' => now()->subDays(2),
+            ])->save();
+        }
+
+        Carbon::setTestNow(now()->addHours(3));
+        $this->penaltySent(repeat: 2);
+        Carbon::setTestNow(now()->addMinutes(21));
+        $this->ping();
+        $this->assertContains($this->messages->sent()[0]['message'], ['Афзалжон!', 'Афзалжон']);
+
+        /* And not the next time. */
+        Carbon::setTestNow(now()->addHours(3));
+        $this->penaltySent(repeat: 3);
+        Carbon::setTestNow(now()->addMinutes(21));
+        $this->ping();
+        $this->assertContains($this->messages->sent()[0]['message'], ['Афзал ака', 'Афзал ака?']);
+        $this->assertSame(3, $person->clientChecks()->whereNotNull('ping_text')->count());
     }
 
     public function test_no_call_without_a_name_after_an_answer_or_when_switched_off(): void

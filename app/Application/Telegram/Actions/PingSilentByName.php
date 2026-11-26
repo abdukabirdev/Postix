@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Actions;
 
+use App\Application\Telegram\Ai\AiAddress;
 use App\Application\Telegram\Ai\AiPenaltyWriter;
 use App\Application\Telegram\Services\AutoReplyDelivery;
 use App\Application\Telegram\Services\ClientCheckEscalation;
@@ -42,6 +43,9 @@ final class PingSilentByName
 {
     /** How long after its comment a penalty may still be called about. */
     private const WINDOW_MINUTES = 180;
+
+    /** A nickname ("Бабуля", "Уми") to one written to on «вы»: at most once in this many penalties. */
+    public const PLAYFUL_EVERY = 100;
 
     public function __construct(
         private readonly ClientCheckEscalation $escalation,
@@ -153,6 +157,11 @@ final class PingSilentByName
          */
         $address = $person->addressFor($language);
 
+        /* A nickname for an address, and one went lately: the free "Имя опа" instead. */
+        if ($address !== null && self::playful($person, $address) && $this->playfulLately($person)) {
+            $address = null;
+        }
+
         $draft = $address !== null
             ? $this->ai->draft($telegram, $peer, 'ping', $person, $check, [], [
                 'Он не отвечает на напоминание уже ' . (int) $check->sent_at?->diffInMinutes(now(), true) . ' мин. Позови его: «' . $address . '» — одно-два слова, можно со знаком вопроса.',
@@ -203,19 +212,78 @@ final class PingSilentByName
             static fn (array $item): bool => $item['type'] === PersonalAnswers::TYPE_TEXT,
         ));
 
-        if ($own !== []) {
+        if ($own === []) {
+            $address = $person->addressFor($language);
+
+            if ($address === null) {
+                return [];
+            }
+
+            $own = [
+                ['type' => PersonalAnswers::TYPE_TEXT, 'text' => $address, 'language' => $language],
+                ['type' => PersonalAnswers::TYPE_TEXT, 'text' => $address . '?', 'language' => $language],
+            ];
+        }
+
+        if (! $this->playfulLately($person)) {
             return $own;
         }
 
-        $address = $person->addressFor($language);
+        /* A nickname went lately: "Имя опа" / "Имя ака" this time. */
+        $proper = array_values(array_filter($own, fn (array $item): bool => ! self::playful($person, (string) $item['text'])));
 
-        if ($address === null) {
-            return [];
+        if ($proper !== []) {
+            return $proper;
         }
 
-        return [
-            ['type' => PersonalAnswers::TYPE_TEXT, 'text' => $address, 'language' => $language],
-            ['type' => PersonalAnswers::TYPE_TEXT, 'text' => $address . '?', 'language' => $language],
+        $call = AiAddress::callName($person) ?? self::callFromName($person);
+
+        return $call === null ? [] : [
+            ['type' => PersonalAnswers::TYPE_TEXT, 'text' => $call, 'language' => $language],
+            ['type' => PersonalAnswers::TYPE_TEXT, 'text' => $call . '?', 'language' => $language],
         ];
+    }
+
+    /**
+     * "Бабуля", "Уми", "Фунтик" to one written to on «вы»: a nickname, not
+     * "Хосият опа". The owner (2026-11-26): fine once in a hundred, not
+     * "Бабуля!" day after day.
+     */
+    public static function playful(OperationUser $person, string $text): bool
+    {
+        return AiAddress::respectful($person)
+            && preg_match('/(?<!\p{L})(?:ака|опа|апа|aka|opa|apa)(?:жон|jon)?[\s?!.]*$/iu', trim($text)) !== 1;
+    }
+
+    /**
+     * Whether a nickname may not go now: one went with any of their last
+     * PLAYFUL_EVERY penalties, or there have not been that many yet.
+     */
+    private function playfulLately(OperationUser $person): bool
+    {
+        if (! AiAddress::respectful($person)) {
+            return false;
+        }
+
+        $texts = TelegramClientCheck::query()
+            ->where('operation_user_id', $person->id)
+            ->latest('id')
+            ->limit(self::PLAYFUL_EVERY - 1)
+            ->pluck('ping_text');
+
+        return $texts->count() < self::PLAYFUL_EVERY - 1
+            || $texts->filter()->contains(fn (mixed $text): bool => self::playful($person, (string) $text));
+    }
+
+    /**
+     * "Умида опа" when the card does not say she is older but the address
+     * is all nicknames: the given name with the word for their sex.
+     */
+    private static function callFromName(OperationUser $person): ?string
+    {
+        $woman = AiAddress::isWoman($person);
+        $given = AiAddress::givenName($person);
+
+        return $woman === null || $given === null ? null : $given . ' ' . AiAddress::suffix($woman);
     }
 }

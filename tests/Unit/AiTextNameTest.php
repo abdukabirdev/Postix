@@ -128,7 +128,7 @@ final class AiTextNameTest extends TestCase
 
         /* "Бабуля", "Настинка" set on the card stay, once in four too. */
         $xosiyat = self::person('MAMADALIYEVA XOSIYAT KENJAYEVNA', ['ru' => 'Бабуля']);
-        $this->assertSame('Бабуля, #EGS21738 тоже гляньте 🙈', AiText::check('Бабуля, #EGS21738 тоже гляньте 🙈', $xosiyat)[0]);
+        $this->assertSame('Бабуля, #EGS21738 тоже гляньте', AiText::check('Бабуля, #EGS21738 тоже гляньте 🙈', $xosiyat)[0]);
         $this->assertSame('#EGS21738 тоже гляньте', AiText::check('Бабуля, #EGS21738 тоже гляньте', $xosiyat, ['Бабуля, и это'])[0]);
     }
 
@@ -140,6 +140,34 @@ final class AiTextNameTest extends TestCase
         $this->assertNull(AiText::check('Буларга ҳам нарх керак #EGS21720', $jamshid, ['Нарх?', 'Буларга ҳам нарх керак #EGS21700'])[0]);
         $this->assertSame('Бу ҳам очиқ', AiText::check('Бу ҳам очиқ', $jamshid, ['Бу ҳам'])[0]);
         $this->assertNull(AiText::check('Буларга ҳам нарх керак, жигар', $jamshid, ['Нарх?', 'Буларга ҳам нарх керак'])[0]);
+    }
+
+    public function test_no_emoji_in_the_ai_text(): void
+    {
+        $xosiyat = self::person('MAMADALIYEVA XOSIYAT KENJAYEVNA');
+
+        $this->assertSame('Здесь тоже, пожалуйста, гляньте', AiText::check('Здесь тоже, пожалуйста, гляньте 🙈', $xosiyat)[0]);
+        $this->assertSame('Хосият опа, доброе утро!', AiText::check('Хосият опа, доброе утро ☀️!', $xosiyat)[0]);
+        $this->assertSame([null, 'Пустой текст'], AiText::check('🙈👍', $xosiyat));
+
+        /* Once in a hundred it may stay, one emoji: 99 texts went before, none with one (owner, 2026-11-26). */
+        $clean = array_map(static fn (int $i): string => 'Текст номер ' . $i, range(1, AiText::EMOJI_EVERY - 1));
+        $this->assertSame('Вот и славно, спасибо 🙈', AiText::check('Вот и славно, спасибо 🙈🙈🙈', $xosiyat, $clean)[0]);
+
+        $once = $clean;
+        $once[50] = 'Заранее спасибо 🙈';
+        $this->assertSame('Вот и славно, спасибо', AiText::check('Вот и славно, спасибо 🙈', $xosiyat, $once)[0]);
+        $this->assertSame('Вот и славно, спасибо', AiText::check('Вот и славно, спасибо 🙈', $xosiyat, array_slice($clean, 0, 98))[0]);
+    }
+
+    public function test_crm_is_called_zanjeer(): void
+    {
+        $anna = self::person('PETROV IVAN SERGEEVICH');
+        $oybek = self::person("TO'LAGANOV OYBEK SHOKIRJON O'G'LI", null, 'uz');
+
+        $this->assertSame('Статус обновите в Занджире, пожалуйста', AiText::check('Статус обновите в CRM, пожалуйста', $anna)[0]);
+        $this->assertSame('Статус Занджир показывает старый', AiText::check('Статус CRM показывает старый', $anna)[0]);
+        $this->assertSame('Занджирда статусни ўзгартир', AiText::check('CRMда статусни ўзгартир', $oybek)[0]);
     }
 
     public function test_request_numbers_stay_as_in_the_crm(): void

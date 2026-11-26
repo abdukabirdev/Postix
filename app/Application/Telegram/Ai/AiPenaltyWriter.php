@@ -107,7 +107,7 @@ final class AiPenaltyWriter
             return new AiDraft($mode, null, $answer->call, [...$answer->data, 'silent' => true]);
         }
 
-        [$text, $error] = AiText::check($answer->data['text'] ?? '', $person, AiText::recent($person, $answer->call?->id));
+        [$text, $error] = AiText::check($answer->data['text'] ?? '', $person, AiText::recent($person, $answer->call?->id, AiText::EMOJI_EVERY - 1));
 
         if ($error !== null) {
             $answer->call?->update([
@@ -209,7 +209,7 @@ final class AiPenaltyWriter
 
         return implode(', ', array_filter([
             'запрос #' . ($check->request_number ?? '—'),
-            $check->crm_status ? 'статус в CRM «' . $check->crm_status . '»' : null,
+            $check->crm_status ? 'статус в Занджире «' . $check->crm_status . '»' : null,
             $repeat . '-й раз подряд (уровень ' . $rules->levelFor($role, $repeat) . ' из ' . max(1, $rules->topLevel($role)) . ')',
             ! empty($parsed['status_limit']) ? 'норма в статусе ' . $parsed['status_limit'] : null,
             ! empty($parsed['time_in_status']) ? 'уже в статусе ' . $parsed['time_in_status'] : null,

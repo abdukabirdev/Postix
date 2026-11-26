@@ -33,6 +33,11 @@ final class AiText
     /** A text may not repeat any of this many last ones word for word (request numbers aside). */
     public const REPEAT_WINDOW = 5;
 
+    /** An emoji at most once in this many texts to a person; check() needs this many minus one recent ones. */
+    public const EMOJI_EVERY = 100;
+
+    private const EMOJI = '/[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}\x{FE0F}\x{200D}\x{20E3}\x{E0020}-\x{E007F}]+/u';
+
     /** Patronymic words of a CRM name: never how a person is called. */
     private const NOT_NAMES = ['ogli', "o'g'li", "o'gli", "og'li", 'qizi', 'kizi', 'угли', 'ўғли', 'қизи', 'кизи'];
 
@@ -65,7 +70,18 @@ final class AiText
          * and failed (2026-11-20..23).
          */
         $text = preg_replace('/^[\s"\'«»“”„]+|[\s"\'«»“”„]+$/u', '', $text) ?? $text;
+
+        /*
+         * Emoji once in EMOJI_EVERY texts at most, one at a time: "... гляньте
+         * 🙈" went to Xosiyat in almost every text, copied from her own
+         * "🙈🙈🙈🙈" (owner, 2026-11-24..26: "fine once in a hundred").
+         * Reactions are apart.
+         */
+        $text = self::emojiAllowed($recent)
+            ? self::firstEmojiOnly($text)
+            : trim(preg_replace(self::EMOJI, '', $text) ?? $text);
         $text = preg_replace('/[ \t]+/u', ' ', $text) ?? $text;
+        $text = preg_replace('/ +([,.!?])/u', '$1', $text) ?? $text;
 
         if ($text === '') {
             return [null, 'Пустой текст'];
@@ -80,6 +96,9 @@ final class AiText
         if (preg_match(self::FORBIDDEN, $text, $m) === 1) {
             return [null, 'Запрещённое в тексте: «' . $m[0] . '»'];
         }
+
+        /* The program is "Занджир" to them, never "CRM" (owner, 2026-11-24). */
+        $text = preg_replace(['/(?<!\p{L})в\s+(?:CRM|СРМ|ЦРМ)(?!\p{L})/iu', '/(?<!\p{L})(?:CRM|СРМ|ЦРМ)/iu'], ['в Занджире', 'Занджир'], $text) ?? $text;
 
         $text = self::withoutPetWords($text, $person);
         $text = self::withoutName($text, $person);
@@ -131,6 +150,35 @@ final class AiText
         $text = self::requestNumbers($text);
 
         return [$text, null];
+    }
+
+    /**
+     * An emoji may go: EMOJI_EVERY - 1 texts went before and none had one.
+     *
+     * @param list<string> $recent
+     */
+    private static function emojiAllowed(array $recent): bool
+    {
+        return count($recent) >= self::EMOJI_EVERY - 1
+            && array_filter(array_slice($recent, 0, self::EMOJI_EVERY - 1), static fn (string $sent): bool => preg_match(self::EMOJI, $sent) === 1) === [];
+    }
+
+    /**
+     * The first emoji stays, the rest go: "🙈🙈🙈" is one 🙈.
+     */
+    private static function firstEmojiOnly(string $text): string
+    {
+        $kept = false;
+
+        return trim(preg_replace_callback(self::EMOJI, static function (array $m) use (&$kept): string {
+            if ($kept) {
+                return '';
+            }
+
+            $kept = true;
+
+            return mb_substr($m[0], 0, 1) . (mb_substr($m[0], 1, 1) === "\u{FE0F}" ? "\u{FE0F}" : '');
+        }, $text) ?? $text);
     }
 
     /**

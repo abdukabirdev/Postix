@@ -97,7 +97,7 @@ final class AiReplier
         }
 
         [$out, $error] = match ($data['action'] ?? null) {
-            'reply' => AiText::check($data['text'] ?? '', $person, AiText::recent($person, $answer->call?->id)),
+            'reply' => AiText::check($data['text'] ?? '', $person, AiText::recent($person, $answer->call?->id, AiText::EMOJI_EVERY - 1)),
             'react' => in_array($data['emoji'] ?? '', self::EMOJI, true) ? [$data['emoji'], null] : [null, 'Реакция без эмодзи из списка'],
             'leave' => ['', null],
             default => [null, 'Нет действия'],
@@ -143,7 +143,7 @@ final class AiReplier
         if ($penalty !== null) {
             $lines[] = 'Это ответ на напоминание по запросу #' . ($penalty->request_number ?? '—')
                 . ' (' . max(1, (int) $penalty->repeat_number) . '-й раз подряд'
-                . ($penalty->crm_status ? ', статус в CRM «' . $penalty->crm_status . '»' : '') . ').';
+                . ($penalty->crm_status ? ', статус в Занджире «' . $penalty->crm_status . '»' : '') . ').';
 
             if (trim((string) $penalty->comment) !== '') {
                 $lines[] = 'Наш комментарий к нему: «' . strip_tags((string) $penalty->comment) . '»';
