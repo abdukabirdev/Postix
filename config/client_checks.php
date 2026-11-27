@@ -81,6 +81,45 @@ return [
     'phrase_gap_minutes' => (int) env('CLIENT_CHECK_PHRASE_GAP_MINUTES', 10),
 
     /*
+     * Penalties one after another with no word back (PenaltyStreak, owner
+     * 2026-11-27): from `quiet_after` unanswered penalties of the day on,
+     * only the penalties go - no comment, nudge or call by name; at
+     * `reprimand_after` one reprimand in Shohruh's manner, once a day. The
+     * AI writes it; these are for when it cannot (from his own voices and
+     * messages). 0 = off.
+     */
+    'streak' => [
+        'quiet_after' => (int) env('CLIENT_CHECK_STREAK_QUIET_AFTER', 3),
+        'reprimand_after' => (int) env('CLIENT_CHECK_STREAK_REPRIMAND_AFTER', 5),
+        'reprimands' => [
+            'uz' => [
+                'plain' => [
+                    'Нега жавоб бермайсан? Мен сенга бекорга ёзмаяпман',
+                    'Просто так жўнатиб ўтирмайманку, жавоб бер',
+                    'Ишда бўлмасанг айтиб қўй, биз билайлик',
+                    'Тинчми? Нега жавоб бермайсан?',
+                    'Жим ўтирма, бирор нима ёзвор',
+                ],
+                'respectful' => [
+                    'Нега жавоб бермаяпсиз? Мен буларни ўйинчоқдан жўнатмаяпман-ку',
+                    'Жавоб бермаяпсиз. Илтимос, ёзганимда жавоб беринг',
+                    'Тинчликми? Бир қараб, жавоб беринг',
+                ],
+            ],
+            'ru' => [
+                'plain' => [
+                    'Ты чего молчишь? Я же не просто так пишу',
+                    'Ответь хоть что-нибудь, статусы так и стоят',
+                ],
+                'respectful' => [
+                    'Очень прошу, когда я пишу — реагируйте',
+                    'Я ведь не просто так пишу. Посмотрите, пожалуйста, статусы',
+                ],
+            ],
+        ],
+    ],
+
+    /*
      * The bot often posts several penalties in a burst. One person's
      * penalties within this many seconds of each other get one comment -
      * different requests too - the strongest one's: the highest repeat

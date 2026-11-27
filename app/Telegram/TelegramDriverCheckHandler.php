@@ -24,6 +24,7 @@ use App\Application\Telegram\Services\MessageReactions;
 use App\Application\Telegram\Services\OwnerMessageBackfill;
 use App\Application\Telegram\Services\OwnerMessageLog;
 use App\Application\Telegram\Services\OwnerTakeover;
+use App\Application\Telegram\Services\OwnMessages;
 use App\Application\Telegram\Services\RequestCancellationAsker;
 use App\Application\Telegram\Services\UntrackedOrdersReminder;
 use App\Application\Telegram\Services\ScheduledMessageSender;
@@ -190,6 +191,11 @@ final class TelegramDriverCheckHandler extends SimpleEventHandler
 
             /* A voice or video: his is kept and stands the talk back, one of ours is passed by. */
             if (app(OwnerMessageLog::class)->outgoingMedia($message, null)) {
+                return;
+            }
+
+            /* A penalty or a report copy is ours whatever the marks say. */
+            if (OwnMessages::systemText($message->message ?? null)) {
                 return;
             }
 

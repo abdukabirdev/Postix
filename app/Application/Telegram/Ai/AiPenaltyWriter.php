@@ -29,7 +29,7 @@ final class AiPenaltyWriter
 {
     public const AREA = 'penalties';
 
-    public const KINDS = ['comment', 'opening', 'follow_up', 'nudge', 'ping'];
+    public const KINDS = ['comment', 'opening', 'follow_up', 'nudge', 'ping', 'reprimand'];
 
     /**
      * The kinds the AI may let go by with an empty text: the person said
@@ -56,6 +56,7 @@ final class AiPenaltyWriter
         private readonly AiChat $chat,
         private readonly AiProfiles $profiles,
         private readonly ClientCheckRulesStore $rules,
+        private readonly AiExamples $examples,
     ) {}
 
     /**
@@ -131,19 +132,12 @@ final class AiPenaltyWriter
 
     /**
      * What the penalties and the replies share: who Shohruh is and how he
-     * writes, and the real chats when they are filled in.
+     * writes. His real phrases are not here: each question carries a few
+     * of them (AiExamples), not the whole list.
      */
     public function shared(): string
     {
-        $parts = [$this->prompts->get('common')];
-
-        $examples = $this->prompts->get('examples');
-
-        if ($examples !== '' && ! str_starts_with($examples, '(')) {
-            $parts[] = "Примеры реальных переписок Шохруха:\n" . $examples;
-        }
-
-        return implode("\n\n", $parts);
+        return $this->prompts->get('common');
     }
 
     /**
@@ -181,8 +175,9 @@ final class AiPenaltyWriter
 
         $last = $this->lastComment($person, $checks);
 
+        /* When, not what: its words were copied into the next texts (2026-11-27). */
         if ($last !== null) {
-            $lines[] = 'Наше прошлое сообщение по напоминаниям: «' . strip_tags((string) $last->comment) . '» (' . $last->sent_at?->format('d.m H:i') . ')';
+            $lines[] = 'Наша прошлая фраза по напоминаниям была в ' . $last->sent_at?->format('d.m H:i') . ' — другими словами, чем она.';
         }
 
         $lines[] = 'Сейчас: ' . self::DAYS[(int) now()->dayOfWeek] . ', ' . now()->format('d.m H:i');
@@ -192,8 +187,16 @@ final class AiPenaltyWriter
         }
 
         $lines[] = '';
-        $lines[] = 'Переписка (старые сверху):';
+        $lines[] = 'Переписка (старые сверху; «Система» — наши автоматические сообщения, их слова не показаны):';
         $lines[] = $this->chat->history($telegram, $peer, $person);
+
+        $examples = $this->examples->for($person, $kind);
+
+        if ($examples !== '') {
+            $lines[] = '';
+            $lines[] = $examples;
+        }
+
         $lines[] = '';
         $lines[] = 'Напиши сообщение вида ' . $kind . '.';
 

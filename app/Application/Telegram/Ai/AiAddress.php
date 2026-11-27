@@ -16,6 +16,7 @@ use App\Models\Telegram\OperationUser;
  * neither is taken as older: women are written to with "опа". None of
  * them gets "жигар", "укажоним" (Haiku wrote "..., жигар" to Odila). The
  * sex comes from the CRM name: "QIZI", "-OVNA", "-OVA" are a woman.
+ * "Younger" (2026-11-27) overrides all of it: his own people, on «ты».
  */
 final class AiAddress
 {
@@ -57,19 +58,37 @@ final class AiAddress
     }
 
     /**
+     * One of his own, younger (owner, 2026-11-27: Umida is "Уми", like a
+     * little sister, not "Умида опа"): «ты», the name or the nickname, no
+     * "опа" / "ака", no morning greeting. Wins over the other two flags.
+     */
+    public static function younger(OperationUser $person): bool
+    {
+        return (bool) $person->younger;
+    }
+
+    /**
      * Called "Имя ака" / "Имя опа": marked older, or a woman marked neither.
      */
     public static function older(OperationUser $person): bool
     {
+        if (self::younger($person)) {
+            return false;
+        }
+
         return (bool) $person->older
             || (! $person->respectful && self::isWoman($person) === true);
     }
 
     /**
-     * Written to on «вы» / «сиз»: respectful or older.
+     * Written to on «вы» / «сиз»: respectful or older, never the younger.
      */
     public static function respectful(OperationUser $person): bool
     {
+        if (self::younger($person)) {
+            return false;
+        }
+
         return (bool) $person->respectful || self::older($person);
     }
 

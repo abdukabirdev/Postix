@@ -105,6 +105,9 @@ class TelegramClientCheck extends Model
     /** Forward only: the person said they are ill, away or on it (PersonQuiet::resting). */
     public const REASON_PERSON_RESTING = 'person_resting';
 
+    /** Forward only: penalties one after another with no word back (PenaltyStreak). */
+    public const REASON_STREAK_QUIET = 'streak_quiet';
+
     protected $fillable = [
         'telegram_chat_id',
         'telegram_message_id',

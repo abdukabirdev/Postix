@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Services;
 
+use App\Application\Telegram\Ai\AiAddress;
 use App\Application\Telegram\Ai\AiPenaltyWriter;
 use App\Enums\Telegram\TelegramClientCheckStatus;
 use App\Models\Telegram\OperationUser;
@@ -379,6 +380,26 @@ final class ClientCheckSender
          * phrase went to them a few minutes ago - the forward is enough.
          */
         $quiet = app(PersonQuiet::class);
+
+        /*
+         * Penalty after penalty and not a word back (PenaltyStreak): the
+         * penalties alone, and once a day one reprimand in his manner.
+         */
+        $streak = app(PenaltyStreak::class);
+
+        if (! $quiet->resting($person) && $streak->silent($person)) {
+            $reprimanded = $streak->reprimandDue($person) && $this->reprimand($telegram, $batch, $person, $streak);
+
+            TelegramClientCheck::query()->whereIn('id', $ids)->update([
+                'status' => TelegramClientCheckStatus::Sent,
+                'reason' => $reprimanded ? null : TelegramClientCheck::REASON_STREAK_QUIET,
+                'error' => null,
+                'sent_at' => now(),
+            ]);
+
+            return;
+        }
+
         $quietReason = match (true) {
             $quiet->resting($person) => TelegramClientCheck::REASON_PERSON_RESTING,
             $quiet->gap($person) => TelegramClientCheck::REASON_PHRASE_GAP,
@@ -532,6 +553,68 @@ final class ClientCheckSender
             );
 
             $this->tellDeveloper($last, $person, 'penalty_comment_failed', $e->getMessage());
+        }
+    }
+
+    /**
+     * The one reprimand of the day (PenaltyStreak): the AI's, in Shohruh's
+     * manner, or a written one when the AI cannot. False when nothing went.
+     *
+     * @param Collection<int, TelegramClientCheck> $batch oldest first
+     */
+    private function reprimand(SimpleEventHandler $telegram, Collection $batch, OperationUser $person, PenaltyStreak $streak): bool
+    {
+        /** @var TelegramClientCheck $target */
+        $target = $this->escalation->strongest($batch, $person) ?? $batch->last();
+        $peer = $this->peer($target);
+        $ignored = $streak->ignored($person);
+
+        try {
+            $draft = $this->ai->draft($telegram, $peer, 'reprimand', $person, $target, $batch, [
+                'Сегодня ' . $ignored . ' напоминаний подряд без единого слова в ответ. Это единственный выговор за день, дальше снова молчим.',
+            ]);
+
+            $text = $draft !== null && $draft->usable()
+                ? (string) $draft->text
+                : $streak->freeReprimand($person, AiAddress::respectful($person));
+
+            if ($text === null || trim($text) === '') {
+                $draft?->free(null);
+
+                return false;
+            }
+
+            OwnMessages::mark($peer);
+
+            $telegram->messages->sendMessage([
+                'peer' => $peer,
+                'message' => $text,
+                'no_webpage' => true,
+            ]);
+
+            $target->update([
+                'phrase_index' => null,
+                'comment' => $text,
+                'batch_count' => $batch->count(),
+                'metrics' => [...(array) ($target->metrics ?? []), 'reprimand' => true, 'ai_call' => $draft?->call?->id],
+            ]);
+
+            $draft !== null && $draft->usable() ? $draft->used() : $draft?->free($text);
+
+            Log::info('Client check: one reprimand for the silence', [
+                'operation_user_id' => $person->id,
+                'ignored' => $ignored,
+                'ai' => $draft !== null && $draft->usable(),
+            ]);
+
+            return true;
+        } catch (Throwable $e) {
+            Log::warning('Client check: reprimand was not sent', [
+                'operation_user_id' => $person->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return false;
         }
     }
 

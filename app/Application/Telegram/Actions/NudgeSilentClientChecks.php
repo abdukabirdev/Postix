@@ -13,6 +13,7 @@ use App\Application\Telegram\Services\ClientCheckRules;
 use App\Application\Telegram\Services\DutyOwners;
 use App\Application\Telegram\Services\OwnMessages;
 use App\Application\Telegram\Services\OwnerTakeover;
+use App\Application\Telegram\Services\PenaltyStreak;
 use App\Application\Telegram\Services\PersonQuiet;
 use App\Application\Telegram\Services\PersonalAnswers;
 use App\Models\Telegram\OperationUser;
@@ -135,6 +136,11 @@ final class NudgeSilentClientChecks
 
             /* Ill, away or on it - or a phrase went a few minutes ago (PersonQuiet). */
             if (app(PersonQuiet::class)->resting($person) || app(PersonQuiet::class)->gap($person)) {
+                continue;
+            }
+
+            /* Penalty after penalty unanswered: only the penalties and the day's one reprimand (PenaltyStreak). */
+            if (app(PenaltyStreak::class)->silent($person)) {
                 continue;
             }
 

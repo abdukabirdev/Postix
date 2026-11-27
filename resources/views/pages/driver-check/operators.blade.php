@@ -757,6 +757,23 @@
                                peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500/40 dark:bg-white/[0.14]"
                     ></span>
                     </label>
+                    <label class="dc-tap border-t border-gray-100 dark:border-gray-800 flex cursor-pointer items-center justify-between gap-4 px-3.5 py-3 transition hover:bg-gray-25 dark:hover:bg-white/[0.025]">
+                        <span class="min-w-0">
+                            <span class="block text-[13px] font-medium text-gray-900 dark:text-white">
+                                {{ __('telegram.operators.form.younger') }}
+                            </span>
+                            <span class="mt-0.5 block text-[11.5px] leading-snug text-gray-500 dark:text-gray-400">
+                                {{ __('telegram.operators.form.younger_hint') }}
+                            </span>
+                        </span>
+                        <input type="checkbox" x-model="form.younger" class="peer sr-only">
+                        <span
+                        class="relative h-5 w-9 shrink-0 rounded-full bg-gray-200 transition-colors
+                               after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white
+                               after:shadow-sm after:transition-transform peer-checked:bg-brand-500 peer-checked:after:translate-x-4
+                               peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500/40 dark:bg-white/[0.14]"
+                    ></span>
+                    </label>
                 </div>
             </section>
 

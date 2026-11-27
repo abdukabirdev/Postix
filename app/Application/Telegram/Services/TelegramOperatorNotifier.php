@@ -80,6 +80,13 @@ final class TelegramOperatorNotifier
 
         foreach ($operator->telegramPeerCandidates() as $peer) {
             try {
+                /*
+                 * Ours, not the owner's: unmarked, the copy read as typed
+                 * by hand - the AI stood back for three hours and the
+                 * panel kept it as his (2026-11-23..27).
+                 */
+                OwnMessages::mark($peer);
+
                 $telegram->messages->sendMessage([
                     'peer' => $peer,
                     'message' => $message,

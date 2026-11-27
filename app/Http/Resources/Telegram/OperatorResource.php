@@ -31,6 +31,7 @@ final class OperatorResource extends JsonResource
 
             'respectful' => (bool) $this->respectful,
             'older' => (bool) $this->older,
+            'younger' => (bool) $this->younger,
 
             /*
              * {"uz": "Ali aka", "ru": "Али ака"}; a language left out has

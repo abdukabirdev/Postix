@@ -74,6 +74,8 @@ class OperatorStoreRequest extends FormRequest
 
             /* Older: «вы» and "Имя ака" / "Имя опа" (respectful alone is «вы» without them). */
             'older' => ['nullable', 'boolean'],
+            /* Younger: one of his own - «ты», name or nickname, no "опа" / "ака", no greeting from us. */
+            'younger' => ['nullable', 'boolean'],
 
             /*
              * How to call the person, per language: "Ali aka", "jigar".

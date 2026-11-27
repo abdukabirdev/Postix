@@ -5,15 +5,23 @@ declare(strict_types=1);
 namespace App\Application\Telegram\Ai;
 
 use App\Models\Telegram\OperationUser;
+use App\Models\Telegram\TelegramOwnerMessage;
 use danog\MadelineProto\SimpleEventHandler;
 use Illuminate\Support\Carbon;
 use Throwable;
 
 /**
  * What the AI reads before it writes: the person (how to write to them) and
- * the last messages of the private chat, oldest first, the account's own
- * signed "Шохрух". Media are named, not described. Never throws: a chat
- * that cannot be read is said to be so, and the AI writes without it.
+ * the last messages of the private chat, oldest first. Media are named, not
+ * described. Never throws: a chat that cannot be read is said to be so, and
+ * the AI writes without it.
+ *
+ * Only Shohruh's own words are shown as words (OwnerMessageLog, his voices
+ * with what was written down for them). What our system sent - the
+ * penalty, the report copy, the AI's and the free rules' phrases - is named,
+ * not quoted (owner, 2026-11-27): the AI took its own earlier texts for his
+ * and copied them, so one slip ("Нима гап?" to a Russian speaker, "Умида
+ * опа") came back again and again.
  */
 final class AiChat
 {
@@ -39,13 +47,17 @@ final class AiChat
 
         $name = $this->shortName($person);
         $lines = [];
+        $messages = array_values(array_filter(
+            array_slice($messages, 0, $limit),
+            static fn (mixed $message): bool => is_array($message) && ($message['_'] ?? 'message') === 'message',
+        ));
+        $kept = $this->kept($person, $messages);
 
-        foreach (array_slice($messages, 0, $limit) as $message) {
-            if (! is_array($message) || ($message['_'] ?? 'message') !== 'message') {
-                continue;
-            }
+        foreach ($messages as $message) {
+            $out = (bool) ($message['out'] ?? false);
+            $own = $kept[(int) ($message['id'] ?? 0)] ?? null;
 
-            $text = $this->text($message);
+            $text = $out && $own === null ? $this->ours($message) : $this->spoken($own, $this->text($message));
 
             if ($text === '') {
                 continue;
@@ -53,7 +65,13 @@ final class AiChat
 
             $at = isset($message['date']) ? Carbon::createFromTimestamp((int) $message['date'])->timezone(config('app.timezone'))->format('d.m H:i') : '';
 
-            $lines[] = '[' . $at . '] ' . (($message['out'] ?? false) ? 'Шохрух' : $name) . ': ' . $text;
+            $who = match (true) {
+                $out && $own !== null => 'Шохрух сам',
+                $out => 'Система',
+                default => $name,
+            };
+
+            $lines[] = '[' . $at . '] ' . $who . ': ' . $text;
         }
 
         if ($lines === []) {
@@ -73,22 +91,30 @@ final class AiChat
         $address = $person->addressFor($language);
         $profile = trim((string) $person->ai_profile);
         $woman = AiAddress::isWoman($person) === true;
+        $younger = AiAddress::younger($person);
         $respectful = AiAddress::respectful($person);
         $older = AiAddress::older($person);
         $call = AiAddress::callName($person);
+        $given = $younger ? AiAddress::givenName($person) : null;
 
         return implode("\n", array_filter([
             'Человек: ' . trim((string) $person->name) . ' (имя из базы, так к ' . ($woman ? 'ней' : 'нему') . ' не обращаются)',
             'Роль: ' . ($person->isSales() ? 'менеджер по продажам' : 'оператор (ищет машину и перевозчика)'),
             'Язык: ' . ($language === OperationUser::LANGUAGE_UZ ? 'узбекский, пиши кириллицей' : 'русский'),
-            $woman ? 'Пол: женщина — только на «вы» / «сиз», никаких «жигар», «укажоним», «ука», «ака», «брат»' : null,
+            match (true) {
+                $woman && $younger => 'Пол: женщина — никаких «жигар», «укажоним», «ука», «ака», «брат», «опа»',
+                $woman => 'Пол: женщина — только на «вы» / «сиз», никаких «жигар», «укажоним», «ука», «ака», «брат»',
+                default => null,
+            },
             'Тон: ' . match (true) {
+                $younger => 'по-свойски, как к младшей сестре / младшему брату: на «ты» / «сен», коротко, без «опа» / «ака»',
                 $older => 'уважительно, на «вы» / «сиз» — человек старше; никаких «жигар», «укажоним», «ука», «брат»',
                 $respectful => 'уважительно, на «вы» / «сиз»; без «ака», «опа», «жигар», «укажоним» — просто вежливо на «вы»',
                 default => 'как в профиле ниже; если там не сказано — просто, на «ты» / «сен» можно',
             },
             'Обращение: ' . match (true) {
                 $address !== null => '«' . $address . '» (не в каждом сообщении), другие формы имени не придумывай',
+                $given !== null => '«' . $given . '» (редко, не в каждом сообщении), без «опа» / «ака»',
                 $call !== null => '«' . $call . '» (не в каждом сообщении); голое имя без «' . AiAddress::suffix($woman) . '» — никогда, уменьшительных нет',
                 $respectful => 'нет — по имени не называй совсем и без «ака» / «опа», просто на «вы»',
                 default => 'нет — не называй по имени совсем: ни полным, ни уменьшительным (никаких «Аня», «Фара»)',
@@ -99,8 +125,9 @@ final class AiChat
     }
 
     /**
-     * What went to them lately: called a moment ago - not now; and the words
-     * not to say again (AiText checks both, this only spares a wasted text).
+     * Called a moment ago - not now (AiText checks it too, this only spares
+     * a wasted text). The texts themselves are not given (2026-11-27): the
+     * AI copied their words; AiText still refuses a repeat.
      *
      * @return list<string>
      */
@@ -117,11 +144,75 @@ final class AiChat
             static fn (string $sent): bool => AiText::addressed($sent, $person),
         ) !== [];
 
-        return [
-            ...($called ? ['Сейчас без обращения: недавно уже звали — ни имени, ни «ака» / «опа», ни «жигар» / «укажоним»'] : []),
-            'Наши последние сообщения ' . (AiAddress::isWoman($person) === true ? 'ей' : 'ему') . ' (не повторяй их слова и начало): '
-                . implode(' / ', array_map(static fn (string $sent): string => '«' . mb_substr($sent, 0, 80) . '»', array_slice($recent, 0, 3))),
-        ];
+        return $called ? ['Сейчас без обращения: недавно уже звали — ни имени, ни «ака» / «опа», ни «жигар» / «укажоним»'] : [];
+    }
+
+    /**
+     * The messages of this chat OwnerMessageLog kept: Shohruh's own (typed
+     * or spoken) and the voices people sent him, by Telegram message id.
+     *
+     * @param  list<array<string, mixed>>  $messages
+     * @return array<int, TelegramOwnerMessage>
+     */
+    private function kept(OperationUser $person, array $messages): array
+    {
+        $ids = array_values(array_filter(array_map(static fn (array $m): int => (int) ($m['id'] ?? 0), $messages)));
+
+        if ($ids === [] || $person->id === null) {
+            return [];
+        }
+
+        try {
+            return TelegramOwnerMessage::query()
+                ->where('operation_user_id', $person->id)
+                ->whereIn('message_id', $ids)
+                ->get()
+                ->keyBy(fn (TelegramOwnerMessage $row): int => (int) $row->message_id)
+                ->all();
+        } catch (Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * A voice with the words written down for it on the panel.
+     */
+    private function spoken(?TelegramOwnerMessage $row, string $text): string
+    {
+        $words = trim((string) $row?->transcript);
+
+        if ($row === null || $words === '' || ! $row->spoken()) {
+            return $text;
+        }
+
+        return ($row->kind === TelegramOwnerMessage::KIND_VOICE ? '[голосовое] ' : '[видео] ') . '«' . mb_substr($words, 0, self::MESSAGE_LIMIT) . '»';
+    }
+
+    /**
+     * What our system sent, named rather than quoted: the AI must not take
+     * these words for Shohruh's and repeat them.
+     *
+     * @param array<string, mixed> $message
+     */
+    private function ours(array $message): string
+    {
+        $raw = trim((string) ($message['message'] ?? ''));
+
+        if (preg_match('/^(?:🆘|⚠)/u', $raw) === 1 && preg_match('/#([A-Z]{2,5}\d{3,})/u', $raw, $m) === 1) {
+            return '[напоминание по #' . $m[1] . ']';
+        }
+
+        if (str_starts_with($raw, '📨')) {
+            return '[копия отчёта о водителе]';
+        }
+
+        $label = $this->text($message);
+
+        if ($label === '') {
+            return '';
+        }
+
+        return $raw === '' ? $label : '[короткая фраза системы]';
     }
 
     /**

@@ -166,6 +166,9 @@ final class OperatorController extends Controller
             /* Older is written to on «вы» too: the respectful phrases are theirs. */
             ...(array_key_exists('older', $validated) ? ['older' => (bool) $validated['older']] : []),
             ...(($validated['older'] ?? false) ? ['respectful' => true] : []),
+            /* Younger is neither: «ты», no "опа" / "ака" (owner, 2026-11-27, Umida). */
+            ...(array_key_exists('younger', $validated) ? ['younger' => (bool) $validated['younger']] : []),
+            ...(($validated['younger'] ?? false) ? ['respectful' => false, 'older' => false] : []),
             ...(array_key_exists('address', $validated) ? ['address' => $this->address($validated['address'])] : []),
             ...(array_key_exists('ai_profile', $validated) ? ['ai_profile' => trim((string) $validated['ai_profile']) ?: null] : []),
         ];

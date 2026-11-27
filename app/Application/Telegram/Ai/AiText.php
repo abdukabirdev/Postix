@@ -97,6 +97,14 @@ final class AiText
             return [null, 'Запрещённое в тексте: «' . $m[0] . '»'];
         }
 
+        $slip = self::slip($text, $person);
+
+        if ($slip !== null) {
+            return [null, $slip];
+        }
+
+        $text = self::mended($text);
+
         /* The program is "Занджир" to them, never "CRM" (owner, 2026-11-24). */
         $text = preg_replace(['/(?<!\p{L})в\s+(?:CRM|СРМ|ЦРМ)(?!\p{L})/iu', '/(?<!\p{L})(?:CRM|СРМ|ЦРМ)/iu'], ['в Занджире', 'Занджир'], $text) ?? $text;
 
@@ -150,6 +158,50 @@ final class AiText
         $text = self::requestNumbers($text);
 
         return [$text, null];
+    }
+
+    /**
+     * The slips the AI made on prod (journal 2026-11-20..27) that no person
+     * would make - the free phrase goes instead. Null when none.
+     */
+    private static function slip(string $text, OperationUser $person): ?string
+    {
+        /* "кераک", "қаради͏нгизми": a letter of another script or an invisible mark. */
+        if (preg_match('/(?![\x{FE0F}\x{200D}\x{20E3}])[\p{M}\p{Cf}]|(?![\p{Cyrillic}\p{Latin}])\p{L}/u', $text, $m) === 1) {
+            return 'Чужой знак в тексте: «' . $m[0] . '»';
+        }
+
+        /* Uzbek to a Russian speaker: "Нима гап?" to Umida, "Буларга ҳам статус керак" to Odila ("Анна опа" is his and stays). */
+        if ($person->messageLanguage() !== OperationUser::LANGUAGE_UZ
+            && preg_match('/[ўқғҳЎҚҒҲ]|(?<!\p{L})(?:нима|нарх|буларга|бунга|шуларга|ҳам|хам|керак|илтимос|қани|кани|бу|шу|ўзи|узи|жигар)(?!\p{L})/iu', $text, $m) === 1) {
+            return 'Узбекское слово человеку на русском: «' . $m[0] . '»';
+        }
+
+        /* What a bot writes, not Shohruh: bookish Uzbek and the reminder words. */
+        if (preg_match('/(?<!\p{L})(?:эслатма\p{L}*|напоминани\p{L}*|кутилмоқда|кўриб\s+чиқилсин|қаралсин|ташувчи\p{L}*|муҳим)(?!\p{L})/iu', $text, $m) === 1) {
+            return 'Книжное слово: «' . $m[0] . '»';
+        }
+
+        /* Grammar: "Бу #EGS1 ҳам нарх керак" (needs -га), "Буларга ҳам кўриб чиқинг" (needs -ни), a cut "нарх кер". */
+        if (preg_match('/(?<!\p{L})(?:бу|шу)(?:\s+#\S+|\s+запрос)?\s+ҳам\s+нарх\s+кер|(?<!\p{L})(?:буларга|бунга|шуларга|шунга)\s+ҳам\s+кўриб|(?<!\p{L})кер(?:и)?(?!\p{L})/iu', $text, $m) === 1) {
+            return 'Ошибка в узбекском: «' . $m[0] . '»';
+        }
+
+        return null;
+    }
+
+    /**
+     * Small repairs: "сўров" is "запрос" in his mouth, and a "сиз" / "сен"
+     * stuck on as if it were a name ("Буларга ҳам нарх керак, сиз.",
+     * "Хилола сиз, ...") goes.
+     */
+    private static function mended(string $text): string
+    {
+        $text = preg_replace(['/(?<!\p{L})сўров/u', '/(?<!\p{L})Сўров/u'], ['запрос', 'Запрос'], $text) ?? $text;
+        $text = preg_replace('/,\s*(?:сиз|сен)(?=\s*(?:[,.!?]|$))/u', '', $text) ?? $text;
+        $text = preg_replace('/^(\p{Lu}\p{Ll}+)\s+сиз(?=\s*,)/u', '$1', $text) ?? $text;
+
+        return trim($text);
     }
 
     /**

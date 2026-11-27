@@ -49,6 +49,7 @@ final class AiReplier
         private readonly AiChat $chat,
         private readonly AiProfiles $profiles,
         private readonly AiPenaltyWriter $writer,
+        private readonly AiExamples $examples,
     ) {}
 
     /**
@@ -146,7 +147,7 @@ final class AiReplier
                 . ($penalty->crm_status ? ', статус в Занджире «' . $penalty->crm_status . '»' : '') . ').';
 
             if (trim((string) $penalty->comment) !== '') {
-                $lines[] = 'Наш комментарий к нему: «' . strip_tags((string) $penalty->comment) . '»';
+                $lines[] = 'С напоминанием ушла наша короткая фраза.';
             }
 
             if ($threatened) {
@@ -157,9 +158,17 @@ final class AiReplier
         $lines[] = 'Сегодня уже здоровались: ' . ($greetedToday ? 'да' : 'нет');
         $lines[] = 'Сейчас: ' . now()->format('d.m H:i');
         $lines[] = '';
-        $lines[] = 'Переписка (старые сверху, последнее — его новое сообщение):';
+        $lines[] = 'Переписка (старые сверху, последнее — его новое сообщение; «Система» — наши автоматические сообщения, их слова не показаны):';
         $lines[] = $this->chat->history($telegram, $peer, $person);
         $lines[] = '';
+
+        $examples = $this->examples->for($person, 'reply');
+
+        if ($examples !== '') {
+            $lines[] = $examples;
+            $lines[] = '';
+        }
+
         $lines[] = 'Его новое сообщение: «' . mb_substr($text, 0, 1000) . '»';
         $lines[] = 'Что сделать: reply, react или leave?';
 

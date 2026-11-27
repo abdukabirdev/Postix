@@ -4,12 +4,14 @@ namespace Tests\Feature\Telegram;
 
 use App\Application\Telegram\Actions\NudgeSilentClientChecks;
 use App\Application\Telegram\Actions\PingSilentByName;
+use App\Application\Telegram\Ai\AiAddress;
 use App\Application\Telegram\Ai\AiModel;
 use App\Application\Telegram\Ai\AiReply;
 use App\Application\Telegram\Ai\AiSettings;
 use App\Application\Telegram\Services\OwnMessages;
 use App\Application\Telegram\Services\OwnerTakeover;
 use App\Models\Telegram\TelegramAiCall;
+use App\Models\Telegram\TelegramOwnerMessage;
 use App\Application\Telegram\Actions\ProcessAutoReply;
 use App\Application\Telegram\Actions\ProcessClientCheckMessage;
 use App\Application\Telegram\Actions\ProcessRequestCancellation;
@@ -258,6 +260,10 @@ class ClientCheckTest extends TestCase
         /* The chains of phrases are tested as they are; the limit has its own tests (PersonQuiet). */
         config()->set('client_checks.phrase_gap_minutes', 0);
 
+        /* The same for the silence after unanswered penalties (PenaltyStreak): its own tests below. */
+        config()->set('client_checks.streak.quiet_after', 0);
+        config()->set('client_checks.streak.reprimand_after', 0);
+
         $this->createTables();
 
         $this->messages = new FakeClientCheckMessages();
@@ -397,6 +403,7 @@ class ClientCheckTest extends TestCase
             $table->string('language', 5)->nullable();
             $table->boolean('respectful')->default(false);
             $table->boolean('older')->default(false);
+            $table->boolean('younger')->default(false);
             $table->json('address')->nullable();
             $table->json('personal_answers')->nullable();
             $table->string('telegram_username')->nullable();
@@ -418,6 +425,26 @@ class ClientCheckTest extends TestCase
         });
 
         Schema::dropIfExists('telegram_ai_calls');
+
+        Schema::create('telegram_owner_messages', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('operation_user_id')->nullable();
+            $table->string('listener_key')->nullable();
+            $table->bigInteger('chat_id')->nullable();
+            $table->bigInteger('message_id')->nullable();
+            $table->bigInteger('reply_to_message_id')->nullable();
+            $table->string('kind')->default('text');
+            $table->string('direction')->default('out');
+            $table->string('source')->default('auto');
+            $table->text('text')->nullable();
+            $table->unsignedInteger('seconds')->nullable();
+            $table->string('file')->nullable();
+            $table->string('link')->nullable();
+            $table->text('transcript')->nullable();
+            $table->timestamp('transcribed_at')->nullable();
+            $table->timestamp('sent_at')->nullable();
+            $table->timestamps();
+        });
 
         Schema::create('telegram_ai_calls', function (Blueprint $table): void {
             $table->id();
@@ -1531,7 +1558,7 @@ class ClientCheckTest extends TestCase
     public function test_the_day_first_penalty_is_greeted_first(): void
     {
         $this->openingOn();
-        $this->person(attributes: ['address' => ['uz' => 'Afzal aka']]);
+        $this->person(attributes: ['older' => true, 'address' => ['uz' => 'Afzal aka']]);
 
         $check = $this->penalty(repeat: 1);
 
@@ -1556,7 +1583,7 @@ class ClientCheckTest extends TestCase
     public function test_an_emptied_cache_does_not_make_a_second_greeting_the_same_day(): void
     {
         $this->openingOn();
-        $this->person(attributes: ['address' => ['uz' => 'Afzal aka']]);
+        $this->person(attributes: ['older' => true, 'address' => ['uz' => 'Afzal aka']]);
 
         $this->penalty(repeat: 1);
         $this->assertSame(['send', 'forward'], $this->messages->kinds());
@@ -1578,7 +1605,7 @@ class ClientCheckTest extends TestCase
     public function test_an_emptied_cache_does_not_greet_in_the_middle_of_a_quiet_day(): void
     {
         $this->openingOn();
-        $this->person(attributes: ['address' => ['uz' => 'Afzal aka']]);
+        $this->person(attributes: ['older' => true, 'address' => ['uz' => 'Afzal aka']]);
 
         config()->set('auto_replies.send_chance.opening', 0);
         $this->penalty(repeat: 1);
@@ -1602,7 +1629,7 @@ class ClientCheckTest extends TestCase
     public function test_their_answer_to_our_greeting_is_not_greeted_back(): void
     {
         $this->openingOn();
-        $this->person(attributes: ['address' => ['uz' => 'Afzal aka']]);
+        $this->person(attributes: ['older' => true, 'address' => ['uz' => 'Afzal aka']]);
 
         $this->penalty(repeat: 1);
         $this->messages->calls = [];
@@ -1631,7 +1658,7 @@ class ClientCheckTest extends TestCase
     public function test_someone_who_wrote_today_is_not_greeted_before_the_penalty(): void
     {
         $this->openingOn();
-        $person = $this->person(attributes: ['address' => ['uz' => 'Afzal aka']]);
+        $person = $this->person(attributes: ['older' => true, 'address' => ['uz' => 'Afzal aka']]);
         $person->update(['last_private_message_at' => now()->subSeconds(40)]);
 
         $this->penalty(repeat: 1);
@@ -1656,7 +1683,7 @@ class ClientCheckTest extends TestCase
     public function test_a_refused_greeting_does_not_hold_the_penalty_up(): void
     {
         $this->openingOn();
-        $this->person();
+        $this->person(attributes: ['older' => true]);
         $this->messages->commentFails = true;
 
         $check = $this->penalty(repeat: 1);
@@ -2074,7 +2101,7 @@ class ClientCheckTest extends TestCase
     {
         config(['auto_replies.send_chance.opening' => 0]);
         $this->openingOn();
-        $this->person(attributes: ['address' => ['uz' => 'Afzal aka']]);
+        $this->person(attributes: ['older' => true, 'address' => ['uz' => 'Afzal aka']]);
 
         $this->penalty(repeat: 1);
         $this->assertSame(['forward'], $this->messages->kinds());
@@ -4125,14 +4152,108 @@ class ClientCheckTest extends TestCase
         return array_values(array_filter($this->messages->kinds(), static fn (string $kind): bool => $kind !== 'history'));
     }
 
+    public function test_only_the_older_are_greeted_first(): void
+    {
+        $this->openingOn();
+        $this->person(attributes: ['address' => ['uz' => 'Afzal']]);
+
+        $this->penalty(repeat: 1);
+
+        /* Not older (owner, 2026-11-27): the penalty, no "Assalomu alaykum" before it. */
+        $this->assertSame(['forward'], $this->kindsSent());
+    }
+
+    public function test_a_younger_woman_is_not_older_and_not_greeted(): void
+    {
+        $this->openingOn();
+        $person = $this->person('RAJABOVA UMIDA AKROM QIZI', ['younger' => true]);
+
+        $this->assertFalse(AiAddress::older($person));
+        $this->assertFalse(AiAddress::respectful($person));
+        $this->assertNull(AiAddress::callName($person));
+
+        /* The same woman unmarked is older: "Умида опа". */
+        $person->younger = false;
+        $this->assertTrue(AiAddress::older($person));
+        $this->assertSame('Умида опа', AiAddress::callName($person));
+    }
+
+    public function test_unanswered_penalties_go_alone_then_one_reprimand_a_day(): void
+    {
+        config()->set('client_checks.streak.quiet_after', 3);
+        config()->set('client_checks.streak.reprimand_after', 5);
+        config()->set('client_checks.streak.reprimands', ['uz' => ['plain' => ['Nega javob bermaysan?']]]);
+        $this->person();
+
+        $checks = [];
+
+        for ($i = 1; $i <= 7; $i++) {
+            $checks[$i] = $this->penalty(repeat: $i, request: 'TLS0000' . $i);
+            $this->flushAfterQuiet();
+            Carbon::setTestNow(now()->addMinutes(15));
+        }
+
+        /* Two with words, then the penalties alone; the fifth carries the one reprimand. */
+        $this->assertNotNull($checks[1]->refresh()->comment);
+        $this->assertNotNull($checks[2]->refresh()->comment);
+
+        foreach ([3, 4, 6, 7] as $i) {
+            $checks[$i]->refresh();
+            $this->assertNull($checks[$i]->comment, 'penalty ' . $i);
+            $this->assertSame(TelegramClientCheck::REASON_STREAK_QUIET, $checks[$i]->reason, 'penalty ' . $i);
+        }
+
+        $this->assertSame('Nega javob bermaysan?', $checks[5]->refresh()->comment);
+        $this->assertTrue($checks[5]->metrics['reprimand']);
+        $this->assertSame(1, collect($this->comments())->filter(fn (string $m): bool => $m === 'Nega javob bermaysan?')->count());
+    }
+
+    public function test_a_word_back_ends_the_silence(): void
+    {
+        config()->set('client_checks.streak.quiet_after', 2);
+        config()->set('client_checks.streak.reprimand_after', 0);
+        $person = $this->person();
+
+        $first = $this->penalty(repeat: 1, request: 'TLS00001');
+        $this->flushAfterQuiet();
+        Carbon::setTestNow(now()->addMinutes(15));
+        $second = $this->penalty(repeat: 2, request: 'TLS00002');
+        $this->flushAfterQuiet();
+
+        $this->assertNotNull($first->refresh()->comment);
+        $this->assertSame(TelegramClientCheck::REASON_STREAK_QUIET, $second->refresh()->reason);
+
+        /* They wrote: words again with the next one. */
+        Carbon::setTestNow(now()->addMinutes(15));
+        $person->forceFill(['last_private_message_at' => now()])->save();
+        Carbon::setTestNow(now()->addMinute());
+        $third = $this->penalty(repeat: 3, request: 'TLS00003');
+        $this->flushAfterQuiet();
+
+        $this->assertNotNull($third->refresh()->comment);
+    }
+
     public function test_live_ai_writes_the_comment_from_a_summary_and_the_chat(): void
     {
         $model = $this->ai('penalties', 'live');
         $this->person(attributes: ['address' => ['uz' => 'Afzal aka']]);
         $this->messages->history = [
-            ['_' => 'message', 'out' => false, 'message' => 'Mashina qidiryapman', 'date' => now()->subMinutes(5)->getTimestamp()],
-            ['_' => 'message', 'out' => true, 'message' => 'Narx bering', 'date' => now()->subMinutes(10)->getTimestamp()],
+            ['_' => 'message', 'id' => 13, 'out' => false, 'message' => 'Mashina qidiryapman', 'date' => now()->subMinutes(5)->getTimestamp()],
+            ['_' => 'message', 'id' => 12, 'out' => true, 'message' => 'Тез бер, жигар', 'date' => now()->subMinutes(8)->getTimestamp()],
+            ['_' => 'message', 'id' => 11, 'out' => true, 'message' => 'Narx bering', 'date' => now()->subMinutes(10)->getTimestamp()],
         ];
+
+        /* 12 he typed himself (OwnerMessageLog); 11 is ours. */
+        TelegramOwnerMessage::query()->create([
+            'operation_user_id' => OperationUser::query()->value('id'),
+            'chat_id' => 555,
+            'message_id' => 12,
+            'kind' => 'text',
+            'direction' => 'out',
+            'source' => 'auto',
+            'text' => 'Тез бер, жигар',
+            'sent_at' => now()->subMinutes(8),
+        ]);
 
         $check = $this->penalty(repeat: 3);
         $this->flushAfterQuiet();
@@ -4146,8 +4267,9 @@ class ClientCheckTest extends TestCase
         $this->assertStringContainsString('запрос #TLS04834', $question);
         $this->assertStringContainsString('3-й раз подряд', $question);
         $this->assertStringContainsString('«Afzal aka»', $question);
-        /* the chat, oldest first, ours signed as Shohruh */
-        $this->assertMatchesRegularExpression('/Шохрух: Narx bering.*\n.*Afzal: Mashina qidiryapman/u', $question);
+        /* the chat, oldest first: his own words as his, ours named but not quoted (2026-11-27) */
+        $this->assertMatchesRegularExpression('/Система: \[короткая фраза системы\].*\n.*Шохрух сам: Тез бер, жигар.*\n.*Afzal: Mashina qidiryapman/u', $question);
+        $this->assertStringNotContainsString('Narx bering', $question);
         /* never the penalty itself */
         $this->assertStringNotContainsString('штраф', mb_strtolower($question));
 
@@ -4216,7 +4338,7 @@ class ClientCheckTest extends TestCase
         $model = $this->ai('penalties', 'live');
         $model->answers = [['text' => 'Ассалому алайкум, яхшимисиз']];
         $this->openingOn();
-        $this->person();
+        $this->person(attributes: ['older' => true]);
 
         $this->penalty(repeat: 1);
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Services;
 
+use App\Application\Telegram\Ai\AiAddress;
 use App\Application\Telegram\Ai\AiPenaltyWriter;
 use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramClientCheck;
@@ -27,6 +28,10 @@ use function Amp\delay;
  *
  * Not every day: auto_replies.send_chance.opening - a day without it starts
  * with the penalty, and stays so.
+ *
+ * Only to the older (AiAddress::older - marked "Старше", or a woman not
+ * marked younger): Shohruh does not greet the younger ones first (owner,
+ * 2026-11-27). Their own greeting is still answered.
  */
 final class PenaltyOpening
 {
@@ -65,6 +70,8 @@ final class PenaltyOpening
         if (
             ! $rules->opening['enabled']
             || ! $person->allows('greet_first_enabled')
+            /* Only the older are greeted first (owner, 2026-11-27): not the younger ones, his own. */
+            || ! AiAddress::older($person)
             || Cache::has(self::greetedKey($person))
             || Cache::has($this->quietKey($person))
             /* The owner is talking with them himself. */

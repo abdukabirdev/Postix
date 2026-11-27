@@ -83,6 +83,7 @@ function operatorsPage(config) {
         respectful: false,
         /* Older: «вы» and "Имя ака" / "Имя опа". */
         older: false,
+        younger: false,
         /* How to call them, per language: "Ali aka", "jigar". */
         address: { uz: '', ru: '' },
         /* How Shohruh talks with them, for the AI (OperationUser::ai_profile). */
@@ -273,6 +274,7 @@ function operatorsPage(config) {
                 language: row.language || '',
                 respectful: !!row.respectful,
                 older: !!row.older,
+                younger: !!row.younger,
                 address: { uz: row.address?.uz || '', ru: row.address?.ru || '' },
                 ai_profile: row.ai_profile || '',
                 switches: { ...allOn(), ...(row.switches || {}) },
@@ -359,8 +361,9 @@ function operatorsPage(config) {
                         dm_enabled: this.form.dm_enabled,
                         role: this.form.role,
                         language: this.form.language || null,
-                        respectful: !!this.form.respectful || !!this.form.older,
-                        older: !!this.form.older,
+                        respectful: !this.form.younger && (!!this.form.respectful || !!this.form.older),
+                        older: !this.form.younger && !!this.form.older,
+                        younger: !!this.form.younger,
                         address: {
                             uz: this.form.address.uz.trim() || null,
                             ru: this.form.address.ru.trim() || null,

@@ -102,6 +102,18 @@ final class OwnMessages
         }
     }
 
+    /**
+     * A text only the system writes - the penalty, the driver report copy
+     * - is never the owner's, mark or no mark (a send site without one
+     * made the report copies "his" on 2026-11-23..27).
+     */
+    public static function systemText(?string $text): bool
+    {
+        $text = ltrim((string) $text);
+
+        return $text !== '' && preg_match('/^(?:📨\s*Копия отчёта|🆘|⚠️?\s*(?:Повторное\s+)?[Нн]апоминание|Проверка Telegram водителя)/u', $text) === 1;
+    }
+
     private static function mediaKey(int|string $peer): string
     {
         return 'media:' . self::key($peer);
