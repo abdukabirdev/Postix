@@ -1150,6 +1150,84 @@ final class GroupInviteTest extends TestCase
         $this->assertTrue($group->fresh()->is_active);
     }
 
+    public function test_an_account_that_turns_out_not_to_be_in_the_group_joins_by_its_link_and_adds(): void
+    {
+        $group = TelegramInviteGroup::query()->create(['link' => 'drivers', 'telegram_chat_id' => -1000000000777, 'is_active' => true]);
+        $person = $this->person(2401, 'Ali');
+        $this->hold(1, $person);
+
+        DB::table('telegram_account_processes')->insert([
+            'telegram_account_id' => 2,
+            'process' => ProcessEnum::GroupInvite->value,
+            'is_available' => false,
+        ]);
+
+        /* 28.11: the join step took it for a member (its first join "worked"), Telegram did not. */
+        $joined = false;
+        $refused = false;
+        $tries = 0;
+        $calls = $this->fakeTelegram(
+            invite: function (array $users) use (&$joined, &$refused, &$tries) {
+                $tries++;
+
+                if (! $joined) {
+                    $refused = true;
+
+                    throw RPCErrorException::make('CHAT_WRITE_FORBIDDEN', 403, '');
+                }
+
+                return $this->added($users);
+            },
+            join: function () use (&$joined, &$refused) {
+                $joined = $refused;
+            },
+            self: function () use (&$joined) {
+                if (! $joined) {
+                    throw RPCErrorException::make('USER_NOT_PARTICIPANT', 400, '');
+                }
+
+                return ['participant' => ['_' => 'channelParticipantSelf']];
+            },
+        );
+
+        $totals = $this->service->run();
+
+        $this->assertSame(2, $tries);
+        $this->assertCount(2, $calls);
+        $this->assertSame(1, $totals['invited']);
+        $this->assertSame(TelegramGroupInvite::STATUS_INVITED, $this->inviteOf($person)->status);
+        $this->assertTrue(TelegramGroupInviteLog::query()->where('context->reason', 'not_member')->where('telegram_account_id', 1)->exists());
+        $this->assertTrue(TelegramGroupInviteLog::query()->where('event', 'joined')->where('context->via', 'recheck')->exists());
+        $this->assertFalse(TelegramGroupInviteLog::query()->where('context->reason', 'denied')->exists());
+        $this->assertTrue($group->fresh()->is_active);
+    }
+
+    public function test_an_account_in_the_group_that_may_not_write_is_left_for_the_run(): void
+    {
+        TelegramInviteGroup::query()->create(['link' => 'drivers', 'telegram_chat_id' => -1000000000777, 'is_active' => true]);
+        $person = $this->person(2402, 'Ali');
+        $this->hold(1, $person);
+
+        DB::table('telegram_account_processes')->insert([
+            'telegram_account_id' => 2,
+            'process' => ProcessEnum::GroupInvite->value,
+            'is_available' => false,
+        ]);
+
+        $calls = $this->fakeTelegram(
+            invite: fn () => throw RPCErrorException::make('CHAT_WRITE_FORBIDDEN', 403, ''),
+            self: fn () => ['participant' => ['_' => 'channelParticipantBanned', 'banned_rights' => ['_' => 'chatBannedRights', 'send_messages' => true]]],
+        );
+
+        $this->service->run();
+
+        /* Asked once, not joined again: muted, it is left for this run. */
+        $this->assertCount(1, $calls);
+        $this->assertTrue(TelegramGroupInviteLog::query()->where('context->reason', 'member_muted')->where('context->participant', 'channelParticipantBanned')->exists());
+        $this->assertTrue(TelegramGroupInviteLog::query()->where('context->reason', 'denied')->where('context->rpc', 'CHAT_WRITE_FORBIDDEN')->exists());
+        $this->assertFalse(TelegramGroupInviteLog::query()->where('event', 'joined')->exists());
+    }
+
     public function test_a_dead_link_of_a_group_nobody_has_been_in_switches_it_off(): void
     {
         $group = TelegramInviteGroup::query()->create(['link' => '+DeadHash', 'is_active' => true]);
@@ -2922,6 +3000,7 @@ final class GroupInviteTest extends TestCase
         array $bots = [],
         ?object $contacts = null,
         array $listUsers = [],
+        ?callable $self = null,
     ): ArrayObject {
         $calls = new ArrayObject;
         $this->checks = new ArrayObject;
@@ -2940,7 +3019,7 @@ final class GroupInviteTest extends TestCase
             }
         };
 
-        $api->channels = new class($invite, $calls, $this->checks, $member, $list, $members, $join, $bots, $listUsers)
+        $api->channels = new class($invite, $calls, $this->checks, $member, $list, $members, $join, $bots, $listUsers, $self)
         {
             private int $members = 100;
 
@@ -2955,6 +3034,7 @@ final class GroupInviteTest extends TestCase
                 private $join,
                 private array $bots,
                 private array $listUsers = [],
+                private $self = null,
             ) {}
 
             /* As MadelineProto: not to be called directly. */
@@ -2993,6 +3073,11 @@ final class GroupInviteTest extends TestCase
 
             public function getParticipant(mixed ...$args): mixed
             {
+                /* The account about itself: a member unless the test says otherwise. */
+                if (is_array($args['participant']) && ($args['participant']['_'] ?? null) === 'inputPeerSelf') {
+                    return $this->self !== null ? ($this->self)() : ['participant' => ['_' => 'channelParticipantSelf']];
+                }
+
                 $this->checks[] = $args['participant'];
 
                 if ($this->member === null) {

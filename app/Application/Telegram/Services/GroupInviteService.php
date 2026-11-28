@@ -327,6 +327,9 @@ final class GroupInviteService
     /** @var array<string, true> accountId:groupId already joined in this run */
     private array $joined = [];
 
+    /** @var array<string, true> accountId:groupId whose membership was looked at after CHAT_WRITE_FORBIDDEN */
+    private array $rechecked = [];
+
     /** @var array<int, true> groups this run leaves alone */
     private array $blocked = [];
 
@@ -406,6 +409,7 @@ final class GroupInviteService
         $this->runId = (string) Str::uuid();
         $this->troubled = [];
         $this->joined = [];
+        $this->rechecked = [];
         $this->blocked = [];
         $this->noBotLink = [];
         $this->botsChecked = [];
@@ -1576,6 +1580,31 @@ final class GroupInviteService
                     return $done;
                 }
 
+                /*
+                 * 2026-11-28: accounts that "may not write" in Logistika
+                 * Uzbekistan were not in the group at all, while the join
+                 * step took them for members. Is it really in? Not in: it
+                 * joins by the group's own link and the same people go again.
+                 */
+                if ($code === 'CHAT_WRITE_FORBIDDEN' && ! isset($this->rechecked[$account->id . ':' . $group->id])) {
+                    $this->rechecked[$account->id . ':' . $group->id] = true;
+
+                    try {
+                        $rejoined = $this->rejoinIfOut($api, $account, $group, $say);
+                    } catch (Throwable $joinError) {
+                        $this->releasePeople($group, collect([$part, ...$parts])->flatten(1));
+                        $done['stop'] = $this->joinTrouble($account, $group, $joinError, $config, $say);
+
+                        return $done;
+                    }
+
+                    if ($rejoined) {
+                        array_unshift($parts, $part);
+
+                        continue;
+                    }
+                }
+
                 if ($kind === self::KIND_GROUP_GONE || $kind === self::KIND_GROUP_DENIED) {
                     $this->releasePeople($group, collect([$part, ...$parts])->flatten(1));
 
@@ -1584,8 +1613,7 @@ final class GroupInviteService
                      * are in (its id is known) is that account's own session
                      * - on 2026-11-02 one new account's CHANNEL_INVALID
                      * switched the group off for a whole night. It stops
-                     * this account only; a group gone for real is left by
-                     * the run once three accounts cannot add there (deny).
+                     * this account only; the other accounts still try.
                      * Full is full for all.
                      */
                     $kind === self::KIND_GROUP_GONE && (! $group->telegram_chat_id || $code === 'USERS_TOO_MUCH')
@@ -3024,6 +3052,61 @@ final class GroupInviteService
         $this->rememberChat($group, $seen, $account->id);
         $this->log('joined', 'Joined by request, our bot let the account in', $account->id, $group->id, ['via' => 'bot']);
         $say('  in the group: our bot let the account in');
+
+        return true;
+    }
+
+    /**
+     * After CHAT_WRITE_FORBIDDEN: asks Telegram whether the account is a
+     * member at all. A member it is muted there (false, the caller denies
+     * it); not one, it joins by the group's own link, past our bot's link
+     * that took it for a member (true: the call goes again).
+     *
+     * @throws Throwable the join's own refusal (joinTrouble tells what it means)
+     */
+    private function rejoinIfOut(API $api, TelegramAccount $account, TelegramInviteGroup $group, callable $say): bool
+    {
+        try {
+            $member = $api->channels->getParticipant(channel: $this->peer($group), participant: ['_' => 'inputPeerSelf'], floodWaitLimit: 0);
+        } catch (Throwable $e) {
+            if (self::code($e) !== 'USER_NOT_PARTICIPANT') {
+                $this->log('check', 'CHAT_WRITE_FORBIDDEN: could not tell whether the account is in the group: ' . self::code($e), $account->id, $group->id, [
+                    'reason' => 'membership_unknown',
+                    'rpc' => self::code($e),
+                ]);
+
+                return false;
+            }
+
+            $member = null;
+        }
+
+        if ($member !== null) {
+            $type = (string) ($member['participant']['_'] ?? '');
+
+            $this->log('check', "CHAT_WRITE_FORBIDDEN: the account is in the group ({$type}) but may not write there", $account->id, $group->id, [
+                'reason' => 'member_muted',
+                'participant' => $type,
+                'rights' => $member['participant']['banned_rights'] ?? null,
+            ]);
+
+            return false;
+        }
+
+        $this->log('check', 'CHAT_WRITE_FORBIDDEN: the account is not in the group, joins by its link', $account->id, $group->id, ['reason' => 'not_member']);
+        $say("  {$group->link}: not in the group after all, joins by its link");
+
+        $this->doing('joining');
+        $this->joinByLink($api, $group, $account, $say);
+
+        try {
+            $api->channels->getParticipant(channel: $this->peer($group), participant: ['_' => 'inputPeerSelf'], floodWaitLimit: 0);
+        } catch (Throwable $e) {
+            throw new JoinRefused(self::code($e) === 'USER_NOT_PARTICIPANT' ? 'JOIN_NOT_APPROVED' : self::code($e));
+        }
+
+        $this->log('joined', 'Joined by the group link after CHAT_WRITE_FORBIDDEN', $account->id, $group->id, ['via' => 'recheck']);
+        $say('  in the group now');
 
         return true;
     }
