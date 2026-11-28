@@ -522,6 +522,68 @@
                     </ul>
                 </section>
 
+                {{-- Log in from the owner's own app: the code lands in the account itself --}}
+                <section x-show="detail.is_authorized" x-cloak class="rounded-xl border border-gray-200 p-3 dark:border-gray-800">
+                    <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                        {{ __('telegram.sessions.login_code.title') }}
+                    </h3>
+
+                    <p class="mt-1.5 text-[13px] leading-relaxed text-gray-600 dark:text-gray-300">
+                        {{ __('telegram.sessions.login_code.hint') }}
+                    </p>
+
+                    <div class="mt-3 flex flex-wrap items-center gap-2">
+                        <x-driver-check.button size="sm" variant="primary" x-on:click="readLoginCode(detail)" ::disabled="loginCodeBusy(detail)">
+                            <span x-text="loginCodeFor(detail)?.state ? translations.login_code.again : translations.login_code.button"></span>
+                        </x-driver-check.button>
+
+                        <span
+                            x-show="loginCodeBusy(detail)"
+                            x-cloak
+                            class="text-[12px] text-gray-500 dark:text-gray-400"
+                        >{{ __('telegram.sessions.login_code.waiting') }}</span>
+                    </div>
+
+                    <template x-if="loginCodeFor(detail)?.state === 'found'">
+                        <div class="group mt-3 rounded-xl bg-success-50 px-3 py-2.5 dark:bg-success-500/10">
+                            <p class="text-[11px] font-semibold uppercase tracking-wider text-success-700 dark:text-success-400">
+                                {{ __('telegram.sessions.login_code.found') }}
+                            </p>
+
+                            <div class="mt-1 flex items-center gap-2">
+                                <span
+                                    class="font-mono text-2xl font-bold tracking-[0.2em] text-gray-900 tabular-nums dark:text-white"
+                                    x-text="loginCodeFor(detail).code"
+                                ></span>
+
+                                <x-driver-check.copy-button value="loginCodeFor(detail).code" />
+                            </div>
+
+                            <p class="mt-1 text-[11px] text-gray-600 dark:text-gray-300">
+                                <span>{{ __('telegram.sessions.login_code.sent_at') }}:</span>
+                                <span x-text="relative(loginCodeFor(detail).sent_at)"></span>
+                            </p>
+
+                            <p class="mt-1.5 text-[11px] text-gray-500 dark:text-gray-400">
+                                {{ __('telegram.sessions.login_code.warning') }}
+                            </p>
+                        </div>
+                    </template>
+
+                    <p
+                        x-show="loginCodeFor(detail)?.state === 'none'"
+                        x-cloak
+                        class="mt-3 rounded-xl bg-warning-50 px-3 py-2.5 text-[12px] text-warning-700 dark:bg-warning-500/10 dark:text-warning-400"
+                    >{{ __('telegram.sessions.login_code.none') }}</p>
+
+                    <p
+                        x-show="loginCodeFor(detail)?.state === 'failed'"
+                        x-cloak
+                        class="dc-break mt-3 rounded-xl bg-error-50 px-3 py-2.5 text-[12px] text-error-600 dark:bg-error-500/10 dark:text-error-400"
+                        x-text="loginCodeError(detail)"
+                    ></p>
+                </section>
+
                 <p
                     x-show="detailError"
                     x-cloak

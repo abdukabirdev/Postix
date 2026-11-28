@@ -18,6 +18,10 @@ const LOGIN_POLL_MS = 2000;
 /** How often the list refreshes while some row is still in flight. */
 const LIST_POLL_MS = 4000;
 
+/** "Код для входа": how often the page asks whether the command has read it, and for how long. */
+const LOGIN_CODE_POLL_MS = 2000;
+const LOGIN_CODE_POLL_FOR_MS = 160000;
+
 /** "Узнать ники" runs in the background: the list looks again after these. */
 const USERNAMES_RELOAD_MS = [20000, 60000, 120000];
 
@@ -215,6 +219,10 @@ export function sessionsPage(config) {
         usernamesBusy: false,
         usernamesTimers: [],
 
+        /* "Код для входа": account id => what the command answered ({ state, code, sent_at, error }) */
+        loginCodes: {},
+        loginCodeTimers: {},
+
         /* Details dialog */
         detailOpen: false,
         detail: null,
@@ -237,6 +245,7 @@ export function sessionsPage(config) {
         },
 
         destroy() {
+            Object.values(this.loginCodeTimers).forEach((timer) => clearTimeout(timer));
             this.usernamesTimers.forEach((timer) => clearTimeout(timer));
             clearTimeout(this.listPollTimer);
             clearTimeout(this.loginPollTimer);
@@ -591,6 +600,83 @@ export function sessionsPage(config) {
             } finally {
                 this.usernamesBusy = false;
             }
+        },
+
+        /*
+        |----------------------------------------------------------------
+        | Login code (logging in from the owner's own app)
+        |----------------------------------------------------------------
+        */
+
+        loginCodeFor(row) {
+            return row ? (this.loginCodes[row.id] ?? null) : null;
+        },
+
+        loginCodeBusy(row) {
+            return this.loginCodeFor(row)?.state === 'pending';
+        },
+
+        loginCodeError(row) {
+            const box = this.loginCodeFor(row);
+
+            if (!box || box.state !== 'failed') {
+                return '';
+            }
+
+            if (box.error === 'timeout') {
+                return t.login_code.timeout;
+            }
+
+            return `${t.login_code.failed}: ${this.errorText(box.error) || box.error || ''}`;
+        },
+
+        setLoginCode(id, box) {
+            this.loginCodes = { ...this.loginCodes, [id]: box };
+        },
+
+        async readLoginCode(row) {
+            if (this.loginCodeBusy(row)) {
+                return;
+            }
+
+            const id = row.id;
+
+            clearTimeout(this.loginCodeTimers[id]);
+            this.setLoginCode(id, { state: 'pending' });
+
+            try {
+                this.setLoginCode(id, await this.request(this.accountUrl(id, '/login-code')));
+            } catch (error) {
+                this.setLoginCode(id, { state: 'failed', error: error?.message || t.errors.action });
+
+                return;
+            }
+
+            const until = Date.now() + LOGIN_CODE_POLL_FOR_MS;
+
+            const poll = async () => {
+                if (!this.loginCodeBusy({ id })) {
+                    return;
+                }
+
+                try {
+                    const box = await this.request(this.accountUrl(id, '/login-code'), 'GET');
+
+                    if (box?.state) {
+                        this.setLoginCode(id, box);
+                    }
+                } catch (_) {
+                    /* One missed look is no answer: the next one asks again. */
+                }
+
+                if (this.loginCodeBusy({ id }) && Date.now() < until) {
+                    this.loginCodeTimers[id] = setTimeout(poll, LOGIN_CODE_POLL_MS);
+                } else if (this.loginCodeBusy({ id })) {
+                    this.setLoginCode(id, { state: 'failed', error: 'timeout' });
+                }
+            };
+
+            this.loginCodeTimers[id] = setTimeout(poll, LOGIN_CODE_POLL_MS);
         },
 
         async toggleProcess(row, process) {

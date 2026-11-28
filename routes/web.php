@@ -931,6 +931,8 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::post('/{account}/code', 'code')->name('api.telegram.sessions.code');
                 Route::post('/{account}/password', 'password')->name('api.telegram.sessions.password');
                 Route::post('/{account}/check', 'check')->name('api.telegram.sessions.check');
+                Route::post('/{account}/login-code', 'loginCode')->name('api.telegram.sessions.login-code');
+                Route::get('/{account}/login-code', 'showLoginCode')->name('api.telegram.sessions.login-code.show');
                 Route::post('/{account}/logout', 'logout')->name('api.telegram.sessions.logout');
                 Route::put('/{account}/processes/{process}', 'process')->name('api.telegram.sessions.process');
             });

@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Application\Telegram\Services;
 
 use App\Application\Telegram\Exceptions\TelegramAccountStateException;
+use App\Application\Telegram\Support\LoginCodeBox;
 use App\Jobs\Telegram\AuthTelegramAccountJob;
 use App\Jobs\Telegram\CheckTelegramAccountJob;
 use App\Jobs\Telegram\CompleteTelegramAccountLoginJob;
 use App\Jobs\Telegram\LogoutTelegramAccountJob;
+use App\Jobs\Telegram\ReadTelegramLoginCodeJob;
 use App\Jobs\Telegram\VerifyTelegramAccountCodeJob;
 use App\Models\Telegram\TelegramAccount;
 use Illuminate\Support\Facades\Cache;
@@ -150,6 +152,33 @@ final class TelegramAccountSessionManager
             ->onQueue('telegram');
 
         return $account;
+    }
+
+    /**
+     * "Код для входа": the owner logs into this account from their own app
+     * and Telegram sends the code into it. The same rules as a check: only a
+     * session nobody else holds right now may be opened.
+     */
+    public function readLoginCode(TelegramAccount $account): void
+    {
+        if (! $account->is_authorized) {
+            throw new TelegramAccountStateException('not_authorized');
+        }
+
+        $this->guardIdle($account);
+
+        if ($account->isListening()) {
+            throw new TelegramAccountStateException('listener_running');
+        }
+
+        if ($account->hasBusyProcess()) {
+            throw new TelegramAccountStateException('process_busy');
+        }
+
+        LoginCodeBox::pending($account->id);
+
+        ReadTelegramLoginCodeJob::dispatch($account->id)
+            ->onQueue('telegram');
     }
 
     public function logout(TelegramAccount $account): TelegramAccount

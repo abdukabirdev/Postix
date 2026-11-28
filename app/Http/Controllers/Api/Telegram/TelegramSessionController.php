@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api\Telegram;
 use App\Application\Telegram\Exceptions\TelegramAccountStateException;
 use App\Application\Telegram\Queries\ListTelegramSessions;
 use App\Application\Telegram\Services\TelegramAccountSessionManager;
+use App\Application\Telegram\Support\LoginCodeBox;
 use App\Enums\Telegram\TelegramAccountProcess as TelegramAccountProcessEnum;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\Telegram\TelegramSessionIndexRequest;
@@ -104,6 +105,25 @@ final class TelegramSessionController extends Controller
         return $this->attempt(
             fn () => $this->sessions->check($account),
         );
+    }
+
+    /**
+     * "Код для входа": reads the code Telegram has just sent into the account.
+     */
+    public function loginCode(TelegramAccount $account): JsonResponse
+    {
+        try {
+            $this->sessions->readLoginCode($account);
+        } catch (TelegramAccountStateException $e) {
+            return $this->conflict($e);
+        }
+
+        return response()->json(LoginCodeBox::get($account->id) ?? ['state' => LoginCodeBox::PENDING]);
+    }
+
+    public function showLoginCode(TelegramAccount $account): JsonResponse
+    {
+        return response()->json(LoginCodeBox::get($account->id) ?? ['state' => null]);
     }
 
     /**

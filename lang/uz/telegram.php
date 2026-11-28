@@ -1435,6 +1435,20 @@ return [
             'learn_usernames' => 'Niklarni bilish',
         ],
 
+        'login_code' => [
+            'title' => 'Boshqa qurilmadan kirish',
+            'hint' => 'Kompyuter yoki telefoningizdagi Telegramda shu akkaunt raqamini kiriting. Telegram kodni akkauntning o\'ziga yuboradi - tugmani bosing, server uni o\'qiydi.',
+            'button' => 'Kirish kodi',
+            'again' => 'Yana o\'qish',
+            'waiting' => 'Telegram xabarlari o\'qilmoqda...',
+            'found' => 'Kirish kodi',
+            'sent_at' => 'Keldi',
+            'none' => 'Yangi kod yo\'q (oxirgi 15 daqiqa). Avval qurilmangizda kod so\'rang, keyin yana bosing.',
+            'failed' => 'Kodni o\'qib bo\'lmadi',
+            'timeout' => 'Buyruq javob bermadi. Qaytadan urinib ko\'ring.',
+            'warning' => 'Kodni faqat o\'zingizda kiriting. Chatga yuborilsa, Telegram uni darhol bekor qiladi.',
+        ],
+
         'login' => [
             'title' => 'Yangi akkaunt',
             'steps' => [

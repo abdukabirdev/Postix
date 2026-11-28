@@ -1447,6 +1447,20 @@ return [
             'learn_usernames' => 'Get usernames',
         ],
 
+        'login_code' => [
+            'title' => 'Log in from another device',
+            'hint' => 'Enter this account\'s number in Telegram on your computer or phone. Telegram sends the code into the account itself - press the button and the server reads it.',
+            'button' => 'Login code',
+            'again' => 'Read again',
+            'waiting' => 'Reading the messages from Telegram...',
+            'found' => 'Login code',
+            'sent_at' => 'Arrived',
+            'none' => 'No fresh code (last 15 minutes). Ask for the code on your device first, then press again.',
+            'failed' => 'Could not read the code',
+            'timeout' => 'The command did not answer. Try again.',
+            'warning' => 'Type the code only on your device. Forwarded into a chat, Telegram cancels it at once.',
+        ],
+
         'login' => [
             'title' => 'New account',
             'steps' => [

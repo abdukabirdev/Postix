@@ -2,10 +2,12 @@
 
 namespace Tests\Feature\Telegram;
 
+use App\Application\Telegram\Support\LoginCodeBox;
 use App\Jobs\Telegram\AuthTelegramAccountJob;
 use App\Jobs\Telegram\CheckTelegramAccountJob;
 use App\Jobs\Telegram\CompleteTelegramAccountLoginJob;
 use App\Jobs\Telegram\LearnTelegramUsernamesJob;
+use App\Jobs\Telegram\ReadTelegramLoginCodeJob;
 use App\Jobs\Telegram\LogoutTelegramAccountJob;
 use App\Jobs\Telegram\VerifyTelegramAccountCodeJob;
 use App\Models\Role;
@@ -170,6 +172,77 @@ class TelegramSessionControllerTest extends TestCase
         $this->assertSame([1, 3, 5], $ids('username=none'));
         $this->assertSame([2, 4, 6], $ids('username=has'));
         $this->assertSame([3], $ids('username=none&ids=2-3'));
+    }
+
+    public function test_the_login_code_is_read_by_a_background_command_and_handed_to_the_page(): void
+    {
+        $account = $this->account(['is_authorized' => true, 'status' => TelegramAccount::STATUS_SUCCESS]);
+
+        $this->getJson("/api/telegram/sessions/{$account->id}/login-code")
+            ->assertOk()
+            ->assertJsonPath('state', null);
+
+        $this->postJson("/api/telegram/sessions/{$account->id}/login-code")
+            ->assertOk()
+            ->assertJsonPath('state', LoginCodeBox::PENDING);
+
+        Queue::assertPushed(ReadTelegramLoginCodeJob::class, fn (ReadTelegramLoginCodeJob $job) => $job->accountId === $account->id);
+
+        /* What the command writes is what the page gets; the status of the account is left alone. */
+        LoginCodeBox::put($account->id, ['state' => LoginCodeBox::FOUND, 'code' => '54321', 'sent_at' => now()->toIso8601String()]);
+
+        $this->getJson("/api/telegram/sessions/{$account->id}/login-code")
+            ->assertOk()
+            ->assertJsonPath('state', LoginCodeBox::FOUND)
+            ->assertJsonPath('code', '54321');
+
+        $this->assertSame(TelegramAccount::STATUS_SUCCESS, $account->fresh()->status);
+
+        /* A command that never answered is told as such. */
+        LoginCodeBox::pending($account->id);
+        $this->travel(3)->minutes();
+
+        $this->getJson("/api/telegram/sessions/{$account->id}/login-code")
+            ->assertJsonPath('state', LoginCodeBox::FAILED)
+            ->assertJsonPath('error', 'timeout');
+    }
+
+    public function test_the_login_code_is_not_read_from_a_session_somebody_holds(): void
+    {
+        $listener = $this->account(['phone' => '+998900000001', 'is_authorized' => true, 'status' => 'running']);
+        config(['services.telegram.driver_check_account_id' => $listener->id]);
+
+        $this->postJson("/api/telegram/sessions/{$listener->id}/login-code")
+            ->assertStatus(409)
+            ->assertJsonPath('reason', 'listener_running');
+
+        $busy = $this->account(['phone' => '+998900000002', 'is_authorized' => true, 'status' => TelegramAccount::STATUS_SUCCESS]);
+        TelegramAccountProcess::query()->create([
+            'telegram_account_id' => $busy->id,
+            'process' => 'group_invite',
+            'is_busy' => true,
+            'busy_at' => now(),
+        ]);
+
+        $this->postJson("/api/telegram/sessions/{$busy->id}/login-code")
+            ->assertStatus(409)
+            ->assertJsonPath('reason', 'process_busy');
+
+        $out = $this->account(['phone' => '+998900000003', 'is_authorized' => false, 'status' => TelegramAccount::STATUS_LOGGED_OUT]);
+
+        $this->postJson("/api/telegram/sessions/{$out->id}/login-code")
+            ->assertStatus(409)
+            ->assertJsonPath('reason', 'not_authorized');
+
+        Queue::assertNotPushed(ReadTelegramLoginCodeJob::class);
+    }
+
+    public function test_the_code_is_found_in_telegrams_message_in_any_language(): void
+    {
+        $this->assertSame('48213', LoginCodeBox::codeIn('Login code: 48213. Do not give this code to anyone, even if they say they are from Telegram!'));
+        $this->assertSame('90517', LoginCodeBox::codeIn('Код для входа в Telegram: 90517. Не давайте код никому.'));
+        $this->assertSame('123456', LoginCodeBox::codeIn("Kirish kodi: 123456\n\nBu kodni hech kimga bermang."));
+        $this->assertNull(LoginCodeBox::codeIn('New login. Dear Ali, we detected a login into your account from a new device on 28/11/2026 at 12:00:00 UTC.'));
     }
 
     public function test_learning_usernames_queues_one_check_of_the_accounts_without_one(): void
