@@ -570,9 +570,12 @@ final class ClientCheckSender
         $ignored = $streak->ignored($person);
 
         try {
-            $draft = $this->ai->draft($telegram, $peer, 'reprimand', $person, $target, $batch, [
+            $draft = $this->ai->draft($telegram, $peer, 'reprimand', $person, $target, $batch, array_values(array_filter([
                 'Сегодня ' . $ignored . ' напоминаний подряд без единого слова в ответ. Это единственный выговор за день, дальше снова молчим.',
-            ]);
+                AiAddress::older($person)
+                    ? 'Человек старше: выговор лёгкий, на «вы» / «сиз», без «нега жим турибсиз» и без приказов — мягко, что пишешь не просто так и ждёшь ответа.'
+                    : null,
+            ])));
 
             $text = $draft !== null && $draft->usable()
                 ? (string) $draft->text

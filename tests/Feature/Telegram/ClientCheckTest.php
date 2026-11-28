@@ -4208,6 +4208,28 @@ class ClientCheckTest extends TestCase
         $this->assertSame(1, collect($this->comments())->filter(fn (string $m): bool => $m === 'Nega javob bermaysan?')->count());
     }
 
+    public function test_one_marked_with_respect_is_never_scolded(): void
+    {
+        config()->set('client_checks.streak.quiet_after', 1);
+        config()->set('client_checks.streak.reprimand_after', 2);
+        config()->set('client_checks.streak.reprimands', ['uz' => ['plain' => ['Nega jimsan?'], 'respectful' => ['Nega jimsiz?']]]);
+        $this->person(attributes: ['respectful' => true]);
+
+        for ($i = 1; $i <= 4; $i++) {
+            $this->penalty(repeat: $i, request: 'TLS0000' . $i);
+            $this->flushAfterQuiet();
+            Carbon::setTestNow(now()->addMinutes(15));
+        }
+
+        /* The penalties alone, not a word of reproach. */
+        $this->assertSame([], collect($this->comments())->filter(fn (string $m): bool => str_starts_with($m, 'Nega'))->values()->all());
+        $this->assertFalse(TelegramClientCheck::query()->where('metrics->reprimand', true)->exists());
+
+        /* The older and women get a light one on «вы». */
+        $this->assertTrue(\App\Application\Telegram\Services\PenaltyStreak::mayBeScolded(new OperationUser(['name' => 'TOSHMATOV ALI', 'older' => true])));
+        $this->assertTrue(\App\Application\Telegram\Services\PenaltyStreak::mayBeScolded(new OperationUser(['name' => 'KIM ELENA GEORGIEVNA'])));
+    }
+
     public function test_a_word_back_ends_the_silence(): void
     {
         config()->set('client_checks.streak.quiet_after', 2);

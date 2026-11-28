@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Services;
 
+use App\Application\Telegram\Ai\AiAddress;
 use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramClientCheck;
 use Illuminate\Support\Carbon;
@@ -15,7 +16,8 @@ use Throwable;
  * only the penalties go. Shohruh does not chase every penalty with a phrase
  * either; a phrase after each one is what gives a bot away.
  *
- * If the silence goes on, ONE reprimand in his manner ("Нега жавоб
+ * If the silence goes on, ONE reprimand in his manner - never to one
+ * marked "Уважение", a light one on «вы» to the older ("Нега жавоб
  * бермайсан? Мен сенга бекорга ёзмаяпман") - once a day per person - and
  * then the penalties alone again.
  *
@@ -69,8 +71,19 @@ final class PenaltyStreak
         $after = (int) config('client_checks.streak.reprimand_after', 5);
 
         return $after > 0
+            && self::mayBeScolded($person)
             && $this->ignored($person) >= $after
             && ! $this->reprimandedToday($person);
+    }
+
+    /**
+     * Never one marked "Уважение" (owner, 2026-11-27): the penalties alone,
+     * no words. The older (women by default too) get a light one on «вы»,
+     * like Bakhtiyor and Oybek did.
+     */
+    public static function mayBeScolded(OperationUser $person): bool
+    {
+        return AiAddress::younger($person) || ! $person->respectful;
     }
 
     public function reprimandedToday(OperationUser $person): bool
