@@ -1118,6 +1118,38 @@ final class GroupInviteTest extends TestCase
         $this->assertFalse(TelegramGroupInviteLog::query()->where('context->reason', 'group_off')->exists());
     }
 
+    public function test_accounts_that_may_not_write_in_the_group_do_not_make_the_run_leave_it(): void
+    {
+        $group = TelegramInviteGroup::query()->create(['link' => 'drivers', 'telegram_chat_id' => -1000000000777, 'is_active' => true]);
+
+        DB::table('telegram_accounts')->insert([
+            ['id' => 3, 'phone' => '+998900000003', 'telegram_user_id' => 9003, 'session_path' => '/sessions/3'],
+            ['id' => 4, 'phone' => '+998900000004', 'telegram_user_id' => 9004, 'session_path' => '/sessions/4'],
+        ]);
+
+        foreach ([1, 2, 3, 4] as $accountId) {
+            $this->hold($accountId, $this->person(2300 + $accountId, "P{$accountId}"));
+        }
+
+        /* 28.11 08:00: the first three accounts the run took were muted in the group; the fourth may add. */
+        $tries = 0;
+        $calls = $this->fakeTelegram(invite: function (array $users) use (&$tries) {
+            if (++$tries <= 3) {
+                throw RPCErrorException::make('CHAT_WRITE_FORBIDDEN', 403, '');
+            }
+
+            return $this->added($users);
+        });
+
+        $totals = $this->service->run();
+
+        $this->assertCount(4, $calls);
+        $this->assertSame(1, $totals['invited']);
+        $this->assertSame(3, TelegramGroupInviteLog::query()->where('context->reason', 'denied')->where('context->rpc', 'CHAT_WRITE_FORBIDDEN')->count());
+        $this->assertFalse(TelegramGroupInviteLog::query()->where('context->reason', 'group_left')->exists());
+        $this->assertTrue($group->fresh()->is_active);
+    }
+
     public function test_a_dead_link_of_a_group_nobody_has_been_in_switches_it_off(): void
     {
         $group = TelegramInviteGroup::query()->create(['link' => '+DeadHash', 'is_active' => true]);

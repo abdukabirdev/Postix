@@ -275,9 +275,6 @@ final class GroupInviteService
     /** How long an account that asked to join waits for our bot to approve it, seconds. */
     private const BOT_APPROVAL_WAIT = 90;
 
-    /** This many accounts that may not invite into a group, none that may: the run leaves it. */
-    private const DENIED_ACCOUNTS_LIMIT = 3;
-
     /** Seconds between two @username lookups. */
     private const RESOLVE_PAUSE = [2, 5];
 
@@ -341,9 +338,6 @@ final class GroupInviteService
 
     /** @var array<string, true> accountId:groupId - this account may not invite there */
     private array $denied = [];
-
-    /** @var array<int, true> groups somebody was added to in this run */
-    private array $invitedInto = [];
 
     /** @var list<int>|null our own accounts' Telegram ids: never invited */
     private ?array $ownIds = null;
@@ -416,7 +410,6 @@ final class GroupInviteService
         $this->noBotLink = [];
         $this->botsChecked = [];
         $this->denied = [];
-        $this->invitedInto = [];
         $this->ownIds = null;
         $this->inviters = null;
         $this->blind = [];
@@ -3250,31 +3243,14 @@ final class GroupInviteService
     }
 
     /**
-     * This account may not invite into the group. When a few in a row may
-     * not and none may, the run leaves the group.
+     * This account may not invite into the group in this run. However many
+     * accounts may not, the others still try: the group is never left.
      */
     private function deny(TelegramAccount $account, TelegramInviteGroup $group, string $code): void
     {
         $this->denied[$account->id . ':' . $group->id] = true;
 
         $this->log('skipped', "{$code}: this account cannot invite here", $account->id, $group->id, ['reason' => 'denied', 'rpc' => $code]);
-
-        $accounts = count(array_filter(
-            array_keys($this->denied),
-            fn (string $key) => str_ends_with($key, ':' . $group->id),
-        ));
-
-        if ($accounts >= self::DENIED_ACCOUNTS_LIMIT && ! isset($this->invitedInto[$group->id])) {
-            $this->blocked[$group->id] = true;
-
-            $group->update(['last_error' => mb_substr($code, 0, 500)]);
-
-            $this->log('skipped', "{$code}: {$accounts} accounts cannot invite here, left for this run", null, $group->id, [
-                'reason' => 'group_left',
-                'rpc' => $code,
-                'accounts' => $accounts,
-            ]);
-        }
     }
 
     /**
@@ -3596,8 +3572,6 @@ final class GroupInviteService
         }
 
         if ($settled['invited'] > 0) {
-            $this->invitedInto[$group->id] = true;
-
             if ($group->last_error !== null) {
                 $group->update(['last_error' => null]);
             }
