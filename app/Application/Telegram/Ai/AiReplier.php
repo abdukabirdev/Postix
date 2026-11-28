@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Ai;
 
+use App\Application\Telegram\Services\DeveloperAlerts;
 use App\Application\Telegram\Services\PersonQuiet;
 use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramAiCall;
@@ -21,6 +22,12 @@ use Throwable;
  *
  * In doubt it leaves (the prompt says so); a reply that fails the text
  * check is no decision - the free rules answer.
+ *
+ * Something for the boss himself - a problem, a request, a complaint, "I
+ * cannot change the status" (owner, 2026-11-27: Kim Elena's "do not let a
+ * rate be given without the term extended" got "Поняли, спасибо" and was
+ * lost) - is left unread, never thanked for, and told to the developer
+ * (DeveloperAlerts) with the AI's one line of what it is about.
  */
 final class AiReplier
 {
@@ -37,8 +44,10 @@ final class AiReplier
             'reason' => ['type' => 'string'],
             /* The person said they are ill or away (day), or on it now (hour): PersonQuiet. */
             'quiet' => ['type' => 'string', 'enum' => ['', PersonQuiet::HOUR, PersonQuiet::DAY]],
+            /* For the boss: what it is about in one line; "" - nothing of the kind. */
+            'important' => ['type' => 'string'],
         ],
-        'required' => ['action', 'text', 'emoji', 'reason', 'quiet'],
+        'required' => ['action', 'text', 'emoji', 'reason', 'quiet', 'important'],
         'additionalProperties' => false,
     ];
 
@@ -97,6 +106,13 @@ final class AiReplier
             return new AiDraft($mode, null, $answer->call, null, $answer->error);
         }
 
+        $important = trim((string) ($data['important'] ?? ''));
+
+        if ($important !== '') {
+            $data['action'] = 'leave';
+            $this->tell($person, $text, $important, $penalty);
+        }
+
         [$out, $error] = match ($data['action'] ?? null) {
             'reply' => AiText::check($data['text'] ?? '', $person, AiText::recent($person, $answer->call?->id, AiText::EMOJI_EVERY - 1)),
             'react' => in_array($data['emoji'] ?? '', self::EMOJI, true) ? [$data['emoji'], null] : [null, 'Реакция без эмодзи из списка'],
@@ -120,6 +136,31 @@ final class AiReplier
         }
 
         return new AiDraft($mode, $out, $answer->call, $data, $error);
+    }
+
+    /**
+     * The message as it is, what it is about, who and which request.
+     */
+    private function tell(OperationUser $person, string $text, string $important, ?TelegramClientCheck $penalty): void
+    {
+        $context = ['Кто' => $person->name];
+
+        if (filled($person->telegram_username)) {
+            $context['Чат'] = 'https://t.me/' . ltrim((string) $person->telegram_username, '@');
+        }
+
+        if ($penalty !== null && filled($penalty->request_number)) {
+            $context['Запрос'] = '#' . $penalty->request_number;
+        }
+
+        app(DeveloperAlerts::class)->report(
+            kind: 'ai_important',
+            title: 'Важное от ' . $person->name,
+            details: '«' . mb_substr(trim($text), 0, 1500) . "»\n\nСуть: " . mb_substr($important, 0, 300)
+                . "\nИИ не ответил, сообщение осталось непрочитанным.",
+            context: $context,
+            about: $person->id . ':' . md5($text),
+        );
     }
 
     /**
@@ -170,6 +211,10 @@ final class AiReplier
         }
 
         $lines[] = 'Его новое сообщение: «' . mb_substr($text, 0, 1000) . '»';
+        $lines[] = 'important: если он пишет то, что должен решить сам Шохрух, — проблему, просьбу к руководителю, жалобу, '
+            . 'не может что-то сделать в Занджире, просит поменять правило или порядок, сообщает о сбое, — '
+            . 'одна строка сути для Шохруха по-русски; тогда action — leave и никакого «Поняли, спасибо». '
+            . 'Обычный ответ на напоминание («ок», «сейчас», «поменяла статус», «машины нет») — important пустой.';
         $lines[] = 'Что сделать: reply, react или leave?';
 
         return implode("\n", $lines);

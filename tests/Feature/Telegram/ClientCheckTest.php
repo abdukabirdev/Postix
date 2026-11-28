@@ -4401,6 +4401,35 @@ class ClientCheckTest extends TestCase
         $this->assertTrue(TelegramAiCall::query()->sole()->used);
     }
 
+    public function test_something_for_the_boss_is_not_thanked_for_but_told_to_the_developer(): void
+    {
+        $model = $this->ai('replies', 'live');
+        $model->answers = [[
+            'action' => 'reply',
+            'text' => 'Поняли, спасибо',
+            'emoji' => '',
+            'reason' => 'объяснила',
+            'quiet' => '',
+            'important' => 'Просит не давать ставку без продления срока — не может сменить статус',
+        ]];
+        $this->person(attributes: ['telegram_username' => 'afzal']);
+        $check = $this->penaltySent();
+
+        $this->assertNull($this->reply('прошу не разрешать давать ставку без продления срока. не могу поменять статус'));
+
+        /* Nothing back, the message stays unread for Shohruh. */
+        $this->assertSame([], $this->kindsSent());
+        $this->assertSame('ИИ: leave', $check->refresh()->reply_kind);
+        $this->assertStringContainsString('important:', $model->questions[0]);
+
+        $alert = \App\Models\Telegram\TelegramAlert::query()->sole();
+        $this->assertSame('ai_important', $alert->kind);
+        $this->assertStringContainsString('не могу поменять статус', $alert->details);
+        $this->assertStringContainsString('Суть: Просит не давать ставку', $alert->details);
+        $this->assertSame('https://t.me/afzal', $alert->context['Чат']);
+        $this->assertSame('#' . $check->request_number, $alert->context['Запрос']);
+    }
+
     public function test_live_ai_reacts_or_replies(): void
     {
         $model = $this->ai('replies', 'live');
