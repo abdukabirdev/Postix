@@ -11,6 +11,7 @@ use App\Enums\Telegram\TelegramAccountProcess as TelegramAccountProcessEnum;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\Telegram\TelegramSessionIndexRequest;
 use App\Http\Resources\Telegram\TelegramSessionResource;
+use App\Jobs\Telegram\LearnTelegramUsernamesJob;
 use App\Models\Telegram\TelegramAccount;
 use App\Models\Telegram\TelegramAccountProcess;
 use Closure;
@@ -103,6 +104,29 @@ final class TelegramSessionController extends Controller
         return $this->attempt(
             fn () => $this->sessions->check($account),
         );
+    }
+
+    /**
+     * "Узнать ники": the accounts without a @username in the base ask
+     * Telegram for their own profile (the same look as "Проверить").
+     */
+    public function usernames(): JsonResponse
+    {
+        $accounts = TelegramAccount::query()
+            ->where('is_authorized', true)
+            ->where(fn ($q) => $q->whereNull('username')->orWhere('username', ''))
+            ->count();
+
+        if ($accounts > 0) {
+            LearnTelegramUsernamesJob::dispatch()->onQueue('telegram');
+        }
+
+        return response()->json([
+            'accounts' => $accounts,
+            'message' => $accounts > 0
+                ? __('telegram.sessions.messages.usernames_started', ['count' => $accounts])
+                : __('telegram.sessions.messages.usernames_none'),
+        ]);
     }
 
     public function logout(TelegramAccount $account): JsonResponse

@@ -1340,6 +1340,12 @@ return [
         'filters' => [
             'state' => 'State',
             'state_all' => 'All',
+            'ids' => 'Account IDs',
+            'ids_placeholder' => 'E.g. 8, 14, 20-25',
+            'username' => 'Username',
+            'username_all' => 'All',
+            'username_none' => 'Without username',
+            'username_has' => 'With username',
         ],
 
         'table' => [
@@ -1359,6 +1365,8 @@ return [
             'session_file' => 'Session file',
             'session_file_yes' => 'On disk',
             'session_file_no' => 'Not on disk',
+            'no_username' => 'No username in Telegram',
+            'no_username_hint' => 'The profile was checked: the account itself has no username set in Telegram',
         ],
 
         'state' => [
@@ -1435,6 +1443,8 @@ return [
             'check' => 'Check',
             'logout' => 'Log out',
             'delete' => 'Delete',
+            'learn_username' => 'Get username',
+            'learn_usernames' => 'Get usernames',
         ],
 
         'login' => [
@@ -1476,6 +1486,9 @@ return [
             'deleted' => 'Account deleted',
             'process_enabled' => 'Process enabled',
             'process_disabled' => 'Process disabled',
+            'username_started' => 'Asking Telegram, the username shows up in a few seconds',
+            'usernames_started' => 'Getting usernames of :count accounts without one. Busy accounts are skipped. Refresh in a couple of minutes.',
+            'usernames_none' => 'Every active account already has a username',
         ],
 
         'validation' => [

@@ -1328,6 +1328,12 @@ return [
         'filters' => [
             'state' => 'Holat',
             'state_all' => 'Hammasi',
+            'ids' => 'Akkaunt ID',
+            'ids_placeholder' => 'Masalan: 8, 14, 20-25',
+            'username' => 'Nik',
+            'username_all' => 'Hammasi',
+            'username_none' => 'Niksiz',
+            'username_has' => 'Nikli',
         ],
 
         'table' => [
@@ -1347,6 +1353,8 @@ return [
             'session_file' => 'Sessiya fayli',
             'session_file_yes' => 'Diskda bor',
             'session_file_no' => 'Diskda yo\'q',
+            'no_username' => 'Telegramda nik yo\'q',
+            'no_username_hint' => 'Profil tekshirildi: akkauntning o\'zida Telegramda nik qo\'yilmagan',
         ],
 
         'state' => [
@@ -1423,6 +1431,8 @@ return [
             'check' => 'Tekshirish',
             'logout' => 'Chiqish',
             'delete' => 'O\'chirish',
+            'learn_username' => 'Nikni bilish',
+            'learn_usernames' => 'Niklarni bilish',
         ],
 
         'login' => [
@@ -1464,6 +1474,9 @@ return [
             'deleted' => 'Akkaunt o\'chirildi',
             'process_enabled' => 'Jarayon yoqildi',
             'process_disabled' => 'Jarayon o\'chirildi',
+            'username_started' => 'Telegramdan so\'rayapmiz, nik bir necha soniyada chiqadi',
+            'usernames_started' => 'Niksiz :count ta akkauntning niki so\'ralmoqda. Band akkauntlar o\'tkazib yuboriladi. Bir-ikki daqiqadan so\'ng yangilang.',
+            'usernames_none' => 'Barcha faol akkauntlarda nik bor',
         ],
 
         'validation' => [

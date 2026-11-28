@@ -29,7 +29,8 @@ class TelegramAccountCheckCommand extends Command
 
     protected $signature = 'telegram:account-check
                             {accountId? : Account to check}
-                            {--all : Check every authorized account that is free right now}';
+                            {--all : Check every authorized account that is free right now}
+                            {--no-username : With --all: only the accounts the base has no @username for}';
 
     protected $description = 'Check that a TelegramAccount session is still alive';
 
@@ -88,6 +89,8 @@ class TelegramAccountCheckCommand extends Command
     {
         $accounts = TelegramAccount::query()
             ->where('is_authorized', true)
+            /* "Узнать ники" on the sessions page: the profile check brings the @username along. */
+            ->when($this->option('no-username'), fn ($q) => $q->where(fn ($q) => $q->whereNull('username')->orWhere('username', '')))
             ->orderBy('id')
             ->get();
 

@@ -1341,6 +1341,12 @@ return [
         'filters' => [
             'state' => 'Состояние',
             'state_all' => 'Все',
+            'ids' => 'ID аккаунтов',
+            'ids_placeholder' => 'Например: 8, 14, 20-25',
+            'username' => 'Ник',
+            'username_all' => 'Все',
+            'username_none' => 'Без ника',
+            'username_has' => 'С ником',
         ],
 
         'table' => [
@@ -1360,6 +1366,8 @@ return [
             'session_file' => 'Файл сессии',
             'session_file_yes' => 'Есть на диске',
             'session_file_no' => 'Нет на диске',
+            'no_username' => 'Ника нет в Telegram',
+            'no_username_hint' => 'Профиль проверен, но у самого аккаунта в Telegram ник не задан',
         ],
 
         'state' => [
@@ -1436,6 +1444,8 @@ return [
             'check' => 'Проверить',
             'logout' => 'Выйти',
             'delete' => 'Удалить',
+            'learn_username' => 'Узнать ник',
+            'learn_usernames' => 'Узнать ники',
         ],
 
         'login' => [
@@ -1477,6 +1487,9 @@ return [
             'deleted' => 'Аккаунт удалён',
             'process_enabled' => 'Процесс включён',
             'process_disabled' => 'Процесс отключён',
+            'username_started' => 'Спрашиваем Telegram, ник появится через несколько секунд',
+            'usernames_started' => 'Узнаём ники у :count акк. без ника. Занятые процессами пропускаются. Обновите список через пару минут.',
+            'usernames_none' => 'У всех активных аккаунтов ник уже есть',
         ],
 
         'validation' => [

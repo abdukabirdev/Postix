@@ -18,6 +18,13 @@ final class ListTelegramSessions
     public const STATE_PROBLEM = 'problem';
     public const STATE_LOGGED_OUT = 'logged_out';
 
+    /** With or without a Telegram @username in the base. */
+    public const USERNAME_NONE = 'none';
+    public const USERNAME_HAS = 'has';
+
+    /** A typed range wider than this is cut: "1-99999" is a typo, not a request. */
+    private const MAX_IDS = 500;
+
     public const STATES = [
         self::STATE_AUTHORIZED,
         self::STATE_PENDING,
@@ -26,6 +33,7 @@ final class ListTelegramSessions
     ];
 
     public const SORTS = [
+        'id',
         'created_at',
         'phone',
         'authorized_at',
@@ -137,11 +145,50 @@ final class ListTelegramSessions
             });
         }
 
+        $ids = self::ids((string) ($filters['ids'] ?? ''));
+
+        if ($ids !== []) {
+            $query->whereIn('id', $ids);
+        }
+
+        match ($filters['username'] ?? null) {
+            self::USERNAME_NONE => $query->where(fn (Builder $q) => $q->whereNull('username')->orWhere('username', '')),
+            self::USERNAME_HAS => $query->whereNotNull('username')->where('username', '!=', ''),
+            default => null,
+        };
+
         if (in_array($filters['state'] ?? null, self::STATES, true)) {
             $this->applyState($query, $filters['state']);
         }
 
         return $query;
+    }
+
+    /**
+     * Account ids out of what was typed: "8, 14 17", "#30", "20-25".
+     *
+     * @return list<int>
+     */
+    public static function ids(string $typed): array
+    {
+        $ids = [];
+
+        preg_match_all('/(\d+)\s*(?:-\s*(\d+))?/', $typed, $matches, PREG_SET_ORDER);
+
+        foreach ($matches as $match) {
+            $from = (int) $match[1];
+            $to = isset($match[2]) && $match[2] !== '' ? (int) $match[2] : $from;
+
+            if ($from > $to) {
+                [$from, $to] = [$to, $from];
+            }
+
+            for ($id = $from; $id <= $to && count($ids) < self::MAX_IDS; $id++) {
+                $ids[$id] = $id;
+            }
+        }
+
+        return array_values(array_filter($ids, fn (int $id) => $id > 0));
     }
 
     private function applyState(

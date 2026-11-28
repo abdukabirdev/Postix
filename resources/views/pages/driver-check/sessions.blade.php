@@ -25,6 +25,10 @@
             :description="__('telegram.sessions.description')"
         >
             <x-slot:actions>
+                <x-driver-check.button x-on:click="learnUsernames()" ::disabled="usernamesBusy">
+                    <span>{{ __('telegram.sessions.actions.learn_usernames') }}</span>
+                </x-driver-check.button>
+
                 <x-driver-check.button x-on:click="load()" ::disabled="loading">
                     <x-driver-check.icon
                         name="refresh"
@@ -74,6 +78,7 @@
                 embedded
                 :search-placeholder="__('telegram.sessions.search_placeholder')"
                 :sort-options="[
+                        'id' => 'ID',
                         'created_at' => __('telegram.ui.created'),
                         'phone' => __('telegram.sessions.table.phone'),
                         'authorized_at' => __('telegram.sessions.table.authorized_at'),
@@ -87,6 +92,24 @@
                         <option value="pending">{{ __('telegram.sessions.stats.pending') }}</option>
                         <option value="problem">{{ __('telegram.sessions.stats.problem') }}</option>
                         <option value="logged_out">{{ __('telegram.sessions.stats.logged_out') }}</option>
+                    </x-driver-check.select>
+                </x-driver-check.field>
+
+                <x-driver-check.field :label="__('telegram.sessions.filters.ids')">
+                    <x-driver-check.input
+                        x-model="filters.ids"
+                        inputmode="numeric"
+                        :placeholder="__('telegram.sessions.filters.ids_placeholder')"
+                        x-on:change="applyFilters()"
+                        x-on:keydown.enter.prevent="applyFilters()"
+                    />
+                </x-driver-check.field>
+
+                <x-driver-check.field :label="__('telegram.sessions.filters.username')">
+                    <x-driver-check.select x-model="filters.username" x-on:change="applyFilters()">
+                        <option value="">{{ __('telegram.sessions.filters.username_all') }}</option>
+                        <option value="none">{{ __('telegram.sessions.filters.username_none') }}</option>
+                        <option value="has">{{ __('telegram.sessions.filters.username_has') }}</option>
                     </x-driver-check.select>
                 </x-driver-check.field>
             </x-driver-check.filters>
@@ -145,9 +168,16 @@
 
                                                 <div class="flex items-center gap-1">
                                                     <p class="truncate text-[11px] tabular-nums text-gray-500 dark:text-gray-400">
-                                                        <span x-text="phone(row.phone)"></span>
+                                                        <span class="font-semibold text-gray-700 dark:text-gray-200" x-text="'#' + row.id"></span>
+                                                        <span x-text="' · ' + phone(row.phone)"></span>
                                                         <template x-if="row.username">
                                                             <span x-text="' · ' + handle(row.username)"></span>
+                                                        </template>
+                                                        <template x-if="hasNoUsername(row)">
+                                                            <span
+                                                                class="text-gray-400 dark:text-gray-500"
+                                                                title="{{ __('telegram.sessions.fields.no_username_hint') }}"
+                                                            >· {{ __('telegram.sessions.fields.no_username') }}</span>
                                                         </template>
                                                     </p>
 
@@ -210,6 +240,12 @@
                                                 </x-driver-check.button>
                                             </template>
 
+                                            <template x-if="canLearnUsername(row)">
+                                                <x-driver-check.button size="sm" x-on:click="learnUsername(row)" ::disabled="learning[row.id]">
+                                                    {{ __('telegram.sessions.actions.learn_username') }}
+                                                </x-driver-check.button>
+                                            </template>
+
                                             <x-driver-check.row-action icon="eye" :label="__('telegram.ui.details')" x-on:click="openDetail(row)" />
                                         </div>
                                     </td>
@@ -240,9 +276,13 @@
                                     >{{ __('telegram.sessions.primary') }}</span>
                                 </p>
                                 <p class="dc-break text-[11px] tabular-nums text-gray-500 dark:text-gray-400">
-                                    <span x-text="phone(row.phone)"></span>
+                                    <span class="font-semibold text-gray-700 dark:text-gray-200" x-text="'#' + row.id"></span>
+                                    <span x-text="' · ' + phone(row.phone)"></span>
                                     <template x-if="row.username">
                                         <span x-text="' · ' + handle(row.username)"></span>
+                                    </template>
+                                    <template x-if="hasNoUsername(row)">
+                                        <span class="text-gray-400 dark:text-gray-500">· {{ __('telegram.sessions.fields.no_username') }}</span>
                                     </template>
                                 </p>
                             </div>
@@ -274,9 +314,15 @@
                                 </x-driver-check.button>
                             </template>
 
+                            <template x-if="canLearnUsername(row)">
+                                <x-driver-check.button x-on:click="learnUsername(row)" ::disabled="learning[row.id]">
+                                    {{ __('telegram.sessions.actions.learn_username') }}
+                                </x-driver-check.button>
+                            </template>
+
                             <x-driver-check.button
                                 x-on:click="openDetail(row)"
-                                ::class="!canContinueLogin(row) && 'col-span-2'"
+                                ::class="!canContinueLogin(row) && !canLearnUsername(row) && 'col-span-2'"
                             >
                                 {{ __('telegram.ui.details') }}
                             </x-driver-check.button>
@@ -304,7 +350,7 @@
     {{-- Details --}}
     <x-driver-check.modal open="detailOpen" close="closeDetail()" size="sm:max-w-xl">
         <x-slot:heading>
-            <span x-text="detail ? displayName(detail) : ''"></span>
+            <span x-text="detail ? '#' + detail.id + ' · ' + displayName(detail) : ''"></span>
         </x-slot:heading>
 
         <template x-if="detail">
@@ -362,7 +408,12 @@
                             class="text-brand-600 hover:underline dark:text-brand-400"
                             x-text="handle(detail.username)"
                         ></a>
-                        <span x-show="!detail.username" x-text="dash"></span>
+                        <span x-show="!detail.username && !hasNoUsername(detail)" x-text="dash"></span>
+                        <span
+                            x-show="hasNoUsername(detail)"
+                            class="text-gray-500 dark:text-gray-400"
+                            title="{{ __('telegram.sessions.fields.no_username_hint') }}"
+                        >{{ __('telegram.sessions.fields.no_username') }}</span>
                     </x-driver-check.kv>
 
                     <x-driver-check.kv :label="__('telegram.sessions.table.authorized_at')">

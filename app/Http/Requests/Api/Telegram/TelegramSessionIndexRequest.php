@@ -19,6 +19,8 @@ class TelegramSessionIndexRequest extends FormRequest
     {
         return [
             'search' => ['nullable', 'string', 'max:255'],
+            'ids' => ['nullable', 'string', 'max:500'],
+            'username' => ['nullable', 'string', Rule::in([ListTelegramSessions::USERNAME_NONE, ListTelegramSessions::USERNAME_HAS])],
             'state' => ['nullable', 'string', Rule::in(ListTelegramSessions::STATES)],
             'sort' => ['nullable', 'string', Rule::in(ListTelegramSessions::SORTS)],
             'direction' => ['nullable', 'in:asc,desc'],

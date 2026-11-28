@@ -18,6 +18,9 @@ const LOGIN_POLL_MS = 2000;
 /** How often the list refreshes while some row is still in flight. */
 const LIST_POLL_MS = 4000;
 
+/** "Узнать ники" runs in the background: the list looks again after these. */
+const USERNAMES_RELOAD_MS = [20000, 60000, 120000];
+
 /**
  * Telegram error names worth a sentence of their own. Anything else is
  * shown as it came.
@@ -175,6 +178,8 @@ export function sessionsPage(config) {
             defaults: {
                 search: '',
                 state: '',
+                ids: '',
+                username: '',
                 sort: 'created_at',
                 direction: 'desc',
                 per_page: 20,
@@ -205,6 +210,11 @@ export function sessionsPage(config) {
 
         listPollTimer: null,
 
+        /* "Узнать ник": account id => a request is on its way */
+        learning: {},
+        usernamesBusy: false,
+        usernamesTimers: [],
+
         /* Details dialog */
         detailOpen: false,
         detail: null,
@@ -227,6 +237,7 @@ export function sessionsPage(config) {
         },
 
         destroy() {
+            this.usernamesTimers.forEach((timer) => clearTimeout(timer));
             clearTimeout(this.listPollTimer);
             clearTimeout(this.loginPollTimer);
         },
@@ -514,6 +525,71 @@ export function sessionsPage(config) {
 
             if (account) {
                 this.notify(t.messages.check_started);
+            }
+        },
+
+        /*
+        |----------------------------------------------------------------
+        | Usernames
+        |----------------------------------------------------------------
+        */
+
+        /** Checked against Telegram, and the account itself has no @username. */
+        hasNoUsername(row) {
+            return Boolean(row && !row.username && row.is_authorized && row.last_checked_at && !row.is_in_flight);
+        },
+
+        /** The profile check brings the @username along: only an idle, authorized session can make it. */
+        canLearnUsername(row) {
+            return Boolean(row && !row.username && row.is_authorized && row.session_exists && !row.is_in_flight && !row.is_listening);
+        },
+
+        async learnUsername(row) {
+            if (this.learning[row.id]) {
+                return;
+            }
+
+            this.learning = { ...this.learning, [row.id]: true };
+
+            try {
+                const account = await this.request(this.accountUrl(row.id, '/check'));
+
+                this.replaceAccount(account);
+                this.scheduleListPoll();
+                this.notify(t.messages.username_started);
+            } catch (error) {
+                this.notify(error?.message || t.errors.action, false);
+            } finally {
+                const { [row.id]: _, ...rest } = this.learning;
+
+                this.learning = rest;
+            }
+        },
+
+        async learnUsernames() {
+            if (this.usernamesBusy) {
+                return;
+            }
+
+            this.usernamesBusy = true;
+
+            try {
+                const json = await this.request(`${this.endpoints.base}/usernames`);
+
+                this.notify(json.message, true);
+
+                if (Number(json.accounts ?? 0) > 0) {
+                    this.usernamesTimers.forEach((timer) => clearTimeout(timer));
+                    this.usernamesTimers = USERNAMES_RELOAD_MS.map((ms) => setTimeout(() => {
+                        if (!this.loading) {
+                            this.load();
+                        }
+                    }, ms));
+                }
+            } catch (error) {
+                this.notify(error?.message || t.errors.action, false);
+            } finally {
+                this.usernamesBusy = false;
             }
         },
 

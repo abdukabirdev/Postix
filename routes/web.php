@@ -925,6 +925,7 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
             ->group(function () {
                 Route::get('/', 'index')->name('api.telegram.sessions.index');
                 Route::post('/', 'store')->name('api.telegram.sessions.store');
+                Route::post('/usernames', 'usernames')->name('api.telegram.sessions.usernames');
                 Route::get('/{account}', 'show')->name('api.telegram.sessions.show');
                 Route::delete('/{account}', 'destroy')->name('api.telegram.sessions.destroy');
                 Route::post('/{account}/code', 'code')->name('api.telegram.sessions.code');

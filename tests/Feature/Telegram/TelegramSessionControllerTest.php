@@ -5,6 +5,7 @@ namespace Tests\Feature\Telegram;
 use App\Jobs\Telegram\AuthTelegramAccountJob;
 use App\Jobs\Telegram\CheckTelegramAccountJob;
 use App\Jobs\Telegram\CompleteTelegramAccountLoginJob;
+use App\Jobs\Telegram\LearnTelegramUsernamesJob;
 use App\Jobs\Telegram\LogoutTelegramAccountJob;
 use App\Jobs\Telegram\VerifyTelegramAccountCodeJob;
 use App\Models\Role;
@@ -149,6 +150,51 @@ class TelegramSessionControllerTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.username', 'alpha');
+    }
+
+    public function test_index_filters_by_typed_ids_and_by_username(): void
+    {
+        foreach (range(1, 6) as $n) {
+            $this->account([
+                'phone' => '+99890000000' . $n,
+                'is_authorized' => true,
+                'status' => TelegramAccount::STATUS_SUCCESS,
+                'username' => $n % 2 === 0 ? 'user' . $n : null,
+            ]);
+        }
+
+        $ids = fn (string $query) => collect($this->getJson('/api/telegram/sessions?sort=id&direction=asc&' . $query)->assertOk()->json('data'))->pluck('id')->all();
+
+        $this->assertSame([1, 3, 4, 5], $ids('ids=' . urlencode('#1, 3 4-5')));
+        $this->assertSame([2, 3, 4], $ids('ids=4-2'));
+        $this->assertSame([1, 3, 5], $ids('username=none'));
+        $this->assertSame([2, 4, 6], $ids('username=has'));
+        $this->assertSame([3], $ids('username=none&ids=2-3'));
+    }
+
+    public function test_learning_usernames_queues_one_check_of_the_accounts_without_one(): void
+    {
+        $this->account(['phone' => '+998900000001', 'is_authorized' => true, 'username' => 'known']);
+        $this->account(['phone' => '+998900000002', 'is_authorized' => true]);
+        $this->account(['phone' => '+998900000003', 'is_authorized' => true, 'username' => '']);
+        $this->account(['phone' => '+998900000004', 'is_authorized' => false]);
+
+        $this->postJson('/api/telegram/sessions/usernames')
+            ->assertOk()
+            ->assertJsonPath('accounts', 2);
+
+        Queue::assertPushed(LearnTelegramUsernamesJob::class, 1);
+    }
+
+    public function test_learning_usernames_queues_nothing_when_every_account_has_one(): void
+    {
+        $this->account(['phone' => '+998900000001', 'is_authorized' => true, 'username' => 'known']);
+
+        $this->postJson('/api/telegram/sessions/usernames')
+            ->assertOk()
+            ->assertJsonPath('accounts', 0);
+
+        Queue::assertNotPushed(LearnTelegramUsernamesJob::class);
     }
 
     public function test_an_authorized_account_with_a_disabled_process_is_a_problem(): void
