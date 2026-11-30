@@ -78,6 +78,8 @@ Route::prefix('telegram/reader')->middleware('throttle:60,1')->group(function ()
 Route::prefix('telegram/outreach')->middleware('throttle:60,1')->group(function () {
     Route::get('/accounts', [OutreachController::class, 'accounts'])->name('telegram.outreach.accounts');
     Route::post('/accounts/{id}/resume', [OutreachController::class, 'resume'])->whereNumber('id')->name('telegram.outreach.resume');
+    Route::post('/accounts/{id}/profile', [OutreachController::class, 'profile'])->whereNumber('id')->name('telegram.outreach.profile');
+    Route::post('/messages/move', [OutreachController::class, 'move'])->name('telegram.outreach.move');
     Route::get('/messages', [OutreachController::class, 'index'])->name('telegram.outreach.messages');
     Route::post('/messages', [OutreachController::class, 'store'])->name('telegram.outreach.store');
     Route::delete('/messages/{id}', [OutreachController::class, 'destroy'])->whereNumber('id')->name('telegram.outreach.destroy');

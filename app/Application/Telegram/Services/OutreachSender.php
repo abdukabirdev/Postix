@@ -199,7 +199,8 @@ final class OutreachSender
 
     private function send(object $telegram, TelegramOutreachMessage $row): void
     {
-        $peer = ($row->target_user_id ?? 0) > 0 ? (int) $row->target_user_id : '@' . ltrim((string) $row->target_username, '@');
+        /* By username first: an id alone is known only to the account that saw the person in a group. */
+        $peer = ($row->target_username ?? '') !== '' ? '@' . ltrim((string) $row->target_username, '@') : (int) $row->target_user_id;
 
         try {
             $info = (array) $telegram->getInfo($peer);

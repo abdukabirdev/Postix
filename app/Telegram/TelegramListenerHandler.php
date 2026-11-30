@@ -19,6 +19,7 @@ use App\Application\Telegram\Services\MessageReactions;
 use App\Application\Telegram\Services\OwnerMessageBackfill;
 use App\Application\Telegram\Services\OwnerMessageLog;
 use App\Application\Telegram\Services\OwnerTakeover;
+use App\Application\Telegram\Services\OutreachProfile;
 use App\Application\Telegram\Services\OutreachSender;
 use App\Application\Telegram\Services\OwnMessages;
 use App\Application\Telegram\Services\RequestCancellationAsker;
@@ -216,6 +217,7 @@ final class TelegramListenerHandler extends SimpleEventHandler
                 return;
             }
 
+            app(OutreachProfile::class)->tick($this, (int) $listener->telegram_account_id);
             app(OutreachSender::class)->flush($this, (int) $listener->telegram_account_id);
         } catch (Throwable $e) {
             Log::error('TelegramListenerHandler: outreach failed', [

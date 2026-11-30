@@ -29,6 +29,8 @@ final class FakeOutreachApi
 
     public object $messages;
 
+    public ?object $account = null;
+
     public function __construct()
     {
         $api = $this;
@@ -301,5 +303,67 @@ class OutreachTest extends TestCase
 
         /* Taken back, the person can be written to again. */
         $this->queue(['to' => '@admin_one'])->assertCreated();
+    }
+
+    public function test_a_person_written_from_one_account_is_not_written_from_another_and_waiting_ones_move(): void
+    {
+        DB::table('telegram_accounts')->insert(['id' => 9, 'first_name' => 'Second', 'created_at' => now(), 'updated_at' => now()]);
+        TelegramListener::query()->create(['key' => 'spare2', 'name' => 'Spare 2', 'telegram_account_id' => 9, 'is_enabled' => true, 'duties' => ['outreach']]);
+
+        $this->queue(['to' => '1001'])->assertCreated();
+        $this->queue(['to' => '1001', 'account' => 9])->assertStatus(409);
+
+        $second = $this->queue(['to' => '1002', 'username' => '@admin_two'])->assertCreated()->json('message.id');
+        $third = $this->queue(['to' => '1003'])->assertCreated()->json('message.id');
+
+        $this->queue(['to' => '@admin_two', 'account' => 9])->assertStatus(409);
+
+        $this->withToken(self::TOKEN)->postJson('/api/telegram/outreach/messages/move', [
+            'to' => 9,
+            'messages' => [['id' => $second], ['id' => $third]],
+        ])->assertOk()->assertJsonPath('moved', 1)->assertJsonPath('skipped', [$third]);
+
+        $this->withToken(self::TOKEN)->postJson('/api/telegram/outreach/messages/move', [
+            'to' => 9,
+            'messages' => [['id' => $third, 'username' => 'admin_three']],
+        ])->assertOk()->assertJsonPath('moved', 1);
+
+        app(OutreachSender::class)->flush($this->api, 9);
+
+        /* Reached by the username, not the id the second account never saw. */
+        $this->assertSame(1002, $this->api->sent[0]['peer']);
+        $this->assertSame(9, TelegramOutreachMessage::query()->find($second)->telegram_account_id);
+        $this->assertSame('sent', TelegramOutreachMessage::query()->find($second)->status);
+
+        /* The talk stays with the account that started it. */
+        $this->queue(['to' => '1002', 'kind' => 'followup', 'text' => 'Javob kutamiz'])->assertStatus(422);
+        $this->queue(['to' => '1002', 'kind' => 'followup', 'text' => 'Javob kutamiz', 'account' => 9])->assertCreated();
+    }
+
+    public function test_the_listener_sets_the_name_and_username_asked_for(): void
+    {
+        $this->withToken(self::TOKEN)->postJson('/api/telegram/outreach/accounts/' . self::SPARE . '/profile', ['first_name' => 'Zanjeer', 'username' => 'zanjeerr'])
+            ->assertOk()
+            ->assertJsonPath('profile.done', false);
+
+        $calls = [];
+        $this->api->account = new class($calls)
+        {
+            public function __construct(public array &$calls) {}
+
+            public function updateProfile(array $p): array { $this->calls[] = ['profile', $p]; return []; }
+
+            public function updateUsername(array $p): array { throw new RuntimeException('USERNAME_OCCUPIED'); }
+        };
+
+        $profile = app(\App\Application\Telegram\Services\OutreachProfile::class);
+        $profile->tick($this->api, self::SPARE);
+        $profile->tick($this->api, self::SPARE);
+
+        $this->assertSame([['profile', ['first_name' => 'Zanjeer', 'last_name' => '']]], $calls);
+        $state = $profile->state(self::SPARE);
+        $this->assertTrue($state['done']);
+        $this->assertSame('ok', $state['result']['name']);
+        $this->assertStringContainsString('USERNAME_OCCUPIED', $state['result']['username']);
     }
 }

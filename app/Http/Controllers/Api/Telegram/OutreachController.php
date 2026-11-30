@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\Telegram;
 
+use App\Application\Telegram\Services\OutreachProfile;
 use App\Application\Telegram\Services\OutreachSender;
 use App\Http\Controllers\Api\Telegram\Concerns\ChecksReaderToken;
 use App\Http\Controllers\Controller;
@@ -24,6 +25,8 @@ use Illuminate\Validation\Rule;
  *   GET    messages           what was queued, sent, answered (?account, campaign, status, kind, replied)
  *   DELETE messages/{id}      take back a message that has not gone yet
  *   POST   accounts/{id}/resume   lift the pause after PEER_FLOOD / a flood wait
+ *   POST   accounts/{id}/profile  set the account's name / username (its listener does it)
+ *   POST   messages/move      hand waiting messages to another outreach account
  *
  * Only an account of an enabled listener with the "outreach" duty may send:
  * the working accounts are never risked by accident. The listener sends at
@@ -50,6 +53,7 @@ final class OutreachController extends Controller
                 'last_checked_at' => $listener->account?->last_checked_at?->toDateTimeString(),
             ],
             'outreach' => $this->sender->status((int) $listener->telegram_account_id),
+            'profile' => app(OutreachProfile::class)->state((int) $listener->telegram_account_id),
         ])->values()->all();
 
         return $this->json(['accounts' => $rows]);
@@ -68,6 +72,70 @@ final class OutreachController extends Controller
         return $this->json(['outreach' => $this->sender->status($id)]);
     }
 
+    /**
+     * Messages still waiting go to another outreach account: [{id, username?}].
+     * Only those with a username move - the other account reaches a person
+     * by it, an id alone is known only to the account that saw them in a group.
+     */
+    public function move(Request $request): JsonResponse
+    {
+        $this->checkReaderToken($request);
+
+        $data = $request->validate([
+            'to' => ['required', 'integer', 'min:1'],
+            'messages' => ['required', 'array', 'max:1000'],
+            'messages.*.id' => ['required', 'integer'],
+            'messages.*.username' => ['nullable', 'string', 'max:64', 'regex:/^@?[A-Za-z][A-Za-z0-9_]{3,63}$/'],
+        ]);
+
+        $to = (int) $data['to'];
+
+        if (! $this->isOutreachAccount($to)) {
+            return $this->json(['error' => 'Not an outreach account; see /accounts.'], 422);
+        }
+
+        $moved = 0;
+        $skipped = [];
+
+        foreach ($data['messages'] as $item) {
+            $message = TelegramOutreachMessage::query()->find((int) $item['id']);
+            $username = isset($item['username']) ? ltrim((string) $item['username'], '@') : ($message?->target_username ?? '');
+
+            if ($message === null || $message->status !== TelegramOutreachMessage::STATUS_PENDING || $message->kind !== TelegramOutreachMessage::KIND_FIRST || $username === '') {
+                $skipped[] = (int) $item['id'];
+
+                continue;
+            }
+
+            $message->forceFill(['telegram_account_id' => $to, 'target_username' => $username])->save();
+            $moved++;
+        }
+
+        return $this->json(['moved' => $moved, 'skipped' => $skipped, 'outreach' => $this->sender->status($to)]);
+    }
+
+    /**
+     * The account's name and username, set by its listener.
+     */
+    public function profile(Request $request, int $id): JsonResponse
+    {
+        $this->checkReaderToken($request);
+
+        if (! $this->isOutreachAccount($id)) {
+            return $this->json(['error' => 'Not an outreach account; see /accounts.'], 422);
+        }
+
+        $data = $request->validate([
+            'first_name' => ['nullable', 'string', 'min:1', 'max:64'],
+            'last_name' => ['nullable', 'string', 'max:64'],
+            'username' => ['nullable', 'string', 'regex:/^[A-Za-z][A-Za-z0-9_]{4,31}$/'],
+        ]);
+
+        app(OutreachProfile::class)->ask($id, $data);
+
+        return $this->json(['profile' => app(OutreachProfile::class)->state($id)]);
+    }
+
     public function store(Request $request): JsonResponse
     {
         $this->checkReaderToken($request);
@@ -78,6 +146,8 @@ final class OutreachController extends Controller
             'kind' => ['nullable', Rule::in(TelegramOutreachMessage::KINDS)],
             /* A person: an id or an @username. Never an invite link. */
             'to' => ['required', 'string', 'max:70', 'regex:/^(\d{1,20}|@?[A-Za-z][A-Za-z0-9_]{3,63})$/'],
+            /* The person's username when "to" is an id: another account can reach them only by it. */
+            'username' => ['nullable', 'string', 'max:64', 'regex:/^@?[A-Za-z][A-Za-z0-9_]{3,63}$/'],
             'name' => ['nullable', 'string', 'max:255'],
             'source' => ['nullable', Rule::in(TelegramOutreachMessage::SOURCES)],
             'text' => ['required', 'string', 'min:2', 'max:4000'],
@@ -98,11 +168,11 @@ final class OutreachController extends Controller
         $kind = $data['kind'] ?? TelegramOutreachMessage::KIND_FIRST;
         $to = ltrim($data['to'], '@');
         $userId = ctype_digit($to) ? (int) $to : null;
-        $username = $userId === null ? $to : null;
+        $username = $userId === null ? $to : (isset($data['username']) ? ltrim($data['username'], '@') : null);
 
+        /* Every account of the campaign: a person written to from one is not written to from another. */
         $earlier = TelegramOutreachMessage::query()
             ->samePerson($data['campaign'], $userId, $username)
-            ->where('telegram_account_id', $account)
             ->whereNotIn('status', [TelegramOutreachMessage::STATUS_FAILED, TelegramOutreachMessage::STATUS_CANCELLED])
             ->orderBy('id')
             ->get();
@@ -118,6 +188,10 @@ final class OutreachController extends Controller
 
         if ($kind === TelegramOutreachMessage::KIND_FOLLOWUP && ($first === null || $first->status !== TelegramOutreachMessage::STATUS_SENT)) {
             return $this->json(['error' => 'A followup goes only after the first message of this campaign was sent to the person.'], 422);
+        }
+
+        if ($kind === TelegramOutreachMessage::KIND_FOLLOWUP && $first->telegram_account_id !== $account) {
+            return $this->json(['error' => "The talk goes from account {$first->telegram_account_id}; send the followup from it."], 422);
         }
 
         $message = TelegramOutreachMessage::query()->create([
