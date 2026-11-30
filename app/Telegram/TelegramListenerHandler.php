@@ -94,6 +94,13 @@ final class TelegramListenerHandler extends SimpleEventHandler
 
     private bool $restartRequested = false;
 
+    /**
+     * The account whose session this process runs. When the panel gives the
+     * listener another account, the process stops (the watchdog starts it on
+     * the new one) and meanwhile serves nothing asked of the new account.
+     */
+    private ?int $startedAccountId = null;
+
     public function onStart(): void
     {
         $listener = $this->listener();
@@ -105,6 +112,8 @@ final class TelegramListenerHandler extends SimpleEventHandler
 
             return;
         }
+
+        $this->startedAccountId = $listener->telegram_account_id === null ? null : (int) $listener->telegram_account_id;
 
         try {
             $self = $this->getSelf();
@@ -156,6 +165,21 @@ final class TelegramListenerHandler extends SimpleEventHandler
                 $this->restartRequested = true;
 
                 Log::warning('TelegramListenerHandler: switched off, stopping', ['key' => self::$key]);
+
+                $this->stop();
+
+                return;
+            }
+
+            /* Another account chosen in the panel: this session is not it any more; the watchdog starts the new one. */
+            if ($this->accountMoved($listener)) {
+                $this->restartRequested = true;
+
+                Log::warning('TelegramListenerHandler: account changed, restarting on the new one', [
+                    'key' => self::$key,
+                    'from' => $this->startedAccountId,
+                    'to' => $listener->telegram_account_id,
+                ]);
 
                 $this->stop();
 
@@ -214,7 +238,7 @@ final class TelegramListenerHandler extends SimpleEventHandler
         try {
             $listener = $this->listener();
 
-            if ($listener === null || $listener->telegram_account_id === null || ! $listener->hasDuty(TelegramListener::DUTY_OUTREACH)) {
+            if ($listener === null || $listener->telegram_account_id === null || ! $listener->hasDuty(TelegramListener::DUTY_OUTREACH) || $this->accountMoved($listener)) {
                 return;
             }
 
@@ -408,7 +432,7 @@ final class TelegramListenerHandler extends SimpleEventHandler
     private function noteOutreachReply(TelegramIncomingMessage $message, int $chatId): bool
     {
         if ($this->readerAccountId === null || microtime(true) - $this->readerAccountAt > self::WATCH_REFRESH) {
-            $this->readerAccountId = $this->listener()?->telegram_account_id;
+            $this->readerAccountId = $this->ownAccountId();
             $this->readerAccountAt = microtime(true);
         }
 
@@ -612,7 +636,7 @@ final class TelegramListenerHandler extends SimpleEventHandler
 
         try {
             if ($this->readerAccountId === null || microtime(true) - $this->readerAccountAt > self::WATCH_REFRESH) {
-                $this->readerAccountId = $this->listener()?->telegram_account_id;
+                $this->readerAccountId = $this->ownAccountId();
                 $this->readerAccountAt = microtime(true);
             }
 
@@ -763,6 +787,30 @@ final class TelegramListenerHandler extends SimpleEventHandler
         }
 
         return [...$listener->duties(), ...$owned];
+    }
+
+    /**
+     * The panel now gives this listener another account than the one whose
+     * session the process runs.
+     */
+    private function accountMoved(TelegramListener $listener): bool
+    {
+        return $this->startedAccountId !== null && (int) $listener->telegram_account_id !== $this->startedAccountId;
+    }
+
+    /**
+     * The account this process may serve: its listener's, and only while it
+     * is still the one whose session runs here.
+     */
+    private function ownAccountId(): ?int
+    {
+        $listener = $this->listener();
+
+        if ($listener === null || $listener->telegram_account_id === null || $this->accountMoved($listener)) {
+            return null;
+        }
+
+        return (int) $listener->telegram_account_id;
     }
 
     private function listener(): ?TelegramListener
