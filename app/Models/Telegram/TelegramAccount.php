@@ -5,6 +5,7 @@ namespace App\Models\Telegram;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class TelegramAccount extends Model
 {
@@ -94,6 +95,14 @@ class TelegramAccount extends Model
     public function processes(): HasMany
     {
         return $this->hasMany(TelegramAccountProcess::class);
+    }
+
+    /**
+     * What @SpamBot said about the account the last time it was asked.
+     */
+    public function latestSpamCheck(): HasOne
+    {
+        return $this->hasOne(TelegramAccountSpamCheck::class)->latestOfMany();
     }
 
     /**

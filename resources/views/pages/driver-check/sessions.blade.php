@@ -29,6 +29,10 @@
                     <span>{{ __('telegram.sessions.actions.learn_usernames') }}</span>
                 </x-driver-check.button>
 
+                <x-driver-check.button x-on:click="spamCheckAll()" ::disabled="spamBusy || spamCheckingAll" title="{{ __('telegram.sessions.spam.hint') }}">
+                    <span x-text="spamCheckingAll ? translations.spam.checking : translations.actions.spam_check_all"></span>
+                </x-driver-check.button>
+
                 <x-driver-check.button x-on:click="load()" ::disabled="loading">
                     <x-driver-check.icon
                         name="refresh"
@@ -53,7 +57,7 @@
         </div>
 
         {{-- Counters (click to filter) --}}
-        <section class="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+        <section class="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-5">
             @foreach (['authorized' => 'check-circle', 'pending' => 'clock', 'problem' => 'alert', 'logged_out' => 'unlink'] as $key => $icon)
                 <x-driver-check.stat-card
                     :label="__('telegram.sessions.stats.' . $key)"
@@ -68,6 +72,20 @@
                     <span x-text="number(stats.{{ $key }})">0</span>
                 </x-driver-check.stat-card>
             @endforeach
+
+            <x-driver-check.stat-card
+                :label="__('telegram.sessions.stats.spam_limited')"
+                icon="alert"
+                role="button"
+                tabindex="0"
+                class="dc-tap col-span-2 cursor-pointer select-none lg:col-span-1"
+                ::class="filters.spam === 'limited' && 'ring-2 ring-brand-500/60 dark:ring-brand-500/50'"
+                x-on:click="filterBySpam('limited')"
+                x-on:keydown.enter.prevent="filterBySpam('limited')"
+                title="{{ __('telegram.sessions.spam.hint') }}"
+            >
+                <span x-text="number(stats.spam_limited)">0</span>
+            </x-driver-check.stat-card>
         </section>
 
         <x-driver-check.error-alert :title="__('telegram.sessions.errors.title')" />
@@ -103,6 +121,16 @@
                         x-on:change="applyFilters()"
                         x-on:keydown.enter.prevent="applyFilters()"
                     />
+                </x-driver-check.field>
+
+                <x-driver-check.field :label="__('telegram.sessions.filters.spam')">
+                    <x-driver-check.select x-model="filters.spam" x-on:change="applyFilters()">
+                        <option value="">{{ __('telegram.sessions.filters.spam_all') }}</option>
+                        <option value="limited">{{ __('telegram.sessions.filters.spam_limited') }}</option>
+                        <option value="free">{{ __('telegram.sessions.filters.spam_free') }}</option>
+                        <option value="unchecked">{{ __('telegram.sessions.filters.spam_unchecked') }}</option>
+                        <option value="failed">{{ __('telegram.sessions.filters.spam_failed') }}</option>
+                    </x-driver-check.select>
                 </x-driver-check.field>
 
                 <x-driver-check.field :label="__('telegram.sessions.filters.username')">
@@ -183,6 +211,20 @@
 
                                                     <x-driver-check.copy-button value="row.phone" />
                                                 </div>
+
+                                                <p
+                                                    x-show="row.listener || row.added_into_groups > 0"
+                                                    x-cloak
+                                                    class="truncate text-[11px] text-gray-500 dark:text-gray-400"
+                                                >
+                                                    <template x-if="row.listener">
+                                                        <span class="font-medium text-brand-600 dark:text-brand-400" x-text="translations.fields.listener + ': ' + row.listener"></span>
+                                                    </template>
+                                                    <template x-if="row.listener && row.added_into_groups > 0"><span> · </span></template>
+                                                    <template x-if="row.added_into_groups > 0">
+                                                        <span :title="translations.fields.added" x-text="'+' + number(row.added_into_groups) + ' ' + translations.fields.added.toLowerCase()"></span>
+                                                    </template>
+                                                </p>
                                             </div>
                                         </div>
                                     </td>
@@ -198,6 +240,19 @@
                                             :title="row.last_error"
                                             x-text="errorText(row.last_error)"
                                         ></p>
+
+                                        <div class="mt-1">
+                                            <button
+                                                type="button"
+                                                class="inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium"
+                                                :class="spamClass(row)"
+                                                :title="spamTitle(row)"
+                                                x-on:click="openDetail(row)"
+                                            >
+                                                <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="spamDot(row)"></span>
+                                                <span class="truncate" x-text="spamLabel(row)"></span>
+                                            </button>
+                                        </div>
                                     </td>
 
                                     {{-- Processes --}}
@@ -246,6 +301,12 @@
                                                 </x-driver-check.button>
                                             </template>
 
+                                            <template x-if="canSpamCheck(row)">
+                                                <x-driver-check.button size="sm" x-on:click="spamCheck(row)" ::disabled="!!spamAsked[row.id]">
+                                                    {{ __('telegram.sessions.actions.spam_check') }}
+                                                </x-driver-check.button>
+                                            </template>
+
                                             <x-driver-check.row-action icon="eye" :label="__('telegram.ui.details')" x-on:click="openDetail(row)" />
                                         </div>
                                     </td>
@@ -290,6 +351,20 @@
                             <span class="inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] font-medium text-gray-700 dark:text-gray-200"><span class="h-1.5 w-1.5 rounded-full" :class="stateDot(row)"></span><span x-text="stateLabel(row)"></span></span>
                         </div>
 
+                        <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
+                            <button
+                                type="button"
+                                class="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 font-medium"
+                                :class="spamClass(row)"
+                                x-on:click="openDetail(row)"
+                            >
+                                <span class="h-1.5 w-1.5 rounded-full" :class="spamDot(row)"></span>
+                                <span x-text="spamLabel(row)"></span>
+                            </button>
+                            <span x-show="row.listener" x-cloak class="font-medium text-brand-600 dark:text-brand-400" x-text="translations.fields.listener + ': ' + row.listener"></span>
+                            <span x-show="row.added_into_groups > 0" x-cloak x-text="'+' + number(row.added_into_groups) + ' ' + translations.fields.added.toLowerCase()"></span>
+                        </div>
+
                         <div x-show="processes(row).length > 0" class="flex flex-wrap gap-1">
                             <template x-for="process in processes(row)" :key="'card-p-' + process.id">
                                 <x-driver-check.badge ::class="processClass(process)">
@@ -320,9 +395,15 @@
                                 </x-driver-check.button>
                             </template>
 
+                            <template x-if="canSpamCheck(row)">
+                                <x-driver-check.button x-on:click="spamCheck(row)" ::disabled="!!spamAsked[row.id]">
+                                    {{ __('telegram.sessions.actions.spam_check') }}
+                                </x-driver-check.button>
+                            </template>
+
                             <x-driver-check.button
                                 x-on:click="openDetail(row)"
-                                ::class="!canContinueLogin(row) && !canLearnUsername(row) && 'col-span-2'"
+                                ::class="[canContinueLogin(row), canLearnUsername(row), canSpamCheck(row)].filter(Boolean).length % 2 === 0 && 'col-span-2'"
                             >
                                 {{ __('telegram.ui.details') }}
                             </x-driver-check.button>
@@ -424,6 +505,14 @@
                         <span x-text="detail.last_checked_at ? date(detail.last_checked_at) : ui.never"></span>
                     </x-driver-check.kv>
 
+                    <x-driver-check.kv :label="__('telegram.sessions.fields.listener')">
+                        <span x-text="detail.listener || dash"></span>
+                    </x-driver-check.kv>
+
+                    <x-driver-check.kv :label="__('telegram.sessions.fields.added')">
+                        <span class="tabular-nums" x-text="number(detail.added_into_groups || 0)"></span>
+                    </x-driver-check.kv>
+
                     <x-driver-check.kv :label="__('telegram.sessions.fields.session_file')" class="col-span-2">
                         <span
                             :class="detail.session_exists
@@ -435,6 +524,48 @@
                         ></span>
                     </x-driver-check.kv>
                 </dl>
+
+                {{-- Spam (@SpamBot) --}}
+                <section>
+                    <div class="mb-2 flex items-center justify-between gap-2">
+                        <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                            {{ __('telegram.sessions.spam.title') }}
+                        </h3>
+
+                        <template x-if="canSpamCheck(detail)">
+                            <x-driver-check.button size="sm" x-on:click="spamCheck(detail)" ::disabled="!!spamAsked[detail.id]">
+                                {{ __('telegram.sessions.actions.spam_check') }}
+                            </x-driver-check.button>
+                        </template>
+                    </div>
+
+                    <div class="rounded-xl border border-gray-200 px-3 py-2.5 dark:border-gray-800">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[12px] font-medium" :class="spamClass(detail)">
+                                <span class="h-1.5 w-1.5 rounded-full" :class="spamDot(detail)"></span>
+                                <span x-text="spamLabel(detail)"></span>
+                            </span>
+                            <span
+                                x-show="detail.spam?.at"
+                                x-cloak
+                                class="text-[11px] text-gray-500 dark:text-gray-400"
+                                x-text="detail.spam?.at ? translations.spam.checked.replace(':time', relative(detail.spam.at)) : ''"
+                            ></span>
+                        </div>
+
+                        <p
+                            x-show="detail.spam?.text || detail.spam?.error"
+                            x-cloak
+                            class="dc-break mt-2 whitespace-pre-line text-[12px] leading-relaxed text-gray-600 dark:text-gray-300"
+                            x-text="detail.spam?.text || detail.spam?.error"
+                        ></p>
+
+                        <p
+                            x-show="!detail.spam"
+                            class="mt-1.5 text-[12px] text-gray-500 dark:text-gray-400"
+                        >{{ __('telegram.sessions.spam.hint') }}</p>
+                    </div>
+                </section>
 
                 {{-- Processes --}}
                 <section>

@@ -6,6 +6,7 @@ namespace App\Http\Resources\Telegram;
 
 use App\Models\Telegram\TelegramAccount;
 use App\Models\Telegram\TelegramAccountProcess;
+use App\Models\Telegram\TelegramAccountSpamCheck;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -14,6 +15,12 @@ use Illuminate\Http\Resources\Json\JsonResource;
  */
 final class TelegramSessionResource extends JsonResource
 {
+    /** @var array<int, string> account id => the name of the listener that holds it (set by the controller for the page) */
+    public static array $listeners = [];
+
+    /** @var array<int, int> account id => people added into groups in the last days (set by the controller for the page) */
+    public static array $added = [];
+
     public function toArray(Request $request): array
     {
         $name = trim(implode(' ', array_filter([
@@ -89,6 +96,22 @@ final class TelegramSessionResource extends JsonResource
                     ->values()
                     ->all(),
             ),
+
+            /* What @SpamBot said the last time it was asked; null - never asked. */
+            'spam' => $this->whenLoaded('latestSpamCheck', fn () => $this->latestSpamCheck === null ? null : [
+                'status' => $this->latestSpamCheck->status,
+                /* A limit whose date has passed is over. */
+                'limited' => $this->latestSpamCheck->status === TelegramAccountSpamCheck::LIMITED
+                    && ($this->latestSpamCheck->limited_until === null || $this->latestSpamCheck->limited_until->isFuture()),
+                'until' => $this->latestSpamCheck->limited_until,
+                'text' => $this->latestSpamCheck->text,
+                'error' => $this->latestSpamCheck->error,
+                'at' => $this->latestSpamCheck->created_at,
+            ]),
+
+            'listener' => self::$listeners[$this->id] ?? null,
+
+            'added_into_groups' => self::$added[$this->id] ?? 0,
 
             'created_at' => $this->created_at,
 

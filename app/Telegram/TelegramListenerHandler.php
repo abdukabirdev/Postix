@@ -15,6 +15,7 @@ use App\Application\Telegram\Services\AutoReplyTelegramGifs;
 use App\Application\Telegram\Services\ChatReader;
 use App\Application\Telegram\Services\ClientCheckSender;
 use App\Application\Telegram\Services\DutyOwners;
+use App\Application\Telegram\Services\ListenerSpamCheck;
 use App\Application\Telegram\Services\MessageReactions;
 use App\Application\Telegram\Services\OwnerMessageBackfill;
 use App\Application\Telegram\Services\OwnerMessageLog;
@@ -625,6 +626,27 @@ final class TelegramListenerHandler extends SimpleEventHandler
                 'key' => self::$key,
                 'error' => $e->getMessage(),
                 'exception' => $e::class,
+            ]);
+        }
+    }
+
+    /**
+     * "Проверить спам" on the sessions page for this listener's account:
+     * nobody else may open the session, so @SpamBot is asked from here.
+     */
+    #[Cron(period: 5.0)]
+    public function serveSpamCheck(): void
+    {
+        if ($this->restartRequested || $this->readerAccountId === null) {
+            return;
+        }
+
+        try {
+            app(ListenerSpamCheck::class)->tick($this, (int) $this->readerAccountId);
+        } catch (Throwable $e) {
+            Log::warning('TelegramListenerHandler: spam check failed', [
+                'key' => self::$key,
+                'error' => $e->getMessage(),
             ]);
         }
     }

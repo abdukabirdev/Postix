@@ -1338,6 +1338,7 @@ return [
             'pending' => 'Вход не завершён',
             'problem' => 'Проблемы',
             'logged_out' => 'Вышли',
+            'spam_limited' => 'В спаме',
         ],
 
         'filters' => [
@@ -1349,6 +1350,12 @@ return [
             'username_all' => 'Все',
             'username_none' => 'Без ника',
             'username_has' => 'С ником',
+            'spam' => 'Спам',
+            'spam_all' => 'Все',
+            'spam_limited' => 'В спаме',
+            'spam_free' => 'Без спама',
+            'spam_unchecked' => 'Не проверены',
+            'spam_failed' => 'Проверка не удалась',
         ],
 
         'table' => [
@@ -1370,6 +1377,21 @@ return [
             'session_file_no' => 'Нет на диске',
             'no_username' => 'Ника нет в Telegram',
             'no_username_hint' => 'Профиль проверен, но у самого аккаунта в Telegram ник не задан',
+            'listener' => 'Листенер',
+            'added' => 'Добавил в группы за 14 дн.',
+        ],
+
+        'spam' => [
+            'title' => 'Спам (@SpamBot)',
+            'free' => 'Спама нет',
+            'limited' => 'В спаме',
+            'limited_until' => 'В спаме до :date',
+            'unchecked' => 'Спам не проверен',
+            'failed' => 'Проверка не удалась',
+            'unknown' => 'Ответ не понят',
+            'checking' => 'Проверяем…',
+            'checked' => 'Проверено :time',
+            'hint' => 'Telegram ограничивает аккаунт в спаме: он не может писать незнакомым и добавлять людей в группы',
         ],
 
         'state' => [
@@ -1448,6 +1470,8 @@ return [
             'delete' => 'Удалить',
             'learn_username' => 'Узнать ник',
             'learn_usernames' => 'Узнать ники',
+            'spam_check' => 'Проверить спам',
+            'spam_check_all' => 'Проверить спам у всех',
         ],
 
         'login_code' => [
@@ -1506,6 +1530,10 @@ return [
             'username_started' => 'Спрашиваем Telegram, ник появится через несколько секунд',
             'usernames_started' => 'Узнаём ники у :count акк. без ника. Занятые процессами пропускаются. Обновите список через пару минут.',
             'usernames_none' => 'У всех активных аккаунтов ник уже есть',
+            'spam_check_started' => 'Спрашиваем @SpamBot, ответ появится через минуту-две',
+            'spam_check_all_started' => 'Спрашиваем @SpamBot про все аккаунты по очереди, это займёт время. Список обновится сам',
+            'spam_check_running' => '@SpamBot уже спрашивают, дождитесь конца',
+            'spam_check_primary' => 'Этот аккаунт держит Driver Check, его не проверить отсюда',
         ],
 
         'validation' => [

@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace App\Application\Telegram\Queries;
 
 use App\Models\Telegram\TelegramAccount;
+use App\Models\Telegram\TelegramAccountSpamCheck;
+use App\Models\Telegram\TelegramGroupInviteLog;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Pagination\LengthAwarePaginator;
 
 /**
@@ -21,6 +24,17 @@ final class ListTelegramSessions
     /** With or without a Telegram @username in the base. */
     public const USERNAME_NONE = 'none';
     public const USERNAME_HAS = 'has';
+
+    /** What @SpamBot said the last time: limited, free, never asked, or the asking failed. */
+    public const SPAM_LIMITED = 'limited';
+    public const SPAM_FREE = 'free';
+    public const SPAM_UNCHECKED = 'unchecked';
+    public const SPAM_FAILED = 'failed';
+
+    public const SPAM = [self::SPAM_LIMITED, self::SPAM_FREE, self::SPAM_UNCHECKED, self::SPAM_FAILED];
+
+    /** How far back "added into groups" is counted, days. */
+    public const ADDED_DAYS = 14;
 
     /** A typed range wider than this is cut: "1-99999" is a typo, not a request. */
     private const MAX_IDS = 500;
@@ -67,6 +81,7 @@ final class ListTelegramSessions
         $query = $this->buildQuery($filters)
             ->with([
                 'processes' => fn ($q) => $q->orderBy('process'),
+                'latestSpamCheck',
             ]);
 
         $this->applySorting($query, $filters);
@@ -102,9 +117,13 @@ final class ListTelegramSessions
             $stats[$state] = $query->count();
         }
 
+        $limited = clone $base;
+        $this->applySpam($limited, self::SPAM_LIMITED);
+
         return [
             'total' => (clone $base)->count(),
             ...$stats,
+            'spam_limited' => $limited->count(),
         ];
     }
 
@@ -161,7 +180,66 @@ final class ListTelegramSessions
             $this->applyState($query, $filters['state']);
         }
 
+        if (in_array($filters['spam'] ?? null, self::SPAM, true)) {
+            $this->applySpam($query, $filters['spam']);
+        }
+
         return $query;
+    }
+
+    /**
+     * By the latest answer of @SpamBot. A limit whose date has passed counts
+     * as free; "limited" without a date stays limited until asked again.
+     */
+    private function applySpam(Builder $query, string $spam): void
+    {
+        $latest = fn () => DB::table('telegram_account_spam_checks')
+            ->whereIn('id', DB::table('telegram_account_spam_checks')->selectRaw('MAX(id)')->groupBy('telegram_account_id'));
+
+        match ($spam) {
+            self::SPAM_LIMITED => $query->whereIn('id', $latest()
+                ->where('status', TelegramAccountSpamCheck::LIMITED)
+                ->where(fn ($q) => $q->whereNull('limited_until')->orWhere('limited_until', '>', now()))
+                ->select('telegram_account_id')),
+            self::SPAM_FREE => $query->whereIn('id', $latest()
+                ->where(fn ($q) => $q
+                    ->where('status', TelegramAccountSpamCheck::FREE)
+                    ->orWhere(fn ($q) => $q->where('status', TelegramAccountSpamCheck::LIMITED)->where('limited_until', '<=', now())))
+                ->select('telegram_account_id')),
+            self::SPAM_FAILED => $query->whereIn('id', $latest()
+                ->whereIn('status', [TelegramAccountSpamCheck::FAILED, TelegramAccountSpamCheck::UNKNOWN])
+                ->select('telegram_account_id')),
+            self::SPAM_UNCHECKED => $query->whereNotIn('id', DB::table('telegram_account_spam_checks')->select('telegram_account_id')),
+        };
+    }
+
+    /**
+     * People each account added into groups in the last ADDED_DAYS days
+     * (the invite runs' calls), for the accounts of one page.
+     *
+     * @param list<int> $ids
+     * @return array<int, int>
+     */
+    public static function addedIntoGroups(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+
+        $added = [];
+
+        TelegramGroupInviteLog::query()
+            ->where('event', TelegramGroupInviteLog::EVENT_CALL)
+            ->where('created_at', '>=', now()->subDays(self::ADDED_DAYS))
+            ->whereIn('telegram_account_id', $ids)
+            ->select(['id', 'telegram_account_id', 'context'])
+            ->cursor()
+            ->each(function (TelegramGroupInviteLog $line) use (&$added): void {
+                $id = (int) $line->telegram_account_id;
+                $added[$id] = ($added[$id] ?? 0) + (int) ($line->context['invited'] ?? 0);
+            });
+
+        return $added;
     }
 
     /**

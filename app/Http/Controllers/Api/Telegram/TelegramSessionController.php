@@ -6,6 +6,12 @@ namespace App\Http\Controllers\Api\Telegram;
 
 use App\Application\Telegram\Exceptions\TelegramAccountStateException;
 use App\Application\Telegram\Queries\ListTelegramSessions;
+use App\Application\Telegram\Services\ListenerAccounts;
+use App\Application\Telegram\Services\ListenerSpamCheck;
+use App\Console\Commands\Telegram\TelegramSpamBotCheckCommand;
+use App\Jobs\Telegram\StartSpamBotCheckJob;
+use App\Models\Telegram\TelegramListener;
+use App\Telegram\TelegramProcessLock;
 use App\Application\Telegram\Services\TelegramAccountSessionManager;
 use App\Application\Telegram\Support\LoginCodeBox;
 use App\Enums\Telegram\TelegramAccountProcess as TelegramAccountProcessEnum;
@@ -45,18 +51,83 @@ final class TelegramSessionController extends Controller
     ): AnonymousResourceCollection {
         $filters = $request->validated();
 
-        return TelegramSessionResource::collection(
-            $query->execute($filters),
-        )->additional([
+        $page = $query->execute($filters);
+
+        self::pageExtras($page->getCollection()->pluck('id')->map(fn ($id): int => (int) $id)->all());
+
+        return TelegramSessionResource::collection($page)->additional([
             'stats' => $query->stats($filters),
+            'spam_checking' => TelegramProcessLock::isHeld(TelegramSpamBotCheckCommand::LOCK_NAME),
         ]);
     }
 
     public function show(TelegramAccount $account): TelegramSessionResource
     {
+        self::pageExtras([$account->id]);
+
         return new TelegramSessionResource(
-            $account->load('processes'),
+            $account->load(['processes', 'latestSpamCheck']),
         );
+    }
+
+    /**
+     * Who holds each account (a listener), and how many people it added
+     * into groups lately: read once for the accounts on screen.
+     *
+     * @param list<int> $ids
+     */
+    private static function pageExtras(array $ids): void
+    {
+        TelegramSessionResource::$listeners = TelegramListener::query()
+            ->where('is_enabled', true)
+            ->whereIn('telegram_account_id', $ids)
+            ->pluck('name', 'telegram_account_id')
+            ->all();
+
+        TelegramSessionResource::$added = ListTelegramSessions::addedIntoGroups($ids);
+    }
+
+    /**
+     * "Проверить спам": the account asks @SpamBot whether Telegram limits it.
+     * The answer lands on the row in a minute or two.
+     */
+    public function spamCheck(TelegramAccount $account): JsonResponse
+    {
+        if ($account->id === (int) config('services.telegram.driver_check_account_id')) {
+            return response()->json(['message' => __('telegram.sessions.messages.spam_check_primary')], 409);
+        }
+
+        /* Its listener asks: nobody else may open the session. */
+        if (in_array($account->id, ListenerAccounts::rowIds(), true)) {
+            app(ListenerSpamCheck::class)->ask($account->id);
+
+            return response()->json(['message' => __('telegram.sessions.messages.spam_check_started')]);
+        }
+
+        return $this->askSpamBot(new StartSpamBotCheckJob($account->id), 'spam_check_started');
+    }
+
+    /**
+     * "Проверить спам у всех": every authorized account, one after another.
+     */
+    public function spamCheckAll(): JsonResponse
+    {
+        foreach (ListenerAccounts::rowIds() as $id) {
+            app(ListenerSpamCheck::class)->ask($id);
+        }
+
+        return $this->askSpamBot(new StartSpamBotCheckJob(), 'spam_check_all_started');
+    }
+
+    private function askSpamBot(StartSpamBotCheckJob $job, string $message): JsonResponse
+    {
+        if (TelegramProcessLock::isHeld(TelegramSpamBotCheckCommand::LOCK_NAME)) {
+            return response()->json(['message' => __('telegram.sessions.messages.spam_check_running')], 409);
+        }
+
+        dispatch($job->onQueue('telegram'));
+
+        return response()->json(['message' => __("telegram.sessions.messages.{$message}")]);
     }
 
     /**

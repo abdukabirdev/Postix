@@ -1337,6 +1337,7 @@ return [
             'pending' => 'Login unfinished',
             'problem' => 'Problems',
             'logged_out' => 'Logged out',
+            'spam_limited' => 'Spam-limited',
         ],
 
         'filters' => [
@@ -1348,6 +1349,12 @@ return [
             'username_all' => 'All',
             'username_none' => 'Without username',
             'username_has' => 'With username',
+            'spam' => 'Spam',
+            'spam_all' => 'All',
+            'spam_limited' => 'Limited',
+            'spam_free' => 'Free',
+            'spam_unchecked' => 'Not checked',
+            'spam_failed' => 'Check failed',
         ],
 
         'table' => [
@@ -1369,6 +1376,21 @@ return [
             'session_file_no' => 'Not on disk',
             'no_username' => 'No username in Telegram',
             'no_username_hint' => 'The profile was checked: the account itself has no username set in Telegram',
+            'listener' => 'Listener',
+            'added' => 'Added into groups, 14 days',
+        ],
+
+        'spam' => [
+            'title' => 'Spam (@SpamBot)',
+            'free' => 'No limits',
+            'limited' => 'Spam-limited',
+            'limited_until' => 'Limited until :date',
+            'unchecked' => 'Spam not checked',
+            'failed' => 'Check failed',
+            'unknown' => 'Answer not understood',
+            'checking' => 'Checking…',
+            'checked' => 'Checked :time',
+            'hint' => 'A limited account cannot write to strangers or add people into groups',
         ],
 
         'state' => [
@@ -1447,6 +1469,8 @@ return [
             'delete' => 'Delete',
             'learn_username' => 'Get username',
             'learn_usernames' => 'Get usernames',
+            'spam_check' => 'Check spam',
+            'spam_check_all' => 'Check spam for all',
         ],
 
         'login_code' => [
@@ -1505,6 +1529,10 @@ return [
             'username_started' => 'Asking Telegram, the username shows up in a few seconds',
             'usernames_started' => 'Getting usernames of :count accounts without one. Busy accounts are skipped. Refresh in a couple of minutes.',
             'usernames_none' => 'Every active account already has a username',
+            'spam_check_started' => 'Asking @SpamBot, the answer comes in a minute or two',
+            'spam_check_all_started' => 'Asking @SpamBot about every account one by one, it takes a while. The list refreshes itself',
+            'spam_check_running' => '@SpamBot is already being asked, wait for it to finish',
+            'spam_check_primary' => 'Driver Check holds this account, it cannot be checked from here',
         ],
 
         'validation' => [

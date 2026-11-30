@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\Telegram;
 
+use App\Application\Telegram\Services\ListenerAccounts;
 use App\Application\Telegram\Services\SpamBotCheck;
 use App\Models\Telegram\TelegramAccount;
 use App\Models\Telegram\TelegramAccountSpamCheck;
@@ -64,7 +65,14 @@ final class TelegramSpamBotCheckCommand extends Command
     {
         $id = $this->argument('account');
 
+        /* A listener's session is opened by nobody else: the listener asks for its account itself (ListenerSpamCheck). */
         if ($id !== null) {
+            if (ListenerAccounts::has((int) $id)) {
+                $this->warn("#{$id} is held by a listener: ask from the sessions page, the listener asks itself.");
+
+                return collect();
+            }
+
             return TelegramAccount::query()->whereKey((int) $id)->get();
         }
 
@@ -77,6 +85,7 @@ final class TelegramSpamBotCheckCommand extends Command
         return TelegramAccount::query()
             ->where('is_authorized', true)
             ->whereNotNull('session_path')
+            ->whereNotIn('id', ListenerAccounts::ids())
             ->orderBy('id')
             ->get();
     }

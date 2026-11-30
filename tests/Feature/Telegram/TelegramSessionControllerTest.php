@@ -13,6 +13,10 @@ use App\Jobs\Telegram\VerifyTelegramAccountCodeJob;
 use App\Models\Role;
 use App\Models\Telegram\TelegramAccount;
 use App\Models\Telegram\TelegramAccountProcess;
+use App\Models\Telegram\TelegramAccountSpamCheck;
+use App\Models\Telegram\TelegramListener;
+use App\Application\Telegram\Services\ListenerSpamCheck;
+use App\Jobs\Telegram\StartSpamBotCheckJob;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
@@ -31,7 +35,7 @@ class TelegramSessionControllerTest extends TestCase
          * The project migrations are MySQL-only (duplicate index names across
          * tables), so only the tables these endpoints touch are created here.
          */
-        foreach (['telegram_account_processes', 'telegram_accounts', 'users', 'roles'] as $table) {
+        foreach (['telegram_account_processes', 'telegram_accounts', 'users', 'roles', 'telegram_account_spam_checks', 'telegram_listeners', 'telegram_group_invite_logs'] as $table) {
             Schema::dropIfExists($table);
         }
 
@@ -82,6 +86,26 @@ class TelegramSessionControllerTest extends TestCase
             $table->timestamp('disabled_at')->nullable();
             $table->string('disabled_reason')->nullable();
             $table->json('meta')->nullable();
+            $table->timestamps();
+        });
+
+        (require base_path('database/migrations/2026_11_10_120000_create_telegram_account_spam_checks_table.php'))->up();
+
+        Schema::create('telegram_listeners', function (Blueprint $table): void {
+            $table->id();
+            $table->string('key', 32)->unique();
+            $table->string('name');
+            $table->unsignedBigInteger('telegram_account_id')->nullable();
+            $table->boolean('is_enabled')->default(true);
+            $table->json('duties')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('telegram_group_invite_logs', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('telegram_account_id')->nullable();
+            $table->string('event', 32);
+            $table->json('context')->nullable();
             $table->timestamps();
         });
 
@@ -507,5 +531,110 @@ class TelegramSessionControllerTest extends TestCase
 
         $this->putJson("/api/telegram/sessions/{$account->id}/processes/nope", ['is_available' => true])
             ->assertNotFound();
+    }
+
+    public function test_the_list_tells_spam_listener_and_added_people_and_filters_by_spam(): void
+    {
+        $free = $this->account(['phone' => '+998900000011', 'is_authorized' => true, 'status' => TelegramAccount::STATUS_SUCCESS]);
+        $limited = $this->account(['phone' => '+998900000012', 'is_authorized' => true, 'status' => TelegramAccount::STATUS_SUCCESS]);
+        $over = $this->account(['phone' => '+998900000013', 'is_authorized' => true, 'status' => TelegramAccount::STATUS_SUCCESS]);
+        $never = $this->account(['phone' => '+998900000014', 'is_authorized' => true, 'status' => TelegramAccount::STATUS_SUCCESS]);
+
+        /* The latest answer counts: limited once, free now. */
+        TelegramAccountSpamCheck::query()->create(['telegram_account_id' => $free->id, 'status' => 'limited']);
+        TelegramAccountSpamCheck::query()->create(['telegram_account_id' => $free->id, 'status' => 'free', 'text' => 'Good news']);
+        TelegramAccountSpamCheck::query()->create(['telegram_account_id' => $limited->id, 'status' => 'limited', 'limited_until' => now()->addDays(3), 'text' => 'limited until']);
+        TelegramAccountSpamCheck::query()->create(['telegram_account_id' => $over->id, 'status' => 'limited', 'limited_until' => now()->subDay()]);
+
+        TelegramListener::query()->create(['key' => 'zanjeer', 'name' => 'Zanjeer', 'telegram_account_id' => $limited->id, 'is_enabled' => true, 'duties' => []]);
+
+        foreach ([[$free->id, 3, 2], [$free->id, 4, 1], [$limited->id, 9, 20]] as [$account, $invited, $daysAgo]) {
+            (new \App\Models\Telegram\TelegramGroupInviteLog())->forceFill(['telegram_account_id' => $account, 'event' => 'batch', 'context' => ['invited' => $invited], 'created_at' => now()->subDays($daysAgo)])->save();
+        }
+
+        $rows = collect($this->getJson('/api/telegram/sessions?per_page=50')
+            ->assertOk()
+            ->assertJsonPath('stats.spam_limited', 1)
+            ->json('data'))->keyBy('id');
+
+        $this->assertSame('free', $rows[$free->id]['spam']['status']);
+        $this->assertFalse($rows[$limited->id]['spam']['limited'] === false);
+        $this->assertFalse($rows[$over->id]['spam']['limited']);
+        $this->assertNull($rows[$never->id]['spam']);
+        $this->assertSame('Zanjeer', $rows[$limited->id]['listener']);
+        $this->assertSame(7, $rows[$free->id]['added_into_groups']);
+        /* Older than 14 days is not counted. */
+        $this->assertSame(0, $rows[$limited->id]['added_into_groups']);
+
+        $ids = fn (string $spam) => collect($this->getJson("/api/telegram/sessions?spam={$spam}")->assertOk()->json('data'))->pluck('id')->sort()->values()->all();
+
+        $this->assertSame([$limited->id], $ids('limited'));
+        $this->assertSame([$free->id, $over->id], $ids('free'));
+        $this->assertSame([$never->id], $ids('unchecked'));
+    }
+
+    public function test_spam_is_asked_by_a_job_or_by_the_listener_that_holds_the_account(): void
+    {
+        $plain = $this->account(['phone' => '+998900000021', 'is_authorized' => true, 'status' => TelegramAccount::STATUS_SUCCESS]);
+        $held = $this->account(['phone' => '+998900000022', 'is_authorized' => true, 'status' => 'running']);
+        $primary = $this->account(['phone' => '+998900000023', 'is_authorized' => true, 'status' => 'running']);
+
+        config(['services.telegram.driver_check_account_id' => $primary->id]);
+        TelegramListener::query()->create(['key' => 'zanjeer', 'name' => 'Zanjeer', 'telegram_account_id' => $held->id, 'is_enabled' => true, 'duties' => []]);
+
+        $this->postJson("/api/telegram/sessions/{$plain->id}/spam-check")->assertOk();
+        Queue::assertPushed(StartSpamBotCheckJob::class, fn (StartSpamBotCheckJob $job) => $job->accountId === $plain->id);
+
+        $this->postJson("/api/telegram/sessions/{$held->id}/spam-check")->assertOk();
+        $this->assertTrue(app(ListenerSpamCheck::class)->asking($held->id));
+        Queue::assertPushed(StartSpamBotCheckJob::class, 1);
+
+        $this->postJson("/api/telegram/sessions/{$primary->id}/spam-check")->assertStatus(409);
+
+        $this->postJson('/api/telegram/sessions/spam-check')->assertOk();
+        Queue::assertPushed(StartSpamBotCheckJob::class, fn (StartSpamBotCheckJob $job) => $job->accountId === null);
+    }
+
+    public function test_the_listener_asks_spambot_and_keeps_the_answer(): void
+    {
+        $held = $this->account(['phone' => '+998900000031', 'is_authorized' => true, 'status' => 'running']);
+
+        $api = new class
+        {
+            public object $messages;
+
+            public function __construct()
+            {
+                $this->messages = new class
+                {
+                    public array $sent = [];
+
+                    public array $history = [];
+
+                    public function sendMessage(array $p): array { $this->sent[] = $p; return []; }
+
+                    public function getHistory(array $p): array { return ['messages' => $this->history]; }
+                };
+            }
+        };
+
+        $check = app(ListenerSpamCheck::class);
+        $check->ask($held->id);
+
+        $check->tick($api, $held->id);
+        $this->assertSame('/start', $api->messages->sent[0]['message']);
+
+        /* An old answer is not this one. */
+        $api->messages->history = [['_' => 'message', 'out' => false, 'date' => now()->subDay()->getTimestamp(), 'message' => 'Good news, no limits are currently applied to your account.']];
+        $check->tick($api, $held->id);
+        $this->assertSame(0, TelegramAccountSpamCheck::query()->count());
+
+        $api->messages->history = [['_' => 'message', 'out' => false, 'date' => now()->getTimestamp(), 'message' => 'Unfortunately, your account is now limited until 5 Dec 2026, 10:00 UTC.']];
+        $check->tick($api, $held->id);
+
+        $answer = TelegramAccountSpamCheck::query()->sole();
+        $this->assertSame('limited', $answer->status);
+        $this->assertSame('2026-12-05 10:00', $answer->limited_until->format('Y-m-d H:i'));
+        $this->assertFalse($check->asking($held->id));
     }
 }

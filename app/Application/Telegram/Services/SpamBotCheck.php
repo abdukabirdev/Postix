@@ -73,6 +73,30 @@ final class SpamBotCheck
     }
 
     /**
+     * An answer read somewhere else (a listener asks for the account it
+     * holds): kept the same way.
+     */
+    public static function keepAnswer(int $accountId, ?string $text, ?string $error = null): TelegramAccountSpamCheck
+    {
+        if ($text === null) {
+            return TelegramAccountSpamCheck::query()->create([
+                'telegram_account_id' => $accountId,
+                'status' => TelegramAccountSpamCheck::FAILED,
+                'error' => $error ?? 'Failed to ask',
+            ]);
+        }
+
+        $verdict = self::verdict($text);
+
+        return TelegramAccountSpamCheck::query()->create([
+            'telegram_account_id' => $accountId,
+            'status' => $verdict['status'],
+            'limited_until' => $verdict['until'],
+            'text' => mb_substr($text, 0, self::TEXT_LIMIT),
+        ]);
+    }
+
+    /**
      * The latest answer about each account, by account id.
      *
      * @return Collection<int, TelegramAccountSpamCheck>

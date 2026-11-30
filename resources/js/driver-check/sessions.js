@@ -25,6 +25,12 @@ const LOGIN_CODE_POLL_FOR_MS = 160000;
 /** "Узнать ники" runs in the background: the list looks again after these. */
 const USERNAMES_RELOAD_MS = [20000, 60000, 120000];
 
+/** After "Проверить спам" the list is reloaded at these moments: @SpamBot answers through a session that has to start. */
+const SPAM_RELOAD_MS = [15000, 40000, 90000, 160000];
+
+/** "Проверить спам у всех" goes account by account: the list keeps reloading while it runs. */
+const SPAM_ALL_POLL_MS = 30000;
+
 /**
  * Telegram error names worth a sentence of their own. Anything else is
  * shown as it came.
@@ -184,6 +190,7 @@ export function sessionsPage(config) {
                 state: '',
                 ids: '',
                 username: '',
+                spam: '',
                 sort: 'created_at',
                 direction: 'desc',
                 per_page: 20,
@@ -197,7 +204,11 @@ export function sessionsPage(config) {
                     pending: Number(json.stats?.pending ?? 0),
                     problem: Number(json.stats?.problem ?? 0),
                     logged_out: Number(json.stats?.logged_out ?? 0),
+                    spam_limited: Number(json.stats?.spam_limited ?? 0),
                 };
+
+                this.spamCheckingAll = Boolean(json.spam_checking);
+                this.forgetAnsweredSpamChecks();
 
                 this.syncOpenAccounts();
                 this.scheduleListPoll();
@@ -210,7 +221,13 @@ export function sessionsPage(config) {
 
         csrf: document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '',
 
-        stats: { total: 0, authorized: 0, pending: 0, problem: 0, logged_out: 0 },
+        stats: { total: 0, authorized: 0, pending: 0, problem: 0, logged_out: 0, spam_limited: 0 },
+
+        /* "Проверить спам": account id => when it was asked (ms), until the answer lands */
+        spamAsked: {},
+        spamCheckingAll: false,
+        spamBusy: false,
+        spamTimers: [],
 
         listPollTimer: null,
 
@@ -247,6 +264,7 @@ export function sessionsPage(config) {
         destroy() {
             Object.values(this.loginCodeTimers).forEach((timer) => clearTimeout(timer));
             this.usernamesTimers.forEach((timer) => clearTimeout(timer));
+            this.spamTimers.forEach((timer) => clearTimeout(timer));
             clearTimeout(this.listPollTimer);
             clearTimeout(this.loginPollTimer);
         },
@@ -332,6 +350,16 @@ export function sessionsPage(config) {
          */
         scheduleListPoll() {
             clearTimeout(this.listPollTimer);
+
+            if (this.spamCheckingAll) {
+                this.listPollTimer = setTimeout(() => {
+                    if (!this.loading && !this.appended) {
+                        this.load();
+                    }
+                }, SPAM_ALL_POLL_MS);
+
+                return;
+            }
 
             if (!this.rows.some((row) => row.is_in_flight && !row.is_stale)) {
                 return;
@@ -484,6 +512,149 @@ export function sessionsPage(config) {
         filterByState(state) {
             this.filters.state = this.filters.state === state ? '' : state;
             this.applyFilters();
+        },
+
+        filterBySpam(spam) {
+            this.filters.spam = this.filters.spam === spam ? '' : spam;
+            this.applyFilters();
+        },
+
+        /*
+        |----------------------------------------------------------------
+        | Spam (@SpamBot)
+        |----------------------------------------------------------------
+        */
+
+        /** limited | free | unchecked | failed | unknown | checking */
+        spamState(row) {
+            if (row && this.spamAsked[row.id]) {
+                return 'checking';
+            }
+
+            const spam = row?.spam;
+
+            if (!spam) {
+                return 'unchecked';
+            }
+
+            if (spam.status === 'limited') {
+                return spam.limited ? 'limited' : 'free';
+            }
+
+            return ['free', 'failed', 'unknown'].includes(spam.status) ? spam.status : 'unknown';
+        },
+
+        spamLabel(row) {
+            const state = this.spamState(row);
+
+            if (state === 'limited' && row.spam?.until) {
+                return t.spam.limited_until.replace(':date', this.date(row.spam.until));
+            }
+
+            return t.spam[state] ?? state;
+        },
+
+        spamClass(row) {
+            return {
+                limited: 'bg-error-50 text-error-700 dark:bg-error-500/10 dark:text-error-400',
+                free: 'bg-success-50 text-success-700 dark:bg-success-500/10 dark:text-success-400',
+                failed: 'bg-warning-50 text-warning-700 dark:bg-warning-500/10 dark:text-warning-400',
+                unknown: 'bg-warning-50 text-warning-700 dark:bg-warning-500/10 dark:text-warning-400',
+                checking: 'bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-400',
+                unchecked: 'bg-gray-100 text-gray-600 dark:bg-white/[0.06] dark:text-gray-400',
+            }[this.spamState(row)];
+        },
+
+        spamDot(row) {
+            return {
+                limited: 'bg-error-500',
+                free: 'bg-success-500',
+                failed: 'bg-warning-500',
+                unknown: 'bg-warning-500',
+                checking: 'bg-brand-500 animate-pulse',
+                unchecked: 'bg-gray-400',
+            }[this.spamState(row)];
+        },
+
+        /** What the bot said (or why asking failed), and when: the badge's tooltip. */
+        spamTitle(row) {
+            const spam = row?.spam;
+
+            if (!spam) {
+                return t.spam.hint;
+            }
+
+            const when = spam.at ? t.spam.checked.replace(':time', this.date(spam.at)) : '';
+
+            return [when, spam.text || spam.error || ''].filter(Boolean).join('\n\n');
+        },
+
+        /** Any authorized session with a file; Driver Check's own is held by it. */
+        canSpamCheck(row) {
+            return Boolean(row && row.is_authorized && row.session_exists && !row.is_primary && !row.is_in_flight);
+        },
+
+        /** An answer newer than the asking clears the "checking" mark; one that never comes is let go after 5 minutes. */
+        forgetAnsweredSpamChecks() {
+            const now = Date.now();
+            const left = {};
+
+            Object.entries(this.spamAsked).forEach(([id, askedAt]) => {
+                const row = this.rows.find((r) => String(r.id) === String(id));
+                const answeredAt = row?.spam?.at ? new Date(row.spam.at).getTime() : 0;
+
+                if (answeredAt < askedAt - 5000 && now - askedAt < 300000) {
+                    left[id] = askedAt;
+                }
+            });
+
+            this.spamAsked = left;
+        },
+
+        reloadForSpam() {
+            this.spamTimers.forEach((timer) => clearTimeout(timer));
+            this.spamTimers = SPAM_RELOAD_MS.map((ms) => setTimeout(() => {
+                if (!this.loading) {
+                    this.load();
+                }
+            }, ms));
+        },
+
+        async spamCheck(row) {
+            if (!this.canSpamCheck(row) || this.spamAsked[row.id]) {
+                return;
+            }
+
+            try {
+                const json = await this.request(this.accountUrl(row.id, '/spam-check'));
+
+                this.spamAsked = { ...this.spamAsked, [row.id]: Date.now() };
+                this.notify(json.message, true);
+                this.reloadForSpam();
+            } catch (error) {
+                this.notify(error?.message || t.errors.action, false);
+            }
+        },
+
+        async spamCheckAll() {
+            if (this.spamBusy || this.spamCheckingAll) {
+                return;
+            }
+
+            this.spamBusy = true;
+
+            try {
+                const json = await this.request(`${this.endpoints.base}/spam-check`);
+
+                this.spamCheckingAll = true;
+                this.notify(json.message, true);
+                this.reloadForSpam();
+                this.scheduleListPoll();
+            } catch (error) {
+                this.notify(error?.message || t.errors.action, false);
+            } finally {
+                this.spamBusy = false;
+            }
         },
 
         /*

@@ -1325,6 +1325,7 @@ return [
             'pending' => 'Kirish tugallanmagan',
             'problem' => 'Muammolar',
             'logged_out' => 'Chiqqan',
+            'spam_limited' => 'Spamda',
         ],
 
         'filters' => [
@@ -1336,6 +1337,12 @@ return [
             'username_all' => 'Hammasi',
             'username_none' => 'Niksiz',
             'username_has' => 'Nikli',
+            'spam' => 'Spam',
+            'spam_all' => 'Hammasi',
+            'spam_limited' => 'Spamda',
+            'spam_free' => 'Spamsiz',
+            'spam_unchecked' => 'Tekshirilmagan',
+            'spam_failed' => 'Tekshirib bo\'lmadi',
         ],
 
         'table' => [
@@ -1357,6 +1364,21 @@ return [
             'session_file_no' => 'Diskda yo\'q',
             'no_username' => 'Telegramda nik yo\'q',
             'no_username_hint' => 'Profil tekshirildi: akkauntning o\'zida Telegramda nik qo\'yilmagan',
+            'listener' => 'Listener',
+            'added' => '14 kunda guruhga qo\'shgani',
+        ],
+
+        'spam' => [
+            'title' => 'Spam (@SpamBot)',
+            'free' => 'Spam yo\'q',
+            'limited' => 'Spamda',
+            'limited_until' => ':date gacha spamda',
+            'unchecked' => 'Spam tekshirilmagan',
+            'failed' => 'Tekshirib bo\'lmadi',
+            'unknown' => 'Javob tushunilmadi',
+            'checking' => 'Tekshirilmoqda…',
+            'checked' => 'Tekshirildi :time',
+            'hint' => 'Spamdagi akkaunt notanishlarga yoza olmaydi va guruhga odam qo\'sha olmaydi',
         ],
 
         'state' => [
@@ -1435,6 +1457,8 @@ return [
             'delete' => 'O\'chirish',
             'learn_username' => 'Nikni bilish',
             'learn_usernames' => 'Niklarni bilish',
+            'spam_check' => 'Spamni tekshirish',
+            'spam_check_all' => 'Hammasini spamga tekshirish',
         ],
 
         'login_code' => [
@@ -1493,6 +1517,10 @@ return [
             'username_started' => 'Telegramdan so\'rayapmiz, nik bir necha soniyada chiqadi',
             'usernames_started' => 'Niksiz :count ta akkauntning niki so\'ralmoqda. Band akkauntlar o\'tkazib yuboriladi. Bir-ikki daqiqadan so\'ng yangilang.',
             'usernames_none' => 'Barcha faol akkauntlarda nik bor',
+            'spam_check_started' => '@SpamBot\'dan so\'rayapmiz, javob bir-ikki daqiqada chiqadi',
+            'spam_check_all_started' => '@SpamBot\'dan hamma akkauntlar haqida navbat bilan so\'rayapmiz, vaqt oladi. Ro\'yxat o\'zi yangilanadi',
+            'spam_check_running' => '@SpamBot\'dan allaqachon so\'ralyapti, tugashini kuting',
+            'spam_check_primary' => 'Bu akkauntni Driver Check ushlab turibdi, bu yerdan tekshirib bo\'lmaydi',
         ],
 
         'validation' => [
