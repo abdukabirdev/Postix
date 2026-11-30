@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\Telegram\AiReportController;
 use App\Http\Controllers\Api\Telegram\ChatReaderController;
 use App\Http\Controllers\Api\Telegram\ContactSyncDevReportController;
 use App\Http\Controllers\Api\Telegram\GroupInviteReportController;
+use App\Http\Controllers\Api\Telegram\OutreachController;
 use App\Http\Controllers\Api\Telegram\SenderBotReportController;
 use App\Http\Controllers\Api\Telegram\SenderBotWebhookController;
 use App\Http\Controllers\Api\Telegram\SilentPeopleReportController;
@@ -71,6 +72,15 @@ Route::prefix('telegram/reader')->middleware('throttle:60,1')->group(function ()
     Route::get('/people/{id}/history', [ChatReaderController::class, 'personHistory'])->whereNumber('id')->name('telegram.reader.person');
     Route::get('/requests/{id}', [ChatReaderController::class, 'show'])->whereNumber('id')->name('telegram.reader.request');
     Route::get('/{op}', [ChatReaderController::class, 'read'])->where('op', 'dialogs|history|search|chat|members|user')->name('telegram.reader.read');
+});
+
+// Private messages to group admins from a listener switched on for outreach, TELEGRAM_OUTREACH_TOKEN: see OutreachController.
+Route::prefix('telegram/outreach')->middleware('throttle:60,1')->group(function () {
+    Route::get('/accounts', [OutreachController::class, 'accounts'])->name('telegram.outreach.accounts');
+    Route::post('/accounts/{id}/resume', [OutreachController::class, 'resume'])->whereNumber('id')->name('telegram.outreach.resume');
+    Route::get('/messages', [OutreachController::class, 'index'])->name('telegram.outreach.messages');
+    Route::post('/messages', [OutreachController::class, 'store'])->name('telegram.outreach.store');
+    Route::delete('/messages/{id}', [OutreachController::class, 'destroy'])->whereNumber('id')->name('telegram.outreach.destroy');
 });
 
 Route::middleware('auth:sanctum')->group(function () {

@@ -19,6 +19,7 @@ use App\Application\Telegram\Services\MessageReactions;
 use App\Application\Telegram\Services\OwnerMessageBackfill;
 use App\Application\Telegram\Services\OwnerMessageLog;
 use App\Application\Telegram\Services\OwnerTakeover;
+use App\Application\Telegram\Services\OutreachSender;
 use App\Application\Telegram\Services\OwnMessages;
 use App\Application\Telegram\Services\RequestCancellationAsker;
 use App\Application\Telegram\Services\SenderBotNotices;
@@ -198,6 +199,34 @@ final class TelegramListenerHandler extends SimpleEventHandler
     }
 
     /**
+     * Duty "outreach": the private messages to group admins the developer
+     * queued, one at a time at OutreachSender's pace.
+     */
+    #[Cron(period: 10.0)]
+    public function sendOutreach(): void
+    {
+        if ($this->restartRequested) {
+            return;
+        }
+
+        try {
+            $listener = $this->listener();
+
+            if ($listener === null || $listener->telegram_account_id === null || ! $listener->hasDuty(TelegramListener::DUTY_OUTREACH)) {
+                return;
+            }
+
+            app(OutreachSender::class)->flush($this, (int) $listener->telegram_account_id);
+        } catch (Throwable $e) {
+            Log::error('TelegramListenerHandler: outreach failed', [
+                'key' => self::$key,
+                'error' => $e->getMessage(),
+                'exception' => $e::class,
+            ]);
+        }
+    }
+
+    /**
      * The sender bot's new requests: the admin is told in a private message,
      * when the panel chose this listener for it (or it is the first one on).
      */
@@ -284,6 +313,11 @@ final class TelegramListenerHandler extends SimpleEventHandler
                 return;
             }
 
+            /* An answer of a group admin this account wrote an offer to: written down, nothing else is done with it. */
+            if ($chatId > 0 && $this->noteOutreachReply($message, $chatId)) {
+                return;
+            }
+
             $owners = app(DutyOwners::class);
 
             if (
@@ -366,6 +400,24 @@ final class TelegramListenerHandler extends SimpleEventHandler
                 'error' => $e->getMessage(),
             ]);
         }
+    }
+
+    private function noteOutreachReply(TelegramIncomingMessage $message, int $chatId): bool
+    {
+        if ($this->readerAccountId === null || microtime(true) - $this->readerAccountAt > self::WATCH_REFRESH) {
+            $this->readerAccountId = $this->listener()?->telegram_account_id;
+            $this->readerAccountAt = microtime(true);
+        }
+
+        if ($this->readerAccountId === null) {
+            return false;
+        }
+
+        return app(OutreachSender::class)->noteReply(
+            (int) $this->readerAccountId,
+            (int) ($message->senderId ?? $chatId),
+            (string) ($message->message ?? ''),
+        );
     }
 
     /**

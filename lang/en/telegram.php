@@ -1072,9 +1072,11 @@ return [
         ],
         'duties' => [
             'scheduled_messages' => 'Scheduled messages',
+            'outreach' => 'Messages to group admins',
         ],
         'duty_hints' => [
             'scheduled_messages' => 'Writes the messages that have this account chosen into their groups',
+            'outreach' => 'Writes the offers the developer queues to group admins in private and records the answers. Only for a spare account',
         ],
         'form' => [
             'create_title' => 'New listener',

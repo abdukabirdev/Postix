@@ -1060,9 +1060,11 @@ return [
         ],
         'duties' => [
             'scheduled_messages' => 'Jadval bo\'yicha xabarlar',
+            'outreach' => 'Guruh adminlariga xabarlar',
         ],
         'duty_hints' => [
             'scheduled_messages' => 'Shu akkaunt tanlangan xabarlarni guruhlarga yozadi',
+            'outreach' => 'Dasturchi navbatga qo\'ygan takliflarni guruh adminlariga shaxsiyga yozadi va javoblarni yozib oladi. Faqat bo\'sh akkaunt uchun',
         ],
         'form' => [
             'create_title' => 'Yangi listener',

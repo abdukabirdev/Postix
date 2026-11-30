@@ -36,12 +36,21 @@ class TelegramListener extends Model
     public const DUTY_SCHEDULED_MESSAGES = 'scheduled_messages';
 
     /**
+     * Private messages to group admins (advertising offers) that the
+     * developer queues through /api/telegram/outreach (OutreachSender), and
+     * their answers. Only an account with this switch may send them - meant
+     * for a spare account, not a working one: Telegram may limit it.
+     */
+    public const DUTY_OUTREACH = 'outreach';
+
+    /**
      * What a listener can be switched on for, any number of them at once.
      *
      * @var list<string>
      */
     public const DUTIES = [
         self::DUTY_SCHEDULED_MESSAGES,
+        self::DUTY_OUTREACH,
     ];
 
     /**
