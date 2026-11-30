@@ -114,12 +114,12 @@ final class ChatReader
     /**
      * The account's chats, the newest first: id, kind, title, unread, the last message.
      *
-     * @param  array<string, mixed> $params limit (50, up to 200), kind (private|group|channel|bot), q, unread
+     * @param  array<string, mixed> $params limit (50, up to 500), kind (private|group|channel|bot), q, unread
      * @return array<string, mixed>
      */
     private function dialogs(object $telegram, array $params): array
     {
-        $limit = $this->clamp($params['limit'] ?? 50, 1, 200);
+        $limit = $this->clamp($params['limit'] ?? 50, 1, 500);
         $kind = (string) ($params['kind'] ?? 'any');
         $needle = mb_strtolower(trim((string) ($params['q'] ?? '')));
         $unread = (bool) ($params['unread'] ?? false);
@@ -438,9 +438,10 @@ final class ChatReader
     }
 
     /**
-     * The people of a group, the newest first.
+     * The people of a group, the newest first; filter=admins - only its
+     * owner and admins (who to write to about the group).
      *
-     * @param  array<string, mixed> $params chat, limit (100, up to 200), offset
+     * @param  array<string, mixed> $params chat, limit (100, up to 200), offset, filter (recent|admins)
      * @return array<string, mixed>
      */
     private function members(object $telegram, array $params): array
@@ -448,6 +449,7 @@ final class ChatReader
         $peer = $this->peer($params['chat'] ?? null);
         $limit = $this->clamp($params['limit'] ?? 100, 1, 200);
         $offset = max(0, (int) ($params['offset'] ?? 0));
+        $admins = ($params['filter'] ?? 'recent') === 'admins';
 
         $info = (array) $telegram->getInfo($peer);
         $type = (string) ($info['type'] ?? '');
@@ -460,7 +462,7 @@ final class ChatReader
             /* Not getPwrChat: it searches the members letter by letter and waits out any flood wait. */
             $page = (array) $telegram->channels->getParticipants([
                 'channel' => $peer,
-                'filter' => ['_' => 'channelParticipantsRecent'],
+                'filter' => ['_' => $admins ? 'channelParticipantsAdmins' : 'channelParticipantsRecent'],
                 'offset' => $offset,
                 'limit' => $limit,
             ]);
@@ -470,6 +472,14 @@ final class ChatReader
             $page = (array) $telegram->messages->getFullChat(['chat_id' => (int) ($info['chat_id'] ?? 0)]);
 
             $participants = (array) ($page['full_chat']['participants']['participants'] ?? []);
+
+            if ($admins) {
+                $participants = array_values(array_filter(
+                    $participants,
+                    fn ($p): bool => is_array($p) && in_array($this->role((string) ($p['_'] ?? '')), ['creator', 'admin'], true),
+                ));
+            }
+
             $total = count($participants);
 
             $page['participants'] = array_slice($participants, $offset, $limit);

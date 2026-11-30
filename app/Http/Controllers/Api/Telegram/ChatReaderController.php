@@ -213,7 +213,7 @@ final class ChatReaderController extends Controller
 
         return $common + match ($op) {
             'dialogs' => [
-                'limit' => ['nullable', 'integer', 'min:1', 'max:200'],
+                'limit' => ['nullable', 'integer', 'min:1', 'max:500'],
                 'kind' => ['nullable', Rule::in(['any', 'private', 'group', 'channel', 'bot'])],
                 'q' => ['nullable', 'string', 'max:80'],
                 'unread' => ['nullable', 'boolean'],
@@ -235,6 +235,7 @@ final class ChatReaderController extends Controller
                 'chat' => ['required', ...$chat],
                 'limit' => ['nullable', 'integer', 'min:1', 'max:200'],
                 'offset' => ['nullable', 'integer', 'min:0'],
+                'filter' => ['nullable', Rule::in(['recent', 'admins'])],
             ],
             'user' => [
                 'user' => ['required', ...$chat],

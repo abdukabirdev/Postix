@@ -599,6 +599,32 @@ class ChatReaderTest extends TestCase
         app(ChatReader::class)->perform($this->api, 'members', ['chat' => '555']);
     }
 
+    public function test_only_the_owner_and_admins_of_a_group_are_asked_for_with_filter_admins(): void
+    {
+        $this->api->own->answers['getInfo'] = ['type' => 'supergroup', 'bot_api_id' => -1000000000777, 'channel_id' => 777];
+        $this->api->channels->answers['getParticipants'] = ['count' => 0, 'participants' => [], 'users' => []];
+
+        app(ChatReader::class)->perform($this->api, 'members', ['chat' => '-1000000000777', 'filter' => 'admins']);
+
+        $this->assertSame('channelParticipantsAdmins', $this->api->channels->calls[0][1]['filter']['_']);
+
+        /* A basic group: its list is filtered here. */
+        $this->api->own->answers['getInfo'] = ['type' => 'chat', 'bot_api_id' => -42, 'chat_id' => 42];
+        $this->api->messages->answers['getFullChat'] = [
+            'full_chat' => ['participants' => ['participants' => [
+                ['_' => 'chatParticipantCreator', 'user_id' => 555],
+                ['_' => 'chatParticipant', 'user_id' => 556],
+                ['_' => 'chatParticipantAdmin', 'user_id' => 557],
+            ]]],
+            'users' => [$this->afzal()],
+        ];
+
+        $result = app(ChatReader::class)->perform($this->api, 'members', ['chat' => '-42', 'filter' => 'admins']);
+
+        $this->assertSame([555, 557], array_column($result['members'], 'id'));
+        $this->assertSame(['creator', 'admin'], array_column($result['members'], 'role'));
+    }
+
     public function test_a_person_is_told_without_the_phone(): void
     {
         $this->api->own->answers['getInfo'] = [
