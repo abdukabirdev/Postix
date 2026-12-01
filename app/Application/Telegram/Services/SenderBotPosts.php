@@ -35,21 +35,52 @@ final class SenderBotPosts
             return null;
         }
 
-        $limits = $this->settings->limits();
+        ['max_active' => $maxActive, 'per_day' => $perDay] = $this->limitsOf($user);
 
         $open = $user->posts()->whereIn('status', TelegramSenderBotPost::OPEN)->count();
 
-        if ($open >= $limits['max_active']) {
-            return ['limit_active', ['max' => $limits['max_active']]];
+        if ($open >= $maxActive) {
+            return ['limit_active', ['max' => $maxActive]];
         }
 
         $today = $user->posts()->where('created_at', '>=', now()->timezone(config('app.timezone'))->startOfDay())->count();
 
-        if ($today >= $limits['per_day']) {
-            return ['limit_day', ['max' => $limits['per_day']]];
+        if ($today >= $perDay) {
+            return ['limit_day', ['max' => $perDay]];
         }
 
         return null;
+    }
+
+    /**
+     * The person's own limits set in the panel, else the common ones.
+     *
+     * @return array{max_active: int, per_day: int}
+     */
+    public function limitsOf(TelegramSenderBotUser $user): array
+    {
+        $limits = $this->settings->limits();
+
+        return [
+            'max_active' => $user->limit_active !== null && $user->limit_active > 0 ? $user->limit_active : $limits['max_active'],
+            'per_day' => $user->limit_per_day !== null && $user->limit_per_day > 0 ? $user->limit_per_day : $limits['per_day'],
+        ];
+    }
+
+    /**
+     * Every running or paused post of the person stopped (by the admin).
+     *
+     * @return int how many
+     */
+    public function stopAll(TelegramSenderBotUser $user, string $actor): int
+    {
+        $stopped = 0;
+
+        foreach ($user->posts()->whereIn('status', TelegramSenderBotPost::OPEN)->get() as $post) {
+            $stopped += $this->stop($post, $actor) ? 1 : 0;
+        }
+
+        return $stopped;
     }
 
     /**

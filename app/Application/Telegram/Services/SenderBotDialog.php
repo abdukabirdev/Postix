@@ -278,9 +278,7 @@ final class SenderBotDialog
         }, TelegramSenderBotEvent::ACTOR_ADMIN, $user);
 
         if ($status === TelegramSenderBotUser::STATUS_BLOCKED) {
-            foreach ($user->posts()->whereIn('status', TelegramSenderBotPost::OPEN)->get() as $post) {
-                $this->posts->stop($post, TelegramSenderBotEvent::ACTOR_ADMIN);
-            }
+            $this->posts->stopAll($user, TelegramSenderBotEvent::ACTOR_ADMIN);
         }
 
         $api = $this->settings->api();
@@ -312,6 +310,32 @@ final class SenderBotDialog
         if ($api !== null && $post->user !== null && ! $this->settings->isAdmin($post->user->telegram_user_id)) {
             $this->quietly(fn () => $this->say($api, $post->user, $key, ['id' => $post->id]));
         }
+    }
+
+    /**
+     * The admin's own words to a person, written in the panel and sent by
+     * the bot.
+     *
+     * @return string|null why the person could not get it
+     */
+    public function adminMessage(TelegramSenderBotUser $user, string $text): ?string
+    {
+        $api = $this->settings->api();
+
+        if ($api === null) {
+            return 'no bot';
+        }
+
+        try {
+            $api->call('sendMessage', [
+                'chat_id' => $user->telegram_user_id,
+                'text' => __('sender_bot.admin_says', [], $user->locale()) . "\n\n" . $text,
+            ]);
+        } catch (BotApiError $e) {
+            return $e->reason();
+        }
+
+        return null;
     }
 
     /** The admin stopped a post from the panel: the person is told. */

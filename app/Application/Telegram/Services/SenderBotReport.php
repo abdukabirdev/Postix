@@ -28,7 +28,10 @@ final class SenderBotReport
     /** How much of the end of a log file is read, bytes. */
     private const LOG_TAIL = 400_000;
 
-    public function __construct(private readonly SenderBotSettings $settings) {}
+    public function __construct(
+        private readonly SenderBotSettings $settings,
+        private readonly SenderBotStats $stats,
+    ) {}
 
     public function build(int $lines): array
     {
@@ -133,6 +136,8 @@ final class SenderBotReport
                     'at' => $s->created_at?->toIso8601String(),
                 ]),
             'options' => $this->settings->options(),
+            /* The panel's overview: today / yesterday / 7 days, by day and hour, the top, the groups, the queue. */
+            'stats' => rescue(fn () => $this->stats->overview(7), null, false),
             'leads' => rescue(fn () => TelegramSenderBotLead::query()
                 ->latest('id')
                 ->limit(20)

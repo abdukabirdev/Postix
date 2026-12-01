@@ -12,6 +12,7 @@ use App\Application\Telegram\Services\SenderBotNotices;
 use App\Application\Telegram\Services\SenderBotPosts;
 use App\Application\Telegram\Services\SenderBotService;
 use App\Application\Telegram\Services\SenderBotSettings;
+use App\Application\Telegram\Services\SenderBotStats;
 use App\Application\Telegram\Support\BotApiError;
 use App\Http\Controllers\Controller;
 use App\Models\Telegram\TelegramListener;
@@ -40,7 +41,16 @@ final class SenderBotController extends Controller
         private readonly SenderBotService $bot,
         private readonly SenderBotDialog $dialog,
         private readonly SenderBotPosts $actions,
+        private readonly SenderBotStats $stats,
     ) {}
+
+    /** The overview page: today / yesterday / 7 days, by day and hour, the top, the groups, the queue. */
+    public function stats(Request $request): JsonResponse
+    {
+        $days = (int) ($request->validate(['days' => ['nullable', 'integer', 'min:1', 'max:60']])['days'] ?? 14);
+
+        return response()->json($this->stats->overview($days));
+    }
 
     /** The bot, its settings, and the numbers every page shows. */
     public function show(): JsonResponse
@@ -271,42 +281,172 @@ final class SenderBotController extends Controller
         return response()->json(['message' => __('driver_check.sender_bot.messages.saved')]);
     }
 
-    /** The people who pressed Start, by status. */
+    /**
+     * The people who pressed Start, by status, found by name / @username /
+     * ID / note, with what each of them did: posts (today, running, all),
+     * copies that got there, drivers who reached them, the last post.
+     */
     public function users(Request $request): JsonResponse
     {
-        $status = $request->validate([
+        $filters = $request->validate([
             'status' => ['nullable', 'in:' . implode(',', TelegramSenderBotUser::STATUSES)],
-        ])['status'] ?? null;
+            'q' => ['nullable', 'string', 'max:100'],
+        ]);
+        $status = $filters['status'] ?? null;
+        $q = trim((string) ($filters['q'] ?? ''));
+        $today = SenderBotStats::today();
 
-        $rows = TelegramSenderBotUser::query()
+        $users = TelegramSenderBotUser::query()
             ->withCount([
                 'posts',
                 'posts as active_posts_count' => fn ($q) => $q->where('status', TelegramSenderBotPost::STATUS_ACTIVE),
+                'posts as paused_posts_count' => fn ($q) => $q->where('status', TelegramSenderBotPost::STATUS_PAUSED),
+                'posts as today_posts_count' => fn ($q) => $q->where('created_at', '>=', $today),
             ])
-            ->when($status !== null, fn ($q) => $q->where('status', $status))
+            ->withMax('posts as last_post_at', 'created_at')
+            ->when($status !== null, fn ($query) => $query->where('status', $status))
+            ->when($q !== '', function ($query) use ($q) {
+                $like = self::like(ltrim($q, '@'));
+
+                $query->where(fn ($w) => $w
+                    ->where('first_name', 'like', $like)
+                    ->orWhere('last_name', 'like', $like)
+                    ->orWhere('username', 'like', $like)
+                    ->orWhere('note', 'like', $like)
+                    ->orWhere('telegram_user_id', 'like', $like));
+            })
             /* The ones waiting first, then the latest. */
             ->orderByRaw('CASE WHEN status = ? THEN 0 ELSE 1 END', [TelegramSenderBotUser::STATUS_PENDING])
             ->orderByDesc('requested_at')
             ->orderByDesc('id')
             ->limit(self::LIST_SIZE)
-            ->get()
-            ->map(fn (TelegramSenderBotUser $u) => [
-                'id' => $u->id,
-                'telegram_user_id' => $u->telegram_user_id,
-                'username' => $u->username,
-                'name' => trim(($u->first_name ?? '') . ' ' . ($u->last_name ?? '')),
-                'language' => $u->language,
-                'status' => $u->status,
-                'requested_at' => $u->requested_at,
-                'decided_at' => $u->decided_at,
-                'last_seen_at' => $u->last_seen_at,
-                'notified_at' => $u->notified_at,
-                'notify_error' => $u->notify_error,
-                'posts' => $u->posts_count,
-                'active_posts' => $u->active_posts_count,
-            ]);
+            ->get();
 
-        return response()->json(['users' => $rows, 'list_size' => self::LIST_SIZE]);
+        $ids = $users->pluck('id')->all();
+        $copies = $this->stats->copiesByUser($ids);
+        $copiesToday = $this->stats->copiesByUser($ids, $today);
+        $leads = $this->stats->leadsByUser($ids);
+
+        $rows = $users->map(fn (TelegramSenderBotUser $u) => [
+            'id' => $u->id,
+            'telegram_user_id' => $u->telegram_user_id,
+            'username' => $u->username,
+            'name' => trim(($u->first_name ?? '') . ' ' . ($u->last_name ?? '')),
+            'language' => $u->language,
+            'status' => $u->status,
+            'note' => $u->note,
+            'limit_active' => $u->limit_active,
+            'limit_per_day' => $u->limit_per_day,
+            'limits' => $this->actions->limitsOf($u),
+            'is_admin' => $this->settings->isAdmin($u->telegram_user_id),
+            'requested_at' => $u->requested_at,
+            'decided_at' => $u->decided_at,
+            'last_seen_at' => $u->last_seen_at,
+            'notified_at' => $u->notified_at,
+            'notify_error' => $u->notify_error,
+            'posts' => $u->posts_count,
+            'active_posts' => $u->active_posts_count,
+            'paused_posts' => $u->paused_posts_count,
+            'today_posts' => $u->today_posts_count,
+            'last_post_at' => $u->last_post_at,
+            'copies' => $copies[$u->id] ?? 0,
+            'copies_today' => $copiesToday[$u->id] ?? 0,
+            'leads' => $leads[$u->id] ?? 0,
+        ]);
+
+        return response()->json(['users' => $rows, 'list_size' => self::LIST_SIZE, 'limits' => $this->settings->limits()]);
+    }
+
+    /** The admin's note on a person and the person's own limits (empty: the common ones). */
+    public function updateUser(Request $request, TelegramSenderBotUser $senderBotUser): JsonResponse
+    {
+        $data = $request->validate([
+            'note' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'limit_active' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:' . SenderBotSettings::MAX_ACTIVE],
+            'limit_per_day' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:' . SenderBotSettings::MAX_PER_DAY],
+        ]);
+
+        if (array_key_exists('note', $data)) {
+            $data['note'] = trim((string) $data['note']) ?: null;
+        }
+
+        $senderBotUser->forceFill($data)->save();
+        SenderBotHistory::add('user_updated', TelegramSenderBotEvent::ACTOR_ADMIN, $senderBotUser, data: array_map(fn ($v) => $v ?? '—', $data));
+
+        return response()->json(['message' => __('driver_check.sender_bot.messages.user_saved', ['name' => $senderBotUser->name()])]);
+    }
+
+    /** Every running and paused post of the person stopped; they are told. */
+    public function stopUser(TelegramSenderBotUser $senderBotUser): JsonResponse
+    {
+        $count = $this->actions->stopAll($senderBotUser, TelegramSenderBotEvent::ACTOR_ADMIN);
+
+        if ($count === 0) {
+            return response()->json(['message' => __('driver_check.sender_bot.errors.nothing_running')], 422);
+        }
+
+        SenderBotHistory::add('user_stopped_all', TelegramSenderBotEvent::ACTOR_ADMIN, $senderBotUser, data: ['count' => $count]);
+
+        if (! $this->settings->isAdmin($senderBotUser->telegram_user_id) && ($api = $this->settings->api()) !== null) {
+            $this->dialog->tell($api, $senderBotUser, 'all_stopped_by_admin', ['count' => $count]);
+        }
+
+        return response()->json(['message' => __('driver_check.sender_bot.messages.user_stopped', ['count' => $count, 'name' => $senderBotUser->name()])]);
+    }
+
+    /** The admin's own words to one person, sent by the bot. */
+    public function messageUser(Request $request, TelegramSenderBotUser $senderBotUser): JsonResponse
+    {
+        $text = trim($request->validate(['text' => ['required', 'string', 'max:3500']])['text']);
+        $error = $this->dialog->adminMessage($senderBotUser, $text);
+
+        SenderBotHistory::add('admin_message', TelegramSenderBotEvent::ACTOR_ADMIN, $senderBotUser, data: array_filter([
+            'text' => mb_substr($text, 0, 200),
+            'error' => $error,
+        ]));
+
+        return $error === null
+            ? response()->json(['message' => __('driver_check.sender_bot.messages.message_sent', ['name' => $senderBotUser->name()])])
+            : response()->json(['message' => __('driver_check.sender_bot.errors.message_failed', ['reason' => $error])], 422);
+    }
+
+    /**
+     * The admin's words to every person let in, one by one (a bot may send
+     * about 30 a second; this goes slower).
+     */
+    public function broadcast(Request $request): JsonResponse
+    {
+        $text = trim($request->validate(['text' => ['required', 'string', 'max:3500']])['text']);
+        @set_time_limit(300);
+
+        $sent = 0;
+        $failed = [];
+
+        foreach (TelegramSenderBotUser::query()->where('status', TelegramSenderBotUser::STATUS_APPROVED)->orderBy('id')->get() as $i => $user) {
+            if ($i > 0) {
+                usleep(60000);
+            }
+
+            $error = $this->dialog->adminMessage($user, $text);
+
+            if ($error === null) {
+                $sent++;
+            } else {
+                $failed[] = $user->name() . ': ' . $error;
+            }
+        }
+
+        SenderBotHistory::add('broadcast', TelegramSenderBotEvent::ACTOR_ADMIN, data: array_filter([
+            'text' => mb_substr($text, 0, 200),
+            'sent' => $sent,
+            'failed' => count($failed),
+            'errors' => array_slice($failed, 0, 10) ?: null,
+        ], static fn ($v) => $v !== null));
+
+        return response()->json([
+            'message' => __('driver_check.sender_bot.messages.broadcast_sent', ['sent' => $sent, 'failed' => count($failed)]),
+            'failed' => $failed,
+        ]);
     }
 
     public function decide(Request $request, TelegramSenderBotUser $senderBotUser): JsonResponse
@@ -443,9 +583,12 @@ final class SenderBotController extends Controller
         $filters = $request->validate([
             'status' => ['nullable', 'in:' . implode(',', TelegramSenderBotPost::STATUSES)],
             'user' => ['nullable', 'integer'],
+            'q' => ['nullable', 'string', 'max:100'],
+            'today' => ['nullable', 'boolean'],
         ]);
         $status = $filters['status'] ?? null;
         $user = isset($filters['user']) ? (int) $filters['user'] : null;
+        $q = trim((string) ($filters['q'] ?? ''));
         $groups = TelegramSenderBotGroup::query()->get()->keyBy('id');
 
         $rows = TelegramSenderBotPost::query()
@@ -459,6 +602,15 @@ final class SenderBotController extends Controller
             ])
             ->when($status !== null, fn ($q) => $q->where('status', $status))
             ->when($user !== null, fn ($q) => $q->where('sender_bot_user_id', $user))
+            ->when(! empty($filters['today']), fn ($query) => $query->where('created_at', '>=', SenderBotStats::today()))
+            ->when($q !== '', function ($query) use ($q) {
+                $like = self::like($q);
+
+                $query->where(fn ($w) => $w
+                    ->where('text', 'like', $like)
+                    ->orWhere('id', (int) ltrim($q, '#'))
+                    ->orWhereHas('user', fn ($u) => $u->where('first_name', 'like', $like)->orWhere('last_name', 'like', $like)->orWhere('username', 'like', self::like(ltrim($q, '@')))));
+            })
             ->orderByRaw('CASE WHEN status IN (?, ?) THEN 0 ELSE 1 END', TelegramSenderBotPost::OPEN)
             ->orderByDesc('id')
             ->limit(self::LIST_SIZE)
@@ -627,6 +779,12 @@ final class SenderBotController extends Controller
             'counts' => collect(TelegramSenderBotLead::STATUSES)->mapWithKeys(fn ($s) => [$s => (int) ($counts[$s] ?? 0)]),
             'list_size' => self::LIST_SIZE,
         ]);
+    }
+
+    /** "abc" -> "%abc%" for a search box (a % or _ typed only widens it). */
+    private static function like(string $text): string
+    {
+        return '%' . $text . '%';
     }
 
     private function lead(TelegramSenderBotLead $l): array

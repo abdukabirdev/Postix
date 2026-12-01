@@ -474,7 +474,7 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
             [DriverCheckController::class, 'senderBot']
         )->name('driver-check.sender-bot');
 
-        foreach (['posts', 'groups', 'settings', 'leads', 'history'] as $senderPage) {
+        foreach (['overview', 'posts', 'groups', 'settings', 'leads', 'history'] as $senderPage) {
             Route::get(
                 "/sender-bot/{$senderPage}",
                 [DriverCheckController::class, 'senderBot' . ucfirst($senderPage)]
@@ -1082,7 +1082,13 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::get('/history', 'history')->name('api.telegram.sender-bot.history');
                 Route::get('/leads', 'leads')->name('api.telegram.sender-bot.leads');
 
+                Route::get('/stats', 'stats')->name('api.telegram.sender-bot.stats');
+
                 Route::get('/users', 'users')->name('api.telegram.sender-bot.users');
+                Route::post('/users/broadcast', 'broadcast')->name('api.telegram.sender-bot.users.broadcast');
+                Route::patch('/users/{senderBotUser}', 'updateUser')->name('api.telegram.sender-bot.users.update');
+                Route::post('/users/{senderBotUser}/stop', 'stopUser')->name('api.telegram.sender-bot.users.stop');
+                Route::post('/users/{senderBotUser}/message', 'messageUser')->name('api.telegram.sender-bot.users.message');
                 Route::post('/users/{senderBotUser}/decide', 'decide')->name('api.telegram.sender-bot.users.decide');
                 Route::post('/users/{senderBotUser}/renotify', 'renotify')->name('api.telegram.sender-bot.users.renotify');
 

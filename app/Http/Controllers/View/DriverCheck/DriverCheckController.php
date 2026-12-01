@@ -419,6 +419,11 @@ final class DriverCheckController extends Controller
         return view('pages.driver-check.sender-bot', ['part' => 'requests']);
     }
 
+    public function senderBotOverview()
+    {
+        return view('pages.driver-check.sender-bot', ['part' => 'overview']);
+    }
+
     public function senderBotPosts()
     {
         return view('pages.driver-check.sender-bot', ['part' => 'posts']);

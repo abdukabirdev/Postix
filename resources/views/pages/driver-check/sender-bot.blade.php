@@ -20,7 +20,12 @@
             notify: @js(route('api.telegram.sender-bot.notify')),
             notifyTest: @js(route('api.telegram.sender-bot.notify.test')),
             limits: @js(route('api.telegram.sender-bot.limits')),
+            stats: @js(route('api.telegram.sender-bot.stats')),
             users: @js(route('api.telegram.sender-bot.users')),
+            usersUpdate: @js(route('api.telegram.sender-bot.users.update', '__ID__')),
+            usersStop: @js(route('api.telegram.sender-bot.users.stop', '__ID__')),
+            usersMessage: @js(route('api.telegram.sender-bot.users.message', '__ID__')),
+            usersBroadcast: @js(route('api.telegram.sender-bot.users.broadcast')),
             decide: @js(route('api.telegram.sender-bot.users.decide', '__ID__')),
             renotify: @js(route('api.telegram.sender-bot.users.renotify', '__ID__')),
             groups: @js(route('api.telegram.sender-bot.groups')),
@@ -99,79 +104,351 @@
                 </div>
                 @endif
 
-                @if ($part === 'requests')
-                {{-- ===================== Requests ===================== --}}
-                <x-driver-check.block :title="__('driver_check.sender_bot.users.title')" count="number(rows.length)">
-                    <x-slot:actions>
-                        <a x-show="botLink" x-cloak :href="botLink" target="_blank" rel="noopener" class="text-[12.5px] font-medium text-brand-600 hover:underline dark:text-brand-400" x-text="'@' + bot.username"></a>
-                    </x-slot:actions>
+                @if ($part === 'overview')
+                {{-- ===================== Overview ===================== --}}
+                <div x-show="!stats" class="dc-skeleton h-24 rounded-xl bg-gray-100 dark:bg-white/[0.06]"></div>
 
+                <template x-if="stats">
+                    <div class="flex flex-col gap-5">
+
+                        {{-- Today, with yesterday and the week under each reading --}}
+                        <div>
+                            <p class="mb-2 text-[12px] font-semibold uppercase tracking-wide text-gray-500">{{ __('driver_check.sender_bot.overview.today') }}</p>
+                            <div class="dc-stats">
+                                <template x-for="key in ['posts', 'posters', 'copies', 'failed', 'leads', 'requests']" :key="key">
+                                    <div class="dc-stat">
+                                        <p class="dc-stat__label" x-text="t.overview.tiles[key]"></p>
+                                        <p class="dc-stat__value" :class="key === 'failed' && stats.periods.today.failed > 0 && 'text-error-600 dark:text-error-400'" x-text="number(stats.periods.today[key] ?? 0)"></p>
+                                        <p class="mt-0.5 truncate text-[11.5px] text-gray-500" x-text="then(key)"></p>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+
+                        {{-- What is waiting to go --}}
+                        <x-driver-check.block :title="__('driver_check.sender_bot.overview.queue.title')" :flush="false">
+                            <x-slot:actions>
+                                <a href="{{ route('driver-check.sender-bot.posts') }}" class="text-[12.5px] font-medium text-brand-600 hover:underline dark:text-brand-400">{{ __('driver_check.tree.pages.sender_posts') }} →</a>
+                            </x-slot:actions>
+
+                            <dl class="grid grid-cols-2 gap-x-6 gap-y-3 text-[12.5px] sm:grid-cols-3 xl:grid-cols-6">
+                                <div>
+                                    <dt class="text-gray-500">{{ __('driver_check.sender_bot.overview.queue.active') }}</dt>
+                                    <dd class="text-lg font-semibold tabular-nums text-gray-950 dark:text-white" x-text="number(stats.queue.active)"></dd>
+                                </div>
+                                <div>
+                                    <dt class="text-gray-500">{{ __('driver_check.sender_bot.overview.queue.paused') }}</dt>
+                                    <dd class="text-lg font-semibold tabular-nums text-gray-950 dark:text-white" x-text="number(stats.queue.paused)"></dd>
+                                </div>
+                                <div :title="t.overview.queue.late_hint">
+                                    <dt class="text-gray-500">{{ __('driver_check.sender_bot.overview.queue.late') }}</dt>
+                                    <dd class="text-lg font-semibold tabular-nums" :class="stats.queue.late > 0 ? 'text-error-600 dark:text-error-400' : 'text-gray-950 dark:text-white'" x-text="number(stats.queue.late)"></dd>
+                                </div>
+                                <div>
+                                    <dt class="text-gray-500">{{ __('driver_check.sender_bot.overview.queue.next') }}</dt>
+                                    <dd class="text-lg font-semibold tabular-nums text-gray-950 dark:text-white" x-text="stats.queue.next_at ? time(stats.queue.next_at) : '—'"></dd>
+                                </div>
+                                <div class="col-span-2 sm:col-span-1">
+                                    <dt class="text-gray-500">{{ __('driver_check.sender_bot.overview.queue.hour') }}</dt>
+                                    <dd class="font-medium tabular-nums text-gray-900 dark:text-gray-100" x-text="t.overview.queue.hour_value.replace(':copies', number(stats.queue.copies_next_hour)).replace(':rounds', number(stats.queue.rounds_next_hour)).replace(':groups', number(stats.queue.groups))"></dd>
+                                </div>
+                                <div>
+                                    <dt class="text-gray-500">{{ __('driver_check.sender_bot.overview.queue.groups') }}</dt>
+                                    <dd class="text-lg font-semibold tabular-nums" :class="stats.queue.groups === 0 ? 'text-error-600 dark:text-error-400' : 'text-gray-950 dark:text-white'" x-text="number(stats.queue.groups)"></dd>
+                                </div>
+                            </dl>
+                            <p x-show="stats.queue.late > 0" x-cloak class="mt-3 rounded-lg bg-error-50 px-3 py-2 text-[12.5px] text-error-700 dark:bg-error-500/10 dark:text-error-400" x-text="t.overview.queue.late_hint"></p>
+                        </x-driver-check.block>
+
+                        {{-- Today by hour: a bar an hour --}}
+                        <x-driver-check.block :title="__('driver_check.sender_bot.overview.hours.title')" :hint="__('driver_check.sender_bot.overview.hours.hint')" :flush="false">
+                            <div class="flex h-28 items-end gap-[3px]">
+                                <template x-for="h in stats.hours" :key="h.hour">
+                                    <div class="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" :title="String(h.hour).padStart(2, '0') + ':00 · ' + number(h.copies) + (h.failed ? ' · ⚠️ ' + number(h.failed) : '')">
+                                        <div class="w-full rounded-t-[3px]" :class="h.failed > 0 && h.copies === 0 ? 'bg-error-400' : 'bg-brand-500'" :style="`height: ${h.copies || h.failed ? Math.min(100, Math.max(4, (h.copies || h.failed) / most(stats.hours, 'copies') * 100)) : 0}%`"></div>
+                                    </div>
+                                </template>
+                            </div>
+                            <div class="mt-1 flex gap-[3px] text-[10px] tabular-nums text-gray-400">
+                                <template x-for="h in stats.hours" :key="'l' + h.hour">
+                                    <span class="min-w-0 flex-1 text-center" x-text="h.hour % 3 === 0 ? h.hour : ''"></span>
+                                </template>
+                            </div>
+                        </x-driver-check.block>
+
+                        <div class="grid gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+                            {{-- A line a day --}}
+                            <x-driver-check.block :title="__('driver_check.sender_bot.overview.days.title')">
+                                <x-driver-check.table min="480px">
+                                    <thead>
+                                        <tr>
+                                            <th>{{ __('driver_check.sender_bot.overview.days.cols.day') }}</th>
+                                            <th class="dc-num">{{ __('driver_check.sender_bot.overview.days.cols.posts') }}</th>
+                                            <th class="dc-num">{{ __('driver_check.sender_bot.overview.days.cols.posters') }}</th>
+                                            <th>{{ __('driver_check.sender_bot.overview.days.cols.copies') }}</th>
+                                            <th class="dc-num">{{ __('driver_check.sender_bot.overview.days.cols.failed') }}</th>
+                                            <th class="dc-num">{{ __('driver_check.sender_bot.overview.days.cols.leads') }}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <template x-for="day in stats.days" :key="day.day">
+                                            <tr :data-off="(day.posts === 0 && day.copies === 0) || null">
+                                                <td class="whitespace-nowrap tabular-nums text-gray-700 dark:text-gray-200" x-text="dayLabel(day.day)"></td>
+                                                <td class="dc-num" x-text="number(day.posts)"></td>
+                                                <td class="dc-num" x-text="number(day.posters)"></td>
+                                                <td class="min-w-[110px]">
+                                                    <div class="flex items-center gap-2">
+                                                        <div class="h-1.5 flex-1 overflow-hidden rounded-full bg-gray-100 dark:bg-white/[0.07]">
+                                                            <div class="h-full rounded-full bg-brand-500" :style="`width: ${bar(day.copies, most(stats.days, 'copies'))}`"></div>
+                                                        </div>
+                                                        <span class="w-10 text-right text-[12px] tabular-nums text-gray-700 dark:text-gray-200" x-text="number(day.copies)"></span>
+                                                    </div>
+                                                </td>
+                                                <td class="dc-num" :class="day.failed > 0 && 'text-error-600 dark:text-error-400'" x-text="day.failed ? number(day.failed) : '—'"></td>
+                                                <td class="dc-num" x-text="day.leads ? number(day.leads) : '—'"></td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </x-driver-check.table>
+                            </x-driver-check.block>
+
+                            {{-- Who posts the most --}}
+                            <x-driver-check.block :title="__('driver_check.sender_bot.overview.top.title')">
+                                <p x-show="stats.top.length === 0" class="dc-none">{{ __('driver_check.sender_bot.overview.top.empty') }}</p>
+                                <div x-show="stats.top.length > 0">
+                                    <x-driver-check.table min="440px">
+                                        <thead>
+                                            <tr>
+                                                <th>{{ __('driver_check.sender_bot.overview.top.cols.person') }}</th>
+                                                <th class="dc-num">{{ __('driver_check.sender_bot.overview.top.cols.posts') }}</th>
+                                                <th class="dc-num">{{ __('driver_check.sender_bot.overview.top.cols.copies') }}</th>
+                                                <th class="dc-num">{{ __('driver_check.sender_bot.overview.top.cols.leads') }}</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <template x-for="row in stats.top" :key="row.id">
+                                                <tr>
+                                                    <td>
+                                                        <a :href="personUrl(@js(route('driver-check.sender-bot.posts')), row)" class="dc-main block max-w-[220px] truncate hover:underline" x-text="row.name"></a>
+                                                        <span x-show="row.username" class="dc-sub2" x-text="'@' + row.username"></span>
+                                                    </td>
+                                                    <td class="dc-num" x-text="number(row.posts)"></td>
+                                                    <td class="dc-num" x-text="number(row.copies)"></td>
+                                                    <td class="dc-num" x-text="row.leads ? number(row.leads) : '—'"></td>
+                                                </tr>
+                                            </template>
+                                        </tbody>
+                                    </x-driver-check.table>
+                                </div>
+                            </x-driver-check.block>
+                        </div>
+
+                        {{-- Each group today, the ones in trouble first --}}
+                        <x-driver-check.block :title="__('driver_check.sender_bot.overview.groups.title')" count="number(stats.groups.length)">
+                            <x-slot:actions>
+                                <a href="{{ route('driver-check.sender-bot.groups') }}" class="text-[12.5px] font-medium text-brand-600 hover:underline dark:text-brand-400">{{ __('driver_check.tree.pages.sender_groups') }} →</a>
+                            </x-slot:actions>
+
+                            <p x-show="stats.groups.length === 0" class="dc-none">{{ __('driver_check.sender_bot.overview.groups.empty') }}</p>
+                            <div x-show="stats.groups.length > 0">
+                                <x-driver-check.table min="760px">
+                                    <thead>
+                                        <tr>
+                                            <th>{{ __('driver_check.sender_bot.overview.groups.cols.group') }}</th>
+                                            <th>{{ __('driver_check.sender_bot.overview.groups.cols.state') }}</th>
+                                            <th class="dc-num">{{ __('driver_check.sender_bot.overview.groups.cols.today') }}</th>
+                                            <th>{{ __('driver_check.sender_bot.overview.groups.cols.last') }}</th>
+                                            <th>{{ __('driver_check.sender_bot.overview.groups.cols.error') }}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <template x-for="group in stats.groups" :key="group.id">
+                                            <tr :data-off="!group.is_active || null">
+                                                <td>
+                                                    <template x-if="group.link">
+                                                        <a :href="group.link" target="_blank" rel="noopener" class="dc-main block max-w-[260px] truncate hover:underline" x-text="group.title"></a>
+                                                    </template>
+                                                    <span x-show="!group.link" class="dc-main block max-w-[260px] truncate" x-text="group.title"></span>
+                                                </td>
+                                                <td>
+                                                    <span class="dc-tag" :data-tone="groupHealth(group).tone" x-text="groupHealth(group).text"></span>
+                                                    <span class="dc-sub2" x-text="groupState(group)"></span>
+                                                </td>
+                                                <td class="dc-num">
+                                                    <span x-text="number(group.today)"></span>
+                                                    <span x-show="group.today_failed > 0" class="dc-sub2 text-error-600 dark:text-error-400" x-text="t.posts.failed_copies.replace(':count', group.today_failed)"></span>
+                                                </td>
+                                                <td class="whitespace-nowrap tabular-nums text-gray-600 dark:text-gray-300" x-text="group.last_sent_at ? time(group.last_sent_at) : '—'"></td>
+                                                <td class="max-w-[260px] truncate text-[12.5px] text-error-600 dark:text-error-400" :title="group.last_error || ''" x-text="group.last_error || ''"></td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </x-driver-check.table>
+                            </div>
+                        </x-driver-check.block>
+
+                        {{-- A word to everyone let in --}}
+                        <x-driver-check.block :title="__('driver_check.sender_bot.overview.broadcast.title')" :flush="false">
+                            <form class="flex flex-col gap-3" x-on:submit.prevent="broadcast()">
+                                <p class="text-[12.5px] text-gray-500" x-text="t.overview.broadcast.hint.replace(':count', number(counts.approved ?? 0))"></p>
+                                <textarea
+                                    x-model="broadcastText"
+                                    rows="3"
+                                    maxlength="3500"
+                                    class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-[13px] text-gray-900 outline-none focus:border-brand-500 focus:ring-[3px] focus:ring-brand-500/15 dark:border-gray-700 dark:bg-gray-950 dark:text-white"
+                                    placeholder="{{ __('driver_check.sender_bot.overview.broadcast.placeholder') }}"
+                                ></textarea>
+                                <div>
+                                    <x-driver-check.button type="submit" variant="primary" icon="send" ::disabled="busy || !bot.connected || broadcastText.trim() === '' || !counts.approved">{{ __('driver_check.sender_bot.overview.broadcast.send') }}</x-driver-check.button>
+                                </div>
+                            </form>
+                        </x-driver-check.block>
+                    </div>
+                </template>
+                @endif
+
+                @if ($part === 'requests')
+                {{-- ===================== Users ===================== --}}
+                <div class="dc-toolbar">
+                    <div class="dc-toolbar__grow">
+                        <x-driver-check.search model="search" :placeholder="__('driver_check.sender_bot.users.search')" />
+                    </div>
+                    <div class="dc-toolbar__end">
+                        <a x-show="botLink" x-cloak :href="botLink" target="_blank" rel="noopener" class="text-[12.5px] font-medium text-brand-600 hover:underline dark:text-brand-400" x-text="'@' + bot.username"></a>
+                    </div>
+                </div>
+
+                <x-driver-check.block :title="__('driver_check.sender_bot.users.title')" count="number(rows.length)">
                     <div x-show="!rowsLoaded" class="dc-block__wait">
                         <div class="dc-skeleton h-3 w-3/4 rounded bg-gray-100 dark:bg-white/[0.06]"></div>
                         <div class="dc-skeleton h-3 w-1/2 rounded bg-gray-100 dark:bg-white/[0.06]"></div>
                     </div>
 
-                    <p x-show="rowsLoaded && rows.length === 0" x-cloak class="dc-none" x-text="filter === 'pending' ? t.users.empty_pending : t.users.empty"></p>
+                    <p x-show="rowsLoaded && rows.length === 0" x-cloak class="dc-none" x-text="filter === 'pending' && !search ? t.users.empty_pending : t.users.empty"></p>
 
                     <div x-show="rowsLoaded && rows.length > 0" x-cloak>
-                        <x-driver-check.table min="900px">
+                        <x-driver-check.table min="880px">
                             <thead>
                                 <tr>
                                     <th>{{ __('driver_check.sender_bot.users.cols.person') }}</th>
                                     <th>{{ __('driver_check.sender_bot.users.cols.status') }}</th>
-                                    <th>{{ __('driver_check.sender_bot.users.cols.language') }}</th>
-                                    <th>{{ __('driver_check.sender_bot.users.cols.requested') }}</th>
-                                    <th>{{ __('driver_check.sender_bot.users.cols.notice') }}</th>
-                                    <th class="dc-num">{{ __('driver_check.sender_bot.users.cols.posts') }}</th>
+                                    <th>{{ __('driver_check.sender_bot.users.cols.activity') }}</th>
+                                    <th class="dc-num">{{ __('driver_check.sender_bot.users.cols.copies') }}</th>
+                                    <th class="dc-num">{{ __('driver_check.sender_bot.users.cols.leads') }}</th>
+                                    <th>{{ __('driver_check.sender_bot.users.cols.seen') }}</th>
                                     <th class="dc-acts"></th>
                                 </tr>
                             </thead>
-                            <tbody>
-                                <template x-for="user in rows" :key="user.id">
+                            <template x-for="user in rows" :key="user.id">
+                                <tbody>
                                     <tr :data-off="user.status === 'rejected' || user.status === 'blocked' || null">
                                         <td>
-                                            <span class="dc-main block max-w-[240px] truncate" x-text="userName(user)"></span>
-                                            <span class="dc-sub2 truncate" x-text="userSub(user)"></span>
-                                        </td>
-                                        <td><span class="dc-tag" :data-tone="userTone(user)" x-text="t.users.status[user.status]"></span></td>
-                                        <td class="text-gray-600 dark:text-gray-300" x-text="language(user.language)"></td>
-                                        <td class="tabular-nums text-gray-600 dark:text-gray-300">
-                                            <span x-text="user.requested_at ? time(user.requested_at) : '—'"></span>
-                                            <span x-show="user.decided_at" class="dc-sub2" x-text="t.users.decided.replace(':time', time(user.decided_at))"></span>
+                                            <span class="dc-main flex max-w-[260px] items-center gap-1.5">
+                                                <span class="truncate" x-text="userName(user)"></span>
+                                                <span x-show="user.is_admin" class="dc-tag shrink-0" data-tone="run" x-text="t.users.admin"></span>
+                                            </span>
+                                            <span class="dc-sub2 truncate" x-text="userSub(user) + ' · ' + language(user.language)"></span>
+                                            <span x-show="user.note" class="dc-sub2 max-w-[260px] truncate text-gray-700 dark:text-gray-200" :title="user.note" x-text="'📝 ' + user.note"></span>
                                         </td>
                                         <td>
-                                            <template x-if="noticeLine(user)">
-                                                <span class="flex items-center gap-1.5">
+                                            <span class="dc-tag" :data-tone="userTone(user)" x-text="t.users.status[user.status]"></span>
+                                            <span class="dc-sub2 tabular-nums" x-text="user.decided_at ? t.users.decided.replace(':time', time(user.decided_at)) : (user.requested_at ? time(user.requested_at) : '')"></span>
+                                            {{-- A request waiting: whether the admin heard of it --}}
+                                            <template x-if="user.status === 'pending' && noticeLine(user)">
+                                                <span class="mt-1 flex items-center gap-1.5">
                                                     <span class="dc-tag" :data-tone="noticeLine(user).tone" :title="noticeLine(user).title || ''" x-text="noticeLine(user).text"></span>
-                                                    <button x-show="user.notify_error && user.status === 'pending'" type="button" class="text-[12px] font-medium text-brand-600 hover:underline dark:text-brand-400" x-on:click="renotify(user)" :disabled="busy">{{ __('driver_check.sender_bot.users.renotify') }}</button>
+                                                    <button x-show="user.notify_error" type="button" class="text-[12px] font-medium text-brand-600 hover:underline dark:text-brand-400" x-on:click="renotify(user)" :disabled="busy">{{ __('driver_check.sender_bot.users.renotify') }}</button>
                                                 </span>
                                             </template>
-                                            <span x-show="!noticeLine(user)" class="text-gray-400">—</span>
+                                        </td>
+                                        <td class="whitespace-nowrap">
+                                            <a :href="personUrl(@js(route('driver-check.sender-bot.posts')), user)" class="font-medium tabular-nums text-brand-600 hover:underline dark:text-brand-400" :title="t.users.show_posts" x-text="number(user.posts)"></a>
+                                            <span class="text-[12px] tabular-nums text-gray-500" x-text="' · ' + t.users.today.replace(':count', user.today_posts)"></span>
+                                            <span x-show="user.active_posts + user.paused_posts > 0" class="dc-sub2 tabular-nums" x-text="t.users.running.replace(':active', user.active_posts).replace(':paused', user.paused_posts)"></span>
+                                            <span x-show="user.last_post_at" class="dc-sub2 tabular-nums" x-text="user.last_post_at ? '⏱ ' + time(user.last_post_at) : ''"></span>
+                                            <span x-show="user.limit_active || user.limit_per_day" class="dc-sub2 tabular-nums font-medium text-gray-700 dark:text-gray-200" x-text="'⚙️ ' + limitsLine(user)"></span>
                                         </td>
                                         <td class="dc-num">
-                                            <a :href="personUrl(@js(route('driver-check.sender-bot.posts')), user)" class="font-medium text-brand-600 hover:underline dark:text-brand-400" :title="t.users.show_posts" x-text="number(user.posts)"></a>
-                                            <span x-show="user.active_posts > 0" class="dc-sub2" x-text="t.users.active_posts.replace(':count', user.active_posts)"></span>
-                                            <a :href="personUrl(@js(route('driver-check.sender-bot.history')), user)" class="dc-sub2 text-gray-500 hover:underline" x-text="t.users.show_history"></a>
+                                            <span x-text="number(user.copies)"></span>
+                                            <span x-show="user.copies_today > 0" class="dc-sub2" x-text="t.users.today.replace(':count', number(user.copies_today))"></span>
                                         </td>
+                                        <td class="dc-num" x-text="user.leads ? number(user.leads) : '—'"></td>
+                                        <td class="whitespace-nowrap tabular-nums text-gray-600 dark:text-gray-300" x-text="user.last_seen_at ? time(user.last_seen_at) : t.users.never"></td>
                                         <td class="dc-acts">
                                             <div class="flex justify-end gap-1.5">
                                                 <template x-if="user.status === 'pending' || user.status === 'rejected' || user.status === 'new'">
                                                     <x-driver-check.button size="sm" variant="primary" icon="check" x-on:click="decide(user, 'approve')" ::disabled="busy">{{ __('driver_check.sender_bot.users.approve') }}</x-driver-check.button>
                                                 </template>
                                                 <template x-if="user.status === 'pending' || user.status === 'new'">
-                                                    <x-driver-check.button size="sm" icon="x-circle" x-on:click="decide(user, 'reject')" ::disabled="busy">{{ __('driver_check.sender_bot.users.reject') }}</x-driver-check.button>
+                                                    <x-driver-check.button size="icon" x-on:click="decide(user, 'reject')" ::disabled="busy" :title="__('driver_check.sender_bot.users.reject')" :aria-label="__('driver_check.sender_bot.users.reject')"><x-driver-check.icon name="x-circle" class="h-4 w-4" /></x-driver-check.button>
                                                 </template>
-                                                <template x-if="user.status === 'approved'">
-                                                    <x-driver-check.button size="sm" variant="ghost" icon="lock" x-on:click="decide(user, 'block')" ::disabled="busy">{{ __('driver_check.sender_bot.users.block') }}</x-driver-check.button>
-                                                </template>
-                                                <template x-if="user.status === 'blocked'">
-                                                    <x-driver-check.button size="sm" icon="check" x-on:click="decide(user, 'unblock')" ::disabled="busy">{{ __('driver_check.sender_bot.users.unblock') }}</x-driver-check.button>
-                                                </template>
+                                                <x-driver-check.button size="icon" variant="ghost" x-on:click="toggleManage(user)" ::title="t.users.manage" ::aria-label="t.users.manage">
+                                                    <x-driver-check.icon name="chevron-down" class="h-4 w-4 transition" ::class="manage === user.id && 'rotate-180'" />
+                                                </x-driver-check.button>
                                             </div>
                                         </td>
                                     </tr>
-                                </template>
-                            </tbody>
+
+                                    {{-- Managing one person: note, own limits, a message, stop all, block --}}
+                                    <tr x-show="manage === user.id" x-cloak>
+                                        <td colspan="7" class="!whitespace-normal bg-gray-50/70 dark:bg-white/[0.02]">
+                                            <div class="grid gap-5 py-2 lg:grid-cols-3">
+                                                <form class="flex flex-col gap-3" x-on:submit.prevent="saveUser(user)">
+                                                    <x-driver-check.field :label="__('driver_check.sender_bot.users.note')" :hint="__('driver_check.sender_bot.users.note_hint')">
+                                                        <x-driver-check.input maxlength="255" autocomplete="off" x-model="draft.note" />
+                                                    </x-driver-check.field>
+                                                    <div>
+                                                        <p class="text-[12.5px] font-medium text-gray-800 dark:text-gray-100">{{ __('driver_check.sender_bot.users.limits') }}</p>
+                                                        <p class="mb-2 text-[12px] text-gray-500" x-text="limitsHint()"></p>
+                                                        <div class="grid grid-cols-2 gap-3">
+                                                            <x-driver-check.field :label="__('driver_check.sender_bot.users.limit_active')">
+                                                                <x-driver-check.input type="number" min="1" ::max="data.max.active" x-model="draft.limit_active" />
+                                                            </x-driver-check.field>
+                                                            <x-driver-check.field :label="__('driver_check.sender_bot.users.limit_per_day')">
+                                                                <x-driver-check.input type="number" min="1" ::max="data.max.per_day" x-model="draft.limit_per_day" />
+                                                            </x-driver-check.field>
+                                                        </div>
+                                                    </div>
+                                                    <div>
+                                                        <x-driver-check.button type="submit" size="sm" variant="primary" ::disabled="busy">{{ __('driver_check.sender_bot.users.save') }}</x-driver-check.button>
+                                                    </div>
+                                                </form>
+
+                                                <form class="flex flex-col gap-3" x-on:submit.prevent="messageUser(user)">
+                                                    <p class="text-[12.5px] font-medium text-gray-800 dark:text-gray-100">{{ __('driver_check.sender_bot.users.message') }}</p>
+                                                    <textarea
+                                                        x-model="draft.text"
+                                                        rows="4"
+                                                        maxlength="3500"
+                                                        class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-[13px] text-gray-900 outline-none focus:border-brand-500 focus:ring-[3px] focus:ring-brand-500/15 dark:border-gray-700 dark:bg-gray-950 dark:text-white"
+                                                        placeholder="{{ __('driver_check.sender_bot.users.message_placeholder') }}"
+                                                    ></textarea>
+                                                    <div>
+                                                        <x-driver-check.button type="submit" size="sm" icon="send" ::disabled="busy || !bot.connected || draft.text.trim() === ''">{{ __('driver_check.sender_bot.users.send') }}</x-driver-check.button>
+                                                    </div>
+                                                </form>
+
+                                                <div class="flex flex-col items-start gap-2.5 text-[12.5px]">
+                                                    <a :href="personUrl(@js(route('driver-check.sender-bot.posts')), user)" class="font-medium text-brand-600 hover:underline dark:text-brand-400" x-text="t.users.show_posts + ' →'"></a>
+                                                    <a :href="personUrl(@js(route('driver-check.sender-bot.history')), user)" class="font-medium text-brand-600 hover:underline dark:text-brand-400" x-text="t.users.show_history + ' →'"></a>
+                                                    <template x-if="user.username">
+                                                        <a :href="'https://t.me/' + user.username" target="_blank" rel="noopener" class="font-medium text-brand-600 hover:underline dark:text-brand-400" x-text="'@' + user.username + ' ↗'"></a>
+                                                    </template>
+                                                    <div class="mt-1 flex flex-wrap gap-2">
+                                                        <x-driver-check.button x-show="user.active_posts + user.paused_posts > 0" size="sm" variant="danger" icon="stop" x-on:click="stopUser(user)" ::disabled="busy">{{ __('driver_check.sender_bot.users.stop_all') }}</x-driver-check.button>
+                                                        <template x-if="user.status === 'approved' && !user.is_admin">
+                                                            <x-driver-check.button size="sm" variant="ghost" icon="lock" x-on:click="decide(user, 'block')" ::disabled="busy">{{ __('driver_check.sender_bot.users.block') }}</x-driver-check.button>
+                                                        </template>
+                                                        <template x-if="user.status === 'blocked'">
+                                                            <x-driver-check.button size="sm" icon="check" x-on:click="decide(user, 'unblock')" ::disabled="busy">{{ __('driver_check.sender_bot.users.unblock') }}</x-driver-check.button>
+                                                        </template>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </template>
                         </x-driver-check.table>
                     </div>
                 </x-driver-check.block>
@@ -179,6 +456,23 @@
 
                 @if ($part === 'posts')
                 {{-- ===================== Posts ===================== --}}
+                <div class="dc-toolbar">
+                    <div class="dc-toolbar__grow">
+                        <x-driver-check.search model="search" :placeholder="__('driver_check.sender_bot.posts.search')" />
+                    </div>
+                    <div class="dc-toolbar__end">
+                        <button
+                            type="button"
+                            class="rounded-full border px-3.5 py-1.5 text-[12.5px] font-medium transition"
+                            :class="todayOnly
+                                ? 'border-brand-500 bg-brand-500 text-white'
+                                : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 dark:border-gray-800 dark:bg-white/[0.03] dark:text-gray-200'"
+                            :aria-pressed="todayOnly"
+                            x-on:click="toggleToday()"
+                        >{{ __('driver_check.sender_bot.posts.today') }}</button>
+                    </div>
+                </div>
+
                 <x-driver-check.block :title="__('driver_check.sender_bot.posts.title')" count="number(rows.length)">
                     <div x-show="!rowsLoaded" class="dc-block__wait">
                         <div class="dc-skeleton h-3 w-3/4 rounded bg-gray-100 dark:bg-white/[0.06]"></div>

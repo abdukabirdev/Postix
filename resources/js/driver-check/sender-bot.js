@@ -5,10 +5,11 @@
 |
 | Our people press Start in the bot, choose a language and ask the admin;
 | once let in they send a message, say how many times and how often, and
-| the bot posts it into the groups the admin turned on. One component for
-| the six pages (requests, posts, leads, history, groups, settings): each
-| loads what its part shows, plus the bot itself for the header. The posts
-| and the history may be of one person (?user=ID in the address).
+| the bot posts it into every group the admin turned on. One component for
+| the seven pages (overview, users, posts, leads, history, groups,
+| settings): each loads what its part shows, plus the bot itself for the
+| header. The posts and the history may be of one person (?user=ID in the
+| address); the users and the posts are searched as you type.
 |
 | Also the badge of the left menu: the requests waiting, asked now and
 | then; a new one lights it and says so in a toast.
@@ -33,6 +34,7 @@ const EVENT_TONES = {
     rejected: 'bad', blocked: 'bad', post_failed: 'bad', lead_not_found: 'bad', group_left: 'bad',
     requested: 'warn', post_paused: 'warn', lead_asked: 'warn',
     post_created: 'run', post_now: 'run', round: 'run',
+    admin_message: 'run', broadcast: 'run', user_stopped_all: 'warn', user_updated: undefined,
 };
 
 const FIRST_FILTER = { requests: 'pending' };
@@ -56,6 +58,18 @@ export function senderBotPage(config) {
         filter: FIRST_FILTER[config.part] ?? 'all',
         busy: false,
         timer: null,
+
+        /* The overview's numbers (GET stats). */
+        stats: null,
+
+        /* The users and posts lists: the search box, "today only". */
+        search: '',
+        todayOnly: false,
+
+        /* The user row opened for managing, and what is typed in it. */
+        manage: null,
+        draft: { note: '', limit_active: '', limit_per_day: '', text: '' },
+        broadcastText: '',
 
         /* One person's posts / history: ?user=ID in the address. */
         person: new URLSearchParams(window.location.search).get('user'),
@@ -102,12 +116,17 @@ export function senderBotPage(config) {
             }
 
             try {
-                const [data, rows] = await Promise.all([
+                const [data, rows, stats] = await Promise.all([
                     requestJson(this.endpoints.show),
                     this.loadRows(),
+                    this.part === 'overview' ? requestJson(this.endpoints.stats) : Promise.resolve(null),
                 ]);
 
                 this.data = data;
+
+                if (stats !== null) {
+                    this.stats = stats;
+                }
 
                 /* The history keeps what "Show more" added while the first page is unchanged. */
                 if (rows !== null && !(quiet && this.part === 'history' && this.rows.length > rows.length)) {
@@ -157,6 +176,14 @@ export function senderBotPage(config) {
 
             if (this.person && (this.part === 'posts' || this.part === 'history')) {
                 query.set('user', this.person);
+            }
+
+            if (this.search.trim() !== '' && (this.part === 'requests' || this.part === 'posts')) {
+                query.set('q', this.search.trim());
+            }
+
+            if (this.todayOnly && this.part === 'posts') {
+                query.set('today', '1');
             }
 
             if (before) {
@@ -213,6 +240,22 @@ export function senderBotPage(config) {
                 channel_text: o.channel_text ?? '',
             };
             this.formFilled = true;
+        },
+
+        /* The search box (x-driver-check.search): as you type, and the cross. */
+        applyFilters() {
+            this.rowsLoaded = false;
+            this.load();
+        },
+
+        clearSearch() {
+            this.search = '';
+            this.applyFilters();
+        },
+
+        toggleToday() {
+            this.todayOnly = !this.todayOnly;
+            this.applyFilters();
         },
 
         setFilter(value) {
@@ -348,7 +391,7 @@ export function senderBotPage(config) {
 
         /* The history filter chips. */
         historyFilters() {
-            return ['all', 'requests', 'posts', 'drivers', 'groups'].map((value) => ({ value, label: t.history.filters[value] }));
+            return ['all', 'requests', 'posts', 'drivers', 'groups', 'admin'].map((value) => ({ value, label: t.history.filters[value] }));
         },
 
         personTitle() {
@@ -634,6 +677,106 @@ export function senderBotPage(config) {
             if (window.confirm(t.confirm.stop.replace(':id', post.id))) {
                 this.act(this.url('postStop', post.id));
             }
+        },
+
+        /* ---------- The users: one opened for managing ---------- */
+
+        toggleManage(user) {
+            if (this.manage === user.id) {
+                this.manage = null;
+
+                return;
+            }
+
+            this.manage = user.id;
+            this.draft = {
+                note: user.note ?? '',
+                limit_active: user.limit_active ?? '',
+                limit_per_day: user.limit_per_day ?? '',
+                text: '',
+            };
+        },
+
+        limitsLine(user) {
+            const own = user.limit_active || user.limit_per_day;
+            const line = t.users.limits_line.replace(':active', user.limits.max_active).replace(':day', user.limits.per_day);
+
+            return own ? `${line} · ${t.users.limits_own}` : line;
+        },
+
+        limitsHint() {
+            const l = this.extra?.limits ?? this.data?.limits ?? {};
+
+            return t.users.limits_hint.replace(':active', l.max_active ?? '—').replace(':day', l.per_day ?? '—');
+        },
+
+        saveUser(user) {
+            const number = (value) => (String(value ?? '').trim() === '' ? null : Number(value));
+
+            this.act(this.url('usersUpdate', user.id), 'PATCH', {
+                note: String(this.draft.note || '').trim() || null,
+                limit_active: number(this.draft.limit_active),
+                limit_per_day: number(this.draft.limit_per_day),
+            });
+        },
+
+        stopUser(user) {
+            if (window.confirm(t.confirm.stop_user.replace(':name', this.userName(user)))) {
+                this.act(this.url('usersStop', user.id));
+            }
+        },
+
+        async messageUser(user) {
+            const text = String(this.draft.text || '').trim();
+
+            if (text !== '' && await this.act(this.url('usersMessage', user.id), 'POST', { text })) {
+                this.draft.text = '';
+            }
+        },
+
+        async broadcast() {
+            const text = this.broadcastText.trim();
+
+            if (text === '' || !window.confirm(t.confirm.broadcast.replace(':count', this.counts.approved ?? 0))) {
+                return;
+            }
+
+            if (await this.act(this.endpoints.usersBroadcast, 'POST', { text })) {
+                this.broadcastText = '';
+            }
+        },
+
+        /* ---------- The overview ---------- */
+
+        /* "01.12 вт" from "2026-12-01". */
+        dayLabel(day) {
+            const weekday = t.overview.weekdays?.[new Date(`${day}T12:00:00`).getDay()] ?? '';
+
+            return `${day.slice(8, 10)}.${day.slice(5, 7)} ${weekday}`;
+        },
+
+        /* The widest value of a column, for the bars. */
+        most(rows, key) {
+            return Math.max(1, ...(rows ?? []).map((row) => Number(row[key]) || 0));
+        },
+
+        bar(value, max) {
+            return `${Math.round(((Number(value) || 0) / Math.max(1, max)) * 100)}%`;
+        },
+
+        /* "вчера: 12" under a reading of today. */
+        then(key) {
+            const p = this.stats?.periods ?? {};
+
+            return `${t.overview.yesterday.replace(':n', this.number(p.yesterday?.[key] ?? 0))} · ${t.overview.week.replace(':n', this.number(p.week?.[key] ?? 0))}`;
+        },
+
+        groupHealth(group) {
+            if (!group.is_active) {
+                return { tone: undefined, text: t.overview.groups.off };
+            }
+
+            return group.trouble ? { tone: 'bad', text: t.overview.groups.trouble } : { tone: 'ok', text: t.overview.groups.ok };
         },
 
         copyLink() {

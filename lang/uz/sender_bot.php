@@ -72,6 +72,8 @@ return [
     'now_alert' => '⚡️ Bir necha soniyada yuboraman.',
     'now_quiet' => '🌙 Hozir sokin soatlar: :time da yuboraman.',
     'stopped' => '⏹ #:id xabar to‘xtatildi.',
+    'admin_says' => '✉️ Administratordan xabar:',
+    'all_stopped_by_admin' => "⏹ Administrator barcha xabarlaringizni to‘xtatdi (:count).",
     'stopped_by_admin' => '⏹ Administrator #:id xabarni to‘xtatdi.',
     'paused_by_admin' => '⏸ Administrator #:id xabarni pauzaga qo‘ydi.',
     'resumed_by_admin' => '▶️ Administrator #:id xabarni davom ettirdi.',

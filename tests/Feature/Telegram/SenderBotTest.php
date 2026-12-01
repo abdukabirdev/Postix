@@ -13,9 +13,13 @@ use App\Models\Telegram\TelegramSenderBotGroup;
 use App\Models\Telegram\TelegramSenderBotLead;
 use App\Models\Telegram\TelegramSenderBotPost;
 use App\Models\Telegram\TelegramSenderBotSend;
+use App\Models\Role;
 use App\Models\Telegram\TelegramSenderBotUser;
+use App\Models\User;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 /**
@@ -43,6 +47,7 @@ final class SenderBotTest extends TestCase
         (include database_path('migrations/2026_10_05_100000_create_telegram_settings_table.php'))->up();
         (include database_path('migrations/2026_11_17_100000_create_telegram_sender_bot_tables.php'))->up();
         (include database_path('migrations/2026_11_17_200000_extend_telegram_sender_bot_tables.php'))->up();
+        (include database_path('migrations/2026_12_01_100000_add_control_to_telegram_sender_bot_users_table.php'))->up();
 
         /* No 3-second wait between two copies into one group here. */
         config(['services.telegram.sender_bot_group_gap' => 0]);
@@ -707,6 +712,157 @@ final class SenderBotTest extends TestCase
 
         $this->assertSame($post->id, TelegramSenderBotLead::query()->sole()->sender_bot_post_id);
         $this->assertSame('Нужны водители', SenderBotWatermark::strip($copy));
+    }
+
+    public function test_the_overview_counts_today_the_days_the_top_and_the_queue(): void
+    {
+        $this->signIn();
+        $group = $this->group(-1001, true);
+        $this->group(-1002, true);
+        $person = $this->approved();
+        $done = $this->makePost($person, times: 1);
+        $this->app->make(SenderBotDelivery::class)->dispatch($this->api, fn () => null);
+        $late = $this->makePost($person, times: 4, interval: 25);
+        $late->forceFill(['next_at' => now()->subMinutes(5)])->save();
+        TelegramSenderBotLead::query()->create(['sender_bot_post_id' => $done->id, 'sender_bot_user_id' => $person->id, 'driver_telegram_id' => 1, 'status' => TelegramSenderBotLead::STATUS_LINK]);
+        TelegramSenderBotSend::query()->create(['sender_bot_post_id' => $done->id, 'sender_bot_group_id' => $group->id, 'round' => 1, 'error' => 'chat not found']);
+        $group->forceFill(['last_error' => 'chat not found'])->save();
+
+        $stats = $this->getJson('/api/telegram/sender-bot/stats')->assertOk()->json();
+
+        $today = $stats['periods']['today'];
+        $this->assertSame(2, $today['posts']);
+        $this->assertSame(1, $today['posters']);
+        $this->assertSame(2, $today['copies']);
+        $this->assertSame(1, $today['failed']);
+        $this->assertSame(1, $today['leads']);
+        $this->assertSame(0, $stats['periods']['yesterday']['posts']);
+
+        $this->assertCount(14, $stats['days']);
+        $this->assertSame(now()->toDateString(), $stats['days'][0]['day']);
+        $this->assertSame(2, $stats['days'][0]['copies']);
+        $this->assertSame(2, array_sum(array_column($stats['hours'], 'copies')));
+
+        $this->assertSame($person->id, $stats['top'][0]['id']);
+        $this->assertSame(2, $stats['top'][0]['copies']);
+
+        $this->assertSame(1, $stats['queue']['active']);
+        $this->assertSame(1, $stats['queue']['late']);
+        $this->assertSame(2, $stats['queue']['groups']);
+        /* Late: one round now, then at 25 and 50 minutes - three rounds into two groups. */
+        $this->assertSame(3, $stats['queue']['rounds_next_hour']);
+        $this->assertSame(6, $stats['queue']['copies_next_hour']);
+
+        $first = $stats['groups'][0];
+        $this->assertSame($group->id, $first['id']);
+        $this->assertTrue($first['trouble']);
+    }
+
+    public function test_the_users_are_found_and_carry_what_they_did(): void
+    {
+        $this->signIn();
+        $this->group(-1001, true);
+        $person = $this->approved();
+        $person->forceFill(['username' => 'ali_uz', 'note' => 'EGS Logistics'])->save();
+        TelegramSenderBotUser::query()->create(['telegram_user_id' => 7002, 'first_name' => 'Vali', 'status' => TelegramSenderBotUser::STATUS_PENDING]);
+        $this->makePost($person, times: 1);
+        $this->app->make(SenderBotDelivery::class)->dispatch($this->api, fn () => null);
+
+        $all = $this->getJson('/api/telegram/sender-bot/users')->assertOk()->json('users');
+        $this->assertCount(2, $all);
+
+        $found = $this->getJson('/api/telegram/sender-bot/users?q=' . urlencode('egs log'))->assertOk()->json('users');
+        $this->assertCount(1, $found);
+        $this->assertSame($person->id, $found[0]['id']);
+        $this->assertSame(1, $found[0]['posts']);
+        $this->assertSame(1, $found[0]['today_posts']);
+        $this->assertSame(1, $found[0]['copies']);
+        $this->assertSame(1, $found[0]['copies_today']);
+        $this->assertSame(['max_active' => 3, 'per_day' => 10], $found[0]['limits']);
+
+        $this->assertCount(1, $this->getJson('/api/telegram/sender-bot/users?q=@ali_uz')->json('users'));
+        $this->assertCount(1, $this->getJson('/api/telegram/sender-bot/posts?q=' . urlencode('водители') . '&today=1')->json('posts'));
+        $this->assertCount(0, $this->getJson('/api/telegram/sender-bot/posts?q=' . urlencode('нет такого'))->json('posts'));
+    }
+
+    public function test_a_persons_own_limits_hold_them_instead_of_the_common_ones(): void
+    {
+        $this->signIn();
+        $this->group(-1001, true);
+        $person = $this->approved();
+
+        $this->patchJson('/api/telegram/sender-bot/users/' . $person->id, ['note' => '  Ташкент  ', 'limit_active' => 1, 'limit_per_day' => null])->assertOk();
+
+        $person->refresh();
+        $this->assertSame('Ташкент', $person->note);
+        $this->assertSame(1, $person->limit_active);
+        $this->assertNull($person->limit_per_day);
+        $this->assertSame(1, TelegramSenderBotEvent::query()->where('type', 'user_updated')->count());
+
+        $this->makePost($person);
+        $this->app->make(SenderBotDialog::class)->message($this->api, $this->message('✉️ Отправить сообщение'));
+
+        $this->assertStringContainsString('уже 1 идущих', $this->last('sendMessage')['text']);
+    }
+
+    public function test_the_admin_stops_all_posts_of_a_person_and_writes_to_one_or_to_all(): void
+    {
+        $this->signIn();
+        $person = $this->approved();
+        $one = $this->makePost($person);
+        $two = $this->makePost($person);
+        $two->forceFill(['status' => TelegramSenderBotPost::STATUS_PAUSED])->save();
+
+        $this->postJson('/api/telegram/sender-bot/users/' . $person->id . '/stop')->assertOk();
+
+        $this->assertSame(TelegramSenderBotPost::STATUS_STOPPED, $one->fresh()->status);
+        $this->assertSame(TelegramSenderBotPost::STATUS_STOPPED, $two->fresh()->status);
+        $this->assertStringContainsString('остановил все ваши рассылки (2)', $this->last('sendMessage')['text']);
+        $this->postJson('/api/telegram/sender-bot/users/' . $person->id . '/stop')->assertStatus(422);
+
+        $this->sent = [];
+        $this->postJson('/api/telegram/sender-bot/users/' . $person->id . '/message', ['text' => 'Завтра перерыв'])->assertOk();
+        $this->assertSame(self::PERSON, $this->last('sendMessage')['chat_id']);
+        $this->assertStringContainsString("Сообщение от администратора:\n\nЗавтра перерыв", $this->last('sendMessage')['text']);
+
+        TelegramSenderBotUser::query()->create(['telegram_user_id' => 7002, 'first_name' => 'Vali', 'language' => 'uz', 'status' => TelegramSenderBotUser::STATUS_APPROVED]);
+        TelegramSenderBotUser::query()->create(['telegram_user_id' => 7003, 'first_name' => 'Gani', 'status' => TelegramSenderBotUser::STATUS_PENDING]);
+        $this->answers['sendMessage'] = fn (array $p) => $p['chat_id'] === 7002 ? ['ok' => false, 'error_code' => 403, 'description' => 'Forbidden: bot was blocked by the user'] : null;
+        $this->sent = [];
+
+        $answer = $this->postJson('/api/telegram/sender-bot/users/broadcast', ['text' => 'Новые группы'])->assertOk()->json();
+
+        $this->assertSame([self::PERSON, 7002], collect($this->sent)->where('method', 'sendMessage')->pluck('params.chat_id')->all());
+        $this->assertCount(1, $answer['failed']);
+        $this->assertSame(['sent' => 1, 'failed' => 1], array_intersect_key(TelegramSenderBotEvent::query()->where('type', 'broadcast')->sole()->data, ['sent' => 1, 'failed' => 1]));
+    }
+
+    /** The panel's API wants a signed-in driver-check user. */
+    private function signIn(): void
+    {
+        foreach (['users', 'roles'] as $table) {
+            Schema::dropIfExists($table);
+        }
+
+        Schema::create('roles', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name');
+            $table->timestamps();
+        });
+
+        Schema::create('users', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name')->nullable();
+            $table->string('email')->nullable();
+            $table->string('password')->nullable();
+            $table->unsignedBigInteger('role_id')->nullable();
+            $table->rememberToken();
+            $table->softDeletes();
+            $table->timestamps();
+        });
+
+        $role = Role::query()->create(['name' => 'driverCheck']);
+        $this->actingAs(User::query()->create(['name' => 'Checker', 'role_id' => $role->id]));
     }
 
     /** What went into the groups (negative chat ids), copied or sent anew. */

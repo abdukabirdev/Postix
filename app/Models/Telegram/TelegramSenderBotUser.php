@@ -37,6 +37,9 @@ class TelegramSenderBotUser extends Model
         'first_name',
         'last_name',
         'language',
+        'note',
+        'limit_active',
+        'limit_per_day',
         'status',
         'step',
         'draft',
@@ -52,6 +55,8 @@ class TelegramSenderBotUser extends Model
     {
         return [
             'telegram_user_id' => 'integer',
+            'limit_active' => 'integer',
+            'limit_per_day' => 'integer',
             'draft' => 'array',
             'requested_at' => 'datetime',
             'decided_at' => 'datetime',
