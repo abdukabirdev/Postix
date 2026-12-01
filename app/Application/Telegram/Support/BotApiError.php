@@ -16,6 +16,8 @@ final class BotApiError extends RuntimeException
         int $code,
         public readonly bool $transient = false,
         public readonly int $retryAfter = 0,
+        /** "group chat was upgraded to a supergroup chat": the new id to write to. */
+        public readonly ?int $migrateTo = null,
     ) {
         parent::__construct($message, $code);
     }

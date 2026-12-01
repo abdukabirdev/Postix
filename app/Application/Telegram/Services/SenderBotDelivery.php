@@ -35,11 +35,32 @@ final class SenderBotDelivery
     /** Between two groups, microseconds: well under Telegram's 30 a second. */
     private const PAUSE = 120000;
 
+    /**
+     * Between two copies into the same group, seconds: Telegram lets a bot
+     * write 20 messages a minute into one group. With many people posting
+     * at once and few groups, the copies would hit that wall (429).
+     */
+    private const GROUP_GAP = 3.1;
+
     /** The longest Telegram may ask us to wait before one copy is tried again, seconds. */
-    private const MAX_RETRY_AFTER = 30;
+    private const MAX_RETRY_AFTER = 60;
+
+    /** Tries of one copy while Telegram says "wait" (429). */
+    private const TRIES = 3;
 
     /** What Telegram says when the person's message itself cannot be copied. */
     private const NOT_COPYABLE = '/can.?t be copied|to copy not found|message not found|MESSAGE_ID_INVALID|protected/i';
+
+    /**
+     * What Telegram says about the group, not the message: sending the
+     * plain copy after it would only fail the same way.
+     */
+    private const GROUP_REFUSES = '/chat not found|kicked|not a member|not enough rights|have no rights|CHAT_WRITE_FORBIDDEN|CHAT_RESTRICTED|need administrator|rights to send|TOPIC_CLOSED|bot was blocked|deactivated|upgraded to a supergroup/i';
+
+    /** When this process last wrote into each group (chat id => microtime). */
+    private array $lastAt = [];
+
+    private float $groupGap;
 
     public function __construct(
         private readonly SenderBotDialog $dialog,
@@ -47,7 +68,9 @@ final class SenderBotDelivery
         private readonly SenderBotPosts $posts,
         private readonly SenderBotCards $cards,
         private readonly SenderBotWatermark $watermark,
-    ) {}
+    ) {
+        $this->groupGap = (float) config('services.telegram.sender_bot_group_gap', self::GROUP_GAP);
+    }
 
     /**
      * Seconds until the nearest round, at most $cap (no post: $cap).
@@ -261,36 +284,18 @@ final class SenderBotDelivery
      */
     private function copy(BotApi $api, TelegramSenderBotPost $post, TelegramSenderBotGroup $group, int $round): ?string
     {
-        $button = $this->watermark->markup($post);
-        $marked = $this->watermark->payload($post);
-        $messageId = null;
-        $error = null;
+        $this->waitForGroup($group->chat_id);
 
-        if ($marked !== null) {
-            [$messageId, $error] = $this->attempt(fn () => self::sendPayload($api, $group->chat_id, $marked, $button));
+        [$messageId, $error] = $this->send($api, $post, $group);
 
-            /* Telegram did not take the watermark (the mention, a link...): the plain copy below. */
-            if ($error !== null && $error->getCode() === 400) {
-                Log::info('Sender bot: a copy with the watermark was refused, sent plain', ['post' => $post->id, 'error' => $error->getMessage()]);
-                $button = $this->watermark->contactButton($post);
-                $marked = null;
-            }
+        /* The group became a supergroup: its new id, and the copy once more. */
+        if ($error?->migrateTo !== null) {
+            Log::info('Sender bot: a group became a supergroup', ['group' => $group->id, 'from' => $group->chat_id, 'to' => $error->migrateTo]);
+            $group->forceFill(['chat_id' => $error->migrateTo, 'type' => 'supergroup'])->save();
+            [$messageId, $error] = $this->send($api, $post, $group);
         }
 
-        if ($marked === null) {
-            [$messageId, $error] = $this->attempt(fn () => $api->call('copyMessage', array_filter([
-                'chat_id' => $group->chat_id,
-                'from_chat_id' => $post->source_chat_id,
-                'message_id' => $post->source_message_id,
-                'reply_markup' => $button,
-            ], static fn ($v) => $v !== null)));
-
-            /* The person's own message would not copy: sent anew from what was kept of it. */
-            if ($error !== null && is_array($post->payload) && preg_match(self::NOT_COPYABLE, $error->getMessage()) === 1) {
-                [$messageId, $retry] = $this->attempt(fn () => self::sendPayload($api, $group->chat_id, $post->payload, $button));
-                $error = $retry;
-            }
-        }
+        $this->lastAt[$group->chat_id] = microtime(true);
 
         if ($error !== null && ($error->getCode() === 403 || str_contains(mb_strtolower($error->getMessage()), 'chat not found'))) {
             $group->bot_status = str_contains(mb_strtolower($error->getMessage()), 'kicked') ? 'kicked' : 'left';
@@ -314,7 +319,66 @@ final class SenderBotDelivery
     }
 
     /**
-     * One call, tried again once if Telegram asks to wait a little.
+     * Holds the copy until the group's last one is GROUP_GAP old (this
+     * process only: there is never a second one, the command holds a lock).
+     */
+    private function waitForGroup(int $chatId): void
+    {
+        $wait = $this->groupGap - (microtime(true) - ($this->lastAt[$chatId] ?? 0.0));
+
+        if ($wait > 0) {
+            usleep((int) ($wait * 1_000_000));
+        }
+    }
+
+    /**
+     * The copy itself: with the watermark when it is on, else (or when
+     * Telegram refuses the watermarked one for the message's sake) the
+     * person's own message copied.
+     *
+     * @return array{0: int|null, 1: BotApiError|null}
+     */
+    private function send(BotApi $api, TelegramSenderBotPost $post, TelegramSenderBotGroup $group): array
+    {
+        $button = $this->watermark->markup($post);
+        $marked = $this->watermark->payload($post);
+        $messageId = null;
+        $error = null;
+
+        if ($marked !== null) {
+            [$messageId, $error] = $this->attempt(fn () => self::sendPayload($api, $group->chat_id, $marked, $button));
+
+            /*
+             * Telegram did not take the watermark (the mention, a link...):
+             * the plain copy below. Not when it refuses the group itself.
+             */
+            if ($error !== null && $error->getCode() === 400 && preg_match(self::GROUP_REFUSES, $error->getMessage()) !== 1) {
+                Log::info('Sender bot: a copy with the watermark was refused, sent plain', ['post' => $post->id, 'error' => $error->getMessage()]);
+                $button = $this->watermark->contactButton($post);
+                $marked = null;
+            }
+        }
+
+        if ($marked === null) {
+            [$messageId, $error] = $this->attempt(fn () => $api->call('copyMessage', array_filter([
+                'chat_id' => $group->chat_id,
+                'from_chat_id' => $post->source_chat_id,
+                'message_id' => $post->source_message_id,
+                'reply_markup' => $button,
+            ], static fn ($v) => $v !== null)));
+
+            /* The person's own message would not copy: sent anew from what was kept of it. */
+            if ($error !== null && is_array($post->payload) && preg_match(self::NOT_COPYABLE, $error->getMessage()) === 1) {
+                [$messageId, $retry] = $this->attempt(fn () => self::sendPayload($api, $group->chat_id, $post->payload, $button));
+                $error = $retry;
+            }
+        }
+
+        return [$messageId, $error];
+    }
+
+    /**
+     * One call, tried again while Telegram asks to wait a little.
      *
      * @return array{0: int|null, 1: BotApiError|null} the message id, or why not
      */
@@ -324,7 +388,7 @@ final class SenderBotDelivery
             try {
                 return [(int) (((array) $call())['message_id'] ?? 0) ?: null, null];
             } catch (BotApiError $e) {
-                if ($try === 1 && $e->getCode() === 429 && $e->retryAfter <= self::MAX_RETRY_AFTER) {
+                if ($try < self::TRIES && $e->getCode() === 429 && $e->retryAfter <= self::MAX_RETRY_AFTER) {
                     sleep(max(1, $e->retryAfter));
 
                     continue;

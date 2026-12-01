@@ -44,6 +44,9 @@ final class SenderBotTest extends TestCase
         (include database_path('migrations/2026_11_17_100000_create_telegram_sender_bot_tables.php'))->up();
         (include database_path('migrations/2026_11_17_200000_extend_telegram_sender_bot_tables.php'))->up();
 
+        /* No 3-second wait between two copies into one group here. */
+        config(['services.telegram.sender_bot_group_gap' => 0]);
+
         $this->app->make(SenderBotSettings::class)->saveToken(self::TOKEN, ['id' => 900, 'username' => 'our_sender_bot', 'name' => 'Sender']);
         $this->api = new BotApi(self::TOKEN);
         $this->fakeTelegram();
@@ -604,6 +607,58 @@ final class SenderBotTest extends TestCase
         $this->assertSame([-1001], collect($this->sent)->where('method', 'copyMessage')->pluck('params.chat_id')->all());
         $this->assertArrayNotHasKey('reply_markup', $this->last('copyMessage'));
         $this->assertSame(TelegramSenderBotPost::STATUS_DONE, $post->fresh()->status);
+        $this->assertSame(1, TelegramSenderBotSend::query()->whereNull('error')->count());
+    }
+
+    public function test_a_group_that_refuses_the_bot_is_not_tried_again_with_the_plain_copy(): void
+    {
+        $group = $this->group(-1001, true);
+        $this->group(-1002, true);
+        $post = $this->makePost($this->approved(), times: 1);
+        $post->forceFill(['payload' => ['kind' => 'text', 'text' => 'Нужны водители']])->save();
+        $this->answers['sendMessage'] = fn (array $p) => $p['chat_id'] === -1001
+            ? ['ok' => false, 'error_code' => 400, 'description' => 'Bad Request: chat not found']
+            : null;
+
+        $this->app->make(SenderBotDelivery::class)->dispatch($this->api, fn () => null);
+
+        $this->assertSame([], collect($this->sent)->where('method', 'copyMessage')->all());
+        $this->assertSame('left', $group->fresh()->bot_status);
+        $this->assertSame('chat not found', TelegramSenderBotSend::query()->where('sender_bot_group_id', $group->id)->value('error'));
+        $this->assertSame(TelegramSenderBotPost::STATUS_DONE, $post->fresh()->status);
+    }
+
+    public function test_a_group_that_became_a_supergroup_gets_its_new_id_and_the_copy(): void
+    {
+        $group = $this->group(-1001, true);
+        $post = $this->makePost($this->approved(), times: 1);
+        $post->forceFill(['payload' => ['kind' => 'text', 'text' => 'Нужны водители']])->save();
+        $this->answers['sendMessage'] = fn (array $p) => $p['chat_id'] === -1001
+            ? ['ok' => false, 'error_code' => 400, 'description' => 'Bad Request: group chat was upgraded to a supergroup chat', 'parameters' => ['migrate_to_chat_id' => -1009001]]
+            : null;
+
+        $this->app->make(SenderBotDelivery::class)->dispatch($this->api, fn () => null);
+
+        $this->assertSame(-1009001, $group->fresh()->chat_id);
+        $this->assertSame([-1001, -1009001], $this->toGroups());
+        $this->assertSame(1, TelegramSenderBotSend::query()->whereNull('error')->count());
+    }
+
+    public function test_a_copy_telegram_asks_to_wait_for_is_tried_again(): void
+    {
+        $this->group(-1001, true);
+        $post = $this->makePost($this->approved(), times: 1);
+        $post->forceFill(['payload' => ['kind' => 'text', 'text' => 'Нужны водители']])->save();
+        $tries = 0;
+        $this->answers['sendMessage'] = function (array $p) use (&$tries) {
+            return $p['chat_id'] === -1001 && ++$tries < 3
+                ? ['ok' => false, 'error_code' => 429, 'description' => 'Too Many Requests: retry after 1', 'parameters' => ['retry_after' => 1]]
+                : null;
+        };
+
+        $this->app->make(SenderBotDelivery::class)->dispatch($this->api, fn () => null);
+
+        $this->assertSame(3, $tries);
         $this->assertSame(1, TelegramSenderBotSend::query()->whereNull('error')->count());
     }
 

@@ -44,6 +44,7 @@ final class BotApi
             $code,
             $code === 429 || $code >= 500 || $code === 0,
             is_array($json) ? (int) ($json['parameters']['retry_after'] ?? 0) : 0,
+            is_array($json) && isset($json['parameters']['migrate_to_chat_id']) ? (int) $json['parameters']['migrate_to_chat_id'] : null,
         );
     }
 }
