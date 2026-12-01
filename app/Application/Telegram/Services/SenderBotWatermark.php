@@ -13,7 +13,7 @@ use App\Models\Telegram\TelegramSenderBotUser;
  *   <the author's own text>
  *
  *   ➖➖➖➖➖➖➖➖➖➖
- *   👤 E'lon egasi: <the author, a link to their profile>
+ *   👤 E'lon egasi: <the author, a link to their profile>   (AUTHOR_LINE, off now)
  *   <our channel line, a link to the channel>
  *
  * and the coloured buttons: write to the author (green), our channel (blue),
@@ -27,6 +27,12 @@ final class SenderBotWatermark
 {
     /** The line between the author's text and ours; a forward is cut at it. */
     public const LINE = '➖➖➖➖➖➖➖➖➖➖';
+
+    /**
+     * The "👤 E'lon egasi: <author>" line. Off for now (the owner, 12-01);
+     * the green "write to the author" button stays. true brings it back.
+     */
+    private const AUTHOR_LINE = false;
 
     private const LOCALE = 'uz';
 
@@ -69,13 +75,17 @@ final class SenderBotWatermark
 
         $options = $this->settings->options();
 
-        $add(self::LINE . "\n👤 ");
-        $add(__('sender_bot.wm_author', [], self::LOCALE), ['type' => 'bold']);
-        $add(' ');
-        $add($author->name(), $author->username
-            ? ['type' => 'text_link', 'url' => 'https://t.me/' . $author->username]
-            : ['type' => 'text_mention', 'user' => ['id' => (int) $author->telegram_user_id, 'is_bot' => false, 'first_name' => $author->first_name ?: $author->name()]]);
-        $add("\n");
+        $add(self::LINE . "\n");
+
+        if (self::AUTHOR_LINE) {
+            $add('👤 ');
+            $add(__('sender_bot.wm_author', [], self::LOCALE), ['type' => 'bold']);
+            $add(' ');
+            $add($author->name(), $author->username
+                ? ['type' => 'text_link', 'url' => 'https://t.me/' . $author->username]
+                : ['type' => 'text_mention', 'user' => ['id' => (int) $author->telegram_user_id, 'is_bot' => false, 'first_name' => $author->first_name ?: $author->name()]]);
+            $add("\n");
+        }
 
         $line = $options['channel_text'];
         $add($line, ['type' => 'text_link', 'url' => $options['channel_url']]);

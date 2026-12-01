@@ -557,14 +557,12 @@ final class SenderBotTest extends TestCase
 
         $this->assertSame([], collect($this->sent)->where('method', 'copyMessage')->all());
         $sent = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', -1001)['params'];
-        $this->assertStringStartsWith("Нужны водители 🚛\n\n" . SenderBotWatermark::LINE . "\n👤 E'lon egasi: Ali\n", $sent['text']);
-        $this->assertStringEndsWith(SenderBotSettings::DEFAULT_OPTIONS['channel_text'], $sent['text']);
+        $this->assertSame("Нужны водители 🚛\n\n" . SenderBotWatermark::LINE . "\n" . SenderBotSettings::DEFAULT_OPTIONS['channel_text'], $sent['text']);
+        $this->assertStringNotContainsString("E'lon egasi", $sent['text']);
 
         $entities = collect($sent['entities']);
         $this->assertSame(['type' => 'bold', 'offset' => 0, 'length' => 5], $entities->first());
-
-        $author = $entities->firstWhere('url', 'https://t.me/ali_uz');
-        $this->assertSame('Ali', $this->cut($sent['text'], $author['offset'], $author['length']));
+        $this->assertNull($entities->firstWhere('url', 'https://t.me/ali_uz'));
 
         $channel = $entities->firstWhere('url', 'https://t.me/egsgrouplogisticsrequest');
         $this->assertSame(SenderBotSettings::DEFAULT_OPTIONS['channel_text'], $this->cut($sent['text'], $channel['offset'], $channel['length']));
@@ -577,7 +575,7 @@ final class SenderBotTest extends TestCase
         $this->assertSame(1, TelegramSenderBotSend::query()->whereNull('error')->count());
     }
 
-    public function test_an_author_without_a_username_is_mentioned_by_id_and_the_button_opens_the_bot(): void
+    public function test_an_author_without_a_username_gets_a_button_that_opens_the_bot(): void
     {
         $this->group(-1001, true);
         $post = $this->makePost($this->approved(), times: 1);
@@ -588,9 +586,7 @@ final class SenderBotTest extends TestCase
         $sent = $this->last('sendPhoto');
         $this->assertSame(-1001, $sent['chat_id']);
         $this->assertStringStartsWith("Фура на Москву\n\n" . SenderBotWatermark::LINE, $sent['caption']);
-        $mention = collect($sent['caption_entities'])->firstWhere('type', 'text_mention');
-        $this->assertSame(self::PERSON, $mention['user']['id']);
-        $this->assertSame('Ali', $this->cut($sent['caption'], $mention['offset'], $mention['length']));
+        $this->assertNull(collect($sent['caption_entities'])->firstWhere('type', 'text_mention'));
         $this->assertSame('https://t.me/our_sender_bot?start=p' . $post->id, $sent['reply_markup']['inline_keyboard'][0][0]['url']);
     }
 
