@@ -58,6 +58,10 @@ class TelegramSenderBotPost extends Model
         'delete_asked_at',
         'delete_asked_by',
         'copies_deleted_at',
+        'relay_ref',
+        'author_name',
+        'author_phone',
+        'author_url',
     ];
 
     protected function casts(): array
@@ -92,6 +96,15 @@ class TelegramSenderBotPost extends Model
     public function leads(): HasMany
     {
         return $this->hasMany(TelegramSenderBotLead::class, 'sender_bot_post_id');
+    }
+
+    /**
+     * A cargo request taken from the channel (SenderBotRelay): no person of
+     * the bot behind it, the manager named in it is the author.
+     */
+    public function isRelay(): bool
+    {
+        return $this->relay_ref !== null && $this->relay_ref !== '';
     }
 
     public function isOpen(): bool

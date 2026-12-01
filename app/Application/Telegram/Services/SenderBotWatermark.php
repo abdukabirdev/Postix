@@ -52,7 +52,8 @@ final class SenderBotWatermark
         $payload = $post->payload;
         $author = $post->user;
 
-        if (! $this->on() || ! is_array($payload) || ! $author instanceof TelegramSenderBotUser) {
+        /* A request from the channel has no person of the bot: the manager's link is the green button. */
+        if (! $this->on() || ! is_array($payload) || (! $author instanceof TelegramSenderBotUser && ! $post->isRelay())) {
             return null;
         }
 
@@ -77,7 +78,7 @@ final class SenderBotWatermark
 
         $add(self::LINE . "\n");
 
-        if (self::AUTHOR_LINE) {
+        if (self::AUTHOR_LINE && $author instanceof TelegramSenderBotUser) {
             $add('👤 ');
             $add(__('sender_bot.wm_author', [], self::LOCALE), ['type' => 'bold']);
             $add(' ');
@@ -113,6 +114,7 @@ final class SenderBotWatermark
 
         $author = $post->user;
         $authorUrl = match (true) {
+            $post->isRelay() => $post->author_url ?: null,
             $author?->username !== null && $author->username !== '' => 'https://t.me/' . $author->username,
             $bot !== '' => 'https://t.me/' . $bot . '?start=p' . $post->id,
             default => null,
@@ -142,6 +144,13 @@ final class SenderBotWatermark
     public function contactButton(TelegramSenderBotPost $post, ?string $bot = null): ?array
     {
         $bot ??= (string) ($this->settings->current()['bot']['username'] ?? '');
+
+        /* A request from the channel: straight to the manager, when there is a link. */
+        if ($post->isRelay()) {
+            return $post->author_url && $this->settings->options()['contact_button']
+                ? ['inline_keyboard' => [[['text' => __('sender_bot.btn_contact_author', [], 'uz'), 'url' => $post->author_url]]]]
+                : null;
+        }
 
         if ($bot === '' || ! $this->settings->options()['contact_button']) {
             return null;

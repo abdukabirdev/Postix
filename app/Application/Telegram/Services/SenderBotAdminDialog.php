@@ -170,6 +170,7 @@ final class SenderBotAdminDialog
             ->with('user')
             ->select('sender_bot_user_id', DB::raw('COUNT(*) as cnt'))
             ->where('created_at', '>=', $from)
+            ->whereNotNull('sender_bot_user_id')
             ->groupBy('sender_bot_user_id')
             ->orderByDesc('cnt')
             ->limit(5)

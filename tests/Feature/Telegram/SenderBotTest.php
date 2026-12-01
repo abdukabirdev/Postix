@@ -48,6 +48,7 @@ final class SenderBotTest extends TestCase
         (include database_path('migrations/2026_11_17_100000_create_telegram_sender_bot_tables.php'))->up();
         (include database_path('migrations/2026_11_17_200000_extend_telegram_sender_bot_tables.php'))->up();
         (include database_path('migrations/2026_12_01_100000_add_control_to_telegram_sender_bot_users_table.php'))->up();
+        (include database_path('migrations/2026_12_01_120000_add_relay_to_telegram_sender_bot.php'))->up();
 
         /* No 3-second wait between two copies into one group here. */
         config(['services.telegram.sender_bot_group_gap' => 0]);

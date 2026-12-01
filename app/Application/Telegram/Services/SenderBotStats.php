@@ -168,6 +168,7 @@ final class SenderBotStats
     {
         $posts = TelegramSenderBotPost::query()
             ->where('created_at', '>=', $from)
+            ->whereNotNull('sender_bot_user_id')
             ->select('sender_bot_user_id', DB::raw('COUNT(*) as posts'))
             ->groupBy('sender_bot_user_id')
             ->orderByDesc('posts')

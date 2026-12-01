@@ -359,6 +359,11 @@ final class SenderBotDelivery
             }
         }
 
+        /* A request from the channel: the bot is not in the channel, it can only send the kept text. */
+        if ($marked === null && $post->isRelay() && is_array($post->payload)) {
+            return $this->attempt(fn () => self::sendPayload($api, $group->chat_id, $post->payload, $button));
+        }
+
         if ($marked === null) {
             [$messageId, $error] = $this->attempt(fn () => $api->call('copyMessage', array_filter([
                 'chat_id' => $group->chat_id,

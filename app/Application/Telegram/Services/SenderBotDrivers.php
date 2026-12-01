@@ -95,6 +95,13 @@ final class SenderBotDrivers
             'sender_bot_user_id' => $post?->sender_bot_user_id,
         ]);
 
+        /* A request from the channel: the manager named in it, by the link or the phone. */
+        if ($post !== null && $post->isRelay()) {
+            $this->giveRelay($api, $lead, $post, $locale);
+
+            return;
+        }
+
         $operator = $post?->user;
 
         if ($post === null || $operator === null || $operator->status === TelegramSenderBotUser::STATUS_BLOCKED) {
@@ -155,6 +162,30 @@ final class SenderBotDrivers
             'preview' => SenderBotCards::e(SenderBotDialog::preview($post, $operator->locale(), 60)),
             'driver' => $this->driverLine($lead),
         ], $operator->locale()));
+    }
+
+    /**
+     * The manager of a request taken from the channel: their name, phone
+     * and, when known, the button to their chat. Nobody of the bot to tell.
+     */
+    private function giveRelay(BotApi $api, TelegramSenderBotLead $lead, TelegramSenderBotPost $post, string $locale): void
+    {
+        $api->call('sendMessage', array_filter([
+            'chat_id' => $lead->driver_telegram_id,
+            'text' => __('sender_bot.driver_relay', [
+                'name' => SenderBotCards::e($post->author_name ?: '—'),
+                'phone' => SenderBotCards::e((string) $post->author_phone),
+                'preview' => SenderBotCards::e(SenderBotDialog::preview($post, $locale, 80)),
+            ], $locale),
+            'parse_mode' => 'HTML',
+            'link_preview_options' => ['is_disabled' => true],
+            'reply_markup' => $post->author_url
+                ? ['inline_keyboard' => [[['text' => __('sender_bot.btn_write_author', [], $locale), 'url' => $post->author_url]]]]
+                : null,
+        ], static fn ($v) => $v !== null));
+
+        $lead->forceFill(['status' => TelegramSenderBotLead::STATUS_LINK])->save();
+        SenderBotHistory::add('lead_link', TelegramSenderBotEvent::ACTOR_USER, null, $post, data: $this->who($lead));
     }
 
     private function askContact(BotApi $api, TelegramSenderBotLead $lead, TelegramSenderBotPost $post, string $locale): void

@@ -137,6 +137,11 @@ return [
     'driver_ask_contact' => "Bu e'lon muallifining lichkasini bera olmayman.\n\n«📱 Kontaktni ulashish» ni bosing — raqamingizni muallifga beraman, u sizga yozadi.",
     'driver_contact_sent' => "✅ Kontaktingizni e'lon muallifiga berdim. Kuting, u sizga yozadi.",
     'driver_cancelled' => 'Mayli, kontaktni bermayman.',
+    'driver_relay' => "✍️ E'lon muallifi: <b>:name</b>
+📞 :phone
+«:preview»
+
+Unga qo‘ng‘iroq qiling yoki yozing.",
     'driver_not_found' => "Bu e'lonni xabarlarimiz orasidan topmadim.\nGuruhdagi bot xabarini to‘liq shu yerga yuboring («Yuborish/Переслать» tugmasi).",
     'driver_own_post' => 'Bu sizning #:id xabaringiz 🙂',
     'operator_lead_link' => "🚚 Haydovchi #:id xabaringiz bo‘yicha lichkangizni oldi «:preview»\n👤 :driver",
