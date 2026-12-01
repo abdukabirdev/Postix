@@ -126,6 +126,12 @@ return [
     'history_line' => '<b>#:id</b> · :status · :time',
     'history_none' => "Hali oldingi xabarlar yo‘q.",
 
+    /* The watermark under every copy in the groups (always in Uzbek: it is for the groups' readers). */
+    'wm_author' => "E'lon egasi:",
+    'wm_btn_author' => "✍️ E'lon egasiga yozish",
+    'wm_btn_channel' => '🚚 Boshqa yuklar',
+    'wm_btn_post' => "📢 E'lon berish",
+
     /* Drivers: whoever forwards a post to reach its author. */
     'btn_contact_author' => "✍️ Muallif bilan bog‘lanish",
     'btn_write_author' => '✍️ Muallifga yozish',

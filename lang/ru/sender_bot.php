@@ -129,6 +129,12 @@ return [
     'history_line' => '<b>#:id</b> · :status · :time',
     'history_none' => "Прошлых рассылок пока нет.",
 
+    /* The watermark under every copy in the groups (the bot sends the Uzbek one: it is for the groups' readers). */
+    'wm_author' => 'Автор объявления:',
+    'wm_btn_author' => '✍️ Написать автору',
+    'wm_btn_channel' => '🚚 Другие грузы',
+    'wm_btn_post' => '📢 Дать объявление',
+
     /* Drivers: whoever forwards a post to reach its author. */
     'btn_contact_author' => '✍️ Связаться с автором',
     'btn_write_author' => '✍️ Написать автору',

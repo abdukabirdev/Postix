@@ -817,7 +817,7 @@
                     </div>
 
                     <form class="flex flex-col gap-3 p-5" x-on:submit.prevent="saveOptions()">
-                        @foreach (['driver_contacts', 'contact_button'] as $option)
+                        @foreach (['driver_contacts', 'contact_button', 'watermark'] as $option)
                             <label class="flex cursor-pointer items-start gap-3 rounded-xl bg-gray-50 px-3.5 py-3 dark:bg-white/[0.03]">
                                 <span class="relative mt-0.5 inline-flex h-6 w-10 shrink-0 items-center">
                                     <input type="checkbox" class="peer sr-only" x-model="form.{{ $option }}" :disabled="busy">
@@ -830,6 +830,16 @@
                                 </span>
                             </label>
                         @endforeach
+
+                        <div class="grid gap-4 sm:grid-cols-2" x-show="form.watermark" x-cloak>
+                            <x-driver-check.field :label="__('driver_check.sender_bot.options.channel_url')" :hint="__('driver_check.sender_bot.options.channel_url_hint')">
+                                <x-driver-check.input type="url" autocomplete="off" spellcheck="false" maxlength="255" x-model="form.channel_url" placeholder="https://t.me/egsgrouplogisticsrequest" />
+                            </x-driver-check.field>
+
+                            <x-driver-check.field :label="__('driver_check.sender_bot.options.channel_text')" :hint="__('driver_check.sender_bot.options.channel_text_hint')">
+                                <x-driver-check.input autocomplete="off" maxlength="200" x-model="form.channel_text" />
+                            </x-driver-check.field>
+                        </div>
 
                         <div class="flex flex-wrap items-center gap-3 pt-1">
                             <x-driver-check.button type="submit" variant="primary" ::disabled="busy">{{ __('driver_check.sender_bot.save') }}</x-driver-check.button>

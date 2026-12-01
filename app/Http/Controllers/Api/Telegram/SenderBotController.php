@@ -249,15 +249,24 @@ final class SenderBotController extends Controller
         return response()->json(['message' => __('driver_check.sender_bot.messages.saved')]);
     }
 
-    /** What drivers get: the operator's chat on a forward, the button under every copy. */
+    /** What drivers get: the operator's chat on a forward, the button and the watermark under every copy. */
     public function options(Request $request): JsonResponse
     {
         $data = $request->validate([
             'driver_contacts' => ['required', 'boolean'],
             'contact_button' => ['required', 'boolean'],
+            'watermark' => ['sometimes', 'boolean'],
+            'channel_url' => ['nullable', 'string', 'max:255', 'regex:/^https:\/\/t\.me\/\S+$/'],
+            'channel_text' => ['nullable', 'string', 'max:200'],
         ]);
 
-        $this->settings->saveOptions((bool) $data['driver_contacts'], (bool) $data['contact_button']);
+        $this->settings->saveOptions(
+            (bool) $data['driver_contacts'],
+            (bool) $data['contact_button'],
+            (bool) ($data['watermark'] ?? $this->settings->options()['watermark']),
+            $data['channel_url'] ?? null,
+            $data['channel_text'] ?? null,
+        );
 
         return response()->json(['message' => __('driver_check.sender_bot.messages.saved')]);
     }

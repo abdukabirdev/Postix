@@ -2340,6 +2340,12 @@ return [
             'driver_contacts_hint' => "Bot xabarni topadi va muallif havolasini beradi. Muallifda @username bo‘lmasa va Telegram unga havola bermasa — bot haydovchidan kontakt so‘rab, muallifga yuboradi.",
             'contact_button' => "Guruhlardagi har bir xabar ostida «✍️ Muallif bilan bog‘lanish» tugmasi",
             'contact_button_hint' => "Haydovchi yuborishi shart emas: tugmani bosdi — bot muallif kontakti bilan ochildi. Yangi yuborishlarga ta'sir qiladi.",
+            'watermark' => "Guruhlardagi har bir xabar ostida suv belgisi",
+            'watermark_hint' => "Matn ostida: «👤 E'lon egasi: muallif profiliga havola» va kanalimizga havola qatori. Xabar ostida rangli tugmalar: yashil «✍️ E'lon egasiga yozish», ko‘k «🚚 Boshqa yuklar» (kanal), qizil «📢 E'lon berish» (bot). Yoqilganda alohida «Muallif bilan bog‘lanish» tugmasi kerak emas. Yangi yuborishlarga ta'sir qiladi.",
+            'channel_url' => 'Kanal havolasi',
+            'channel_url_hint' => 'https://t.me/ bilan boshlanadi',
+            'channel_text' => 'Kanal haqidagi qator',
+            'channel_text_hint' => "Butun qator kanalga havola bo‘ladi. O‘zbekcha yoziladi: uni guruhlardagi haydovchilar o‘qiydi.",
         ],
         'leads' => [
             'title' => 'Haydovchilar murojaatlari',

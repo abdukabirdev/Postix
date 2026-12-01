@@ -225,7 +225,7 @@ final class SenderBotDrivers
     public function findForwarded(array $message): ?TelegramSenderBotPost
     {
         $origin = (array) ($message['forward_origin'] ?? []);
-        $text = self::normal((string) ($message['text'] ?? $message['caption'] ?? ''));
+        $text = self::normal(SenderBotWatermark::strip((string) ($message['text'] ?? $message['caption'] ?? '')));
 
         /* From a channel (or a group by an anonymous admin): the very message. */
         $chatId = $origin['chat']['id'] ?? $message['forward_from_chat']['id'] ?? null;

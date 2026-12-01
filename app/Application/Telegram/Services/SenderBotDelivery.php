@@ -23,6 +23,10 @@ use Throwable;
  * of it. Then the next round is set, or the post is done and the person
  * told, with the links to the copies.
  *
+ * With the watermark on (SenderBotWatermark) the copy is sent anew from what
+ * was kept, with the author and our channel added under the text and the
+ * coloured buttons; when Telegram does not take that one, the plain copy.
+ *
  * Also: the quiet hours put the rounds off, and the copies a person or the
  * admin asked to take back are deleted from the groups here.
  */
@@ -42,6 +46,7 @@ final class SenderBotDelivery
         private readonly SenderBotSettings $settings,
         private readonly SenderBotPosts $posts,
         private readonly SenderBotCards $cards,
+        private readonly SenderBotWatermark $watermark,
     ) {}
 
     /**
@@ -256,19 +261,35 @@ final class SenderBotDelivery
      */
     private function copy(BotApi $api, TelegramSenderBotPost $post, TelegramSenderBotGroup $group, int $round): ?string
     {
-        $button = $this->contactButton($post);
+        $button = $this->watermark->markup($post);
+        $marked = $this->watermark->payload($post);
+        $messageId = null;
+        $error = null;
 
-        [$messageId, $error] = $this->attempt(fn () => $api->call('copyMessage', array_filter([
-            'chat_id' => $group->chat_id,
-            'from_chat_id' => $post->source_chat_id,
-            'message_id' => $post->source_message_id,
-            'reply_markup' => $button,
-        ], static fn ($v) => $v !== null)));
+        if ($marked !== null) {
+            [$messageId, $error] = $this->attempt(fn () => self::sendPayload($api, $group->chat_id, $marked, $button));
 
-        /* The person's own message would not copy: sent anew from what was kept of it. */
-        if ($error !== null && is_array($post->payload) && preg_match(self::NOT_COPYABLE, $error->getMessage()) === 1) {
-            [$messageId, $retry] = $this->attempt(fn () => self::sendPayload($api, $group->chat_id, $post->payload, $button));
-            $error = $retry;
+            /* Telegram did not take the watermark (the mention, a link...): the plain copy below. */
+            if ($error !== null && $error->getCode() === 400) {
+                Log::info('Sender bot: a copy with the watermark was refused, sent plain', ['post' => $post->id, 'error' => $error->getMessage()]);
+                $button = $this->watermark->contactButton($post);
+                $marked = null;
+            }
+        }
+
+        if ($marked === null) {
+            [$messageId, $error] = $this->attempt(fn () => $api->call('copyMessage', array_filter([
+                'chat_id' => $group->chat_id,
+                'from_chat_id' => $post->source_chat_id,
+                'message_id' => $post->source_message_id,
+                'reply_markup' => $button,
+            ], static fn ($v) => $v !== null)));
+
+            /* The person's own message would not copy: sent anew from what was kept of it. */
+            if ($error !== null && is_array($post->payload) && preg_match(self::NOT_COPYABLE, $error->getMessage()) === 1) {
+                [$messageId, $retry] = $this->attempt(fn () => self::sendPayload($api, $group->chat_id, $post->payload, $button));
+                $error = $retry;
+            }
         }
 
         if ($error !== null && ($error->getCode() === 403 || str_contains(mb_strtolower($error->getMessage()), 'chat not found'))) {
@@ -290,26 +311,6 @@ final class SenderBotDelivery
             : ['last_error' => mb_substr($reason, 0, 500)])->save();
 
         return $reason;
-    }
-
-    /**
-     * The "Write to the author" button under a copy, when the panel turned
-     * it on: it opens the bot with this post (start=p<id>).
-     */
-    private function contactButton(TelegramSenderBotPost $post): ?array
-    {
-        $username = (string) ($this->settings->current()['bot']['username'] ?? '');
-
-        if ($username === '' || ! $this->settings->options()['contact_button']) {
-            return null;
-        }
-
-        $locale = $post->user?->locale() ?? 'uz';
-
-        return ['inline_keyboard' => [[[
-            'text' => __('sender_bot.btn_contact_author', [], $locale),
-            'url' => 'https://t.me/' . $username . '?start=p' . $post->id,
-        ]]]];
     }
 
     /**

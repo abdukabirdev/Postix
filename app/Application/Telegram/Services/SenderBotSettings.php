@@ -29,7 +29,13 @@ final class SenderBotSettings
     /** What drivers get: see options(). */
     public const OPTIONS_KEY = 'sender_bot.options';
 
-    public const DEFAULT_OPTIONS = ['driver_contacts' => true, 'contact_button' => false];
+    public const DEFAULT_OPTIONS = [
+        'driver_contacts' => true,
+        'contact_button' => false,
+        'watermark' => true,
+        'channel_url' => 'https://t.me/egsgrouplogisticsrequest',
+        'channel_text' => "🚚 Boshqa yuklarni bu yerda topishingiz mumkin 👈",
+    ];
 
     /** The owner is told until the panel says otherwise. */
     public const DEFAULT_ADMIN_CHAT = JoinBotSettings::DEFAULT_REPORT_CHAT;
@@ -149,8 +155,11 @@ final class SenderBotSettings
      * operator's chat (or is asked for a contact to pass on).
      * contact_button: a "Write to the author" button under every copy in
      * the groups, opening the bot with that post.
+     * watermark: under every copy the author's profile and our channel line
+     * (channel_text, a link to channel_url), with coloured buttons; see
+     * SenderBotWatermark.
      *
-     * @return array{driver_contacts: bool, contact_button: bool}
+     * @return array{driver_contacts: bool, contact_button: bool, watermark: bool, channel_url: string, channel_text: string}
      */
     public function options(): array
     {
@@ -160,12 +169,22 @@ final class SenderBotSettings
         return [
             'driver_contacts' => filter_var($saved['driver_contacts'] ?? self::DEFAULT_OPTIONS['driver_contacts'], FILTER_VALIDATE_BOOLEAN),
             'contact_button' => filter_var($saved['contact_button'] ?? self::DEFAULT_OPTIONS['contact_button'], FILTER_VALIDATE_BOOLEAN),
+            'watermark' => filter_var($saved['watermark'] ?? self::DEFAULT_OPTIONS['watermark'], FILTER_VALIDATE_BOOLEAN),
+            'channel_url' => is_string($saved['channel_url'] ?? null) && trim($saved['channel_url']) !== '' ? trim($saved['channel_url']) : self::DEFAULT_OPTIONS['channel_url'],
+            'channel_text' => is_string($saved['channel_text'] ?? null) && trim($saved['channel_text']) !== '' ? trim($saved['channel_text']) : self::DEFAULT_OPTIONS['channel_text'],
         ];
     }
 
-    public function saveOptions(bool $driverContacts, bool $contactButton): void
+    /** Empty channel link or line: the default one. */
+    public function saveOptions(bool $driverContacts, bool $contactButton, bool $watermark = true, ?string $channelUrl = null, ?string $channelText = null): void
     {
-        TelegramSetting::set(self::OPTIONS_KEY, ['driver_contacts' => $driverContacts, 'contact_button' => $contactButton]);
+        TelegramSetting::set(self::OPTIONS_KEY, [
+            'driver_contacts' => $driverContacts,
+            'contact_button' => $contactButton,
+            'watermark' => $watermark,
+            'channel_url' => trim((string) $channelUrl),
+            'channel_text' => trim((string) $channelText),
+        ]);
     }
 
     /** This Telegram user is the admin of the bot. */

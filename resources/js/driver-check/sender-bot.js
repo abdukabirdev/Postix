@@ -72,7 +72,7 @@ export function senderBotPage(config) {
         form: {
             chat_id: '', listener_key: '', via_bot: true, new_posts: true,
             max_times: 20, min_interval: 1, max_interval: 1440, max_active: 3, per_day: 10, quiet_from: '', quiet_to: '',
-            driver_contacts: true, contact_button: false,
+            driver_contacts: true, contact_button: false, watermark: true, channel_url: '', channel_text: '',
         },
         formFilled: false,
 
@@ -208,6 +208,9 @@ export function senderBotPage(config) {
                 quiet_to: l.quiet_to ?? '',
                 driver_contacts: o.driver_contacts ?? true,
                 contact_button: o.contact_button ?? false,
+                watermark: o.watermark ?? true,
+                channel_url: o.channel_url ?? '',
+                channel_text: o.channel_text ?? '',
             };
             this.formFilled = true;
         },
@@ -565,6 +568,9 @@ export function senderBotPage(config) {
             this.act(this.endpoints.options, 'PATCH', {
                 driver_contacts: !!this.form.driver_contacts,
                 contact_button: !!this.form.contact_button,
+                watermark: !!this.form.watermark,
+                channel_url: String(this.form.channel_url || '').trim() || null,
+                channel_text: String(this.form.channel_text || '').trim() || null,
             }, () => { this.formFilled = false; });
         },
 

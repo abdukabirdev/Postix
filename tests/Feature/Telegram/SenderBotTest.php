@@ -6,6 +6,7 @@ use App\Application\Telegram\Services\SenderBotDelivery;
 use App\Application\Telegram\Services\SenderBotDialog;
 use App\Application\Telegram\Services\SenderBotService;
 use App\Application\Telegram\Services\SenderBotSettings;
+use App\Application\Telegram\Services\SenderBotWatermark;
 use App\Application\Telegram\Support\BotApi;
 use App\Models\Telegram\TelegramSenderBotEvent;
 use App\Models\Telegram\TelegramSenderBotGroup;
@@ -396,12 +397,13 @@ final class SenderBotTest extends TestCase
 
         $this->sent = [];
         $this->app->make(SenderBotDelivery::class)->dispatch($this->api, fn () => null);
-        $this->assertSame([-1001], collect($this->sent)->where('method', 'copyMessage')->pluck('params.chat_id')->all());
+        $this->assertSame([-1001], $this->toGroups());
     }
 
     public function test_a_message_that_cannot_be_copied_is_sent_anew_from_what_was_kept(): void
     {
         $this->fakeTelegram(copy: fn () => ['ok' => false, 'error_code' => 400, 'description' => "Bad Request: the message can't be copied"]);
+        $this->app->make(SenderBotSettings::class)->saveOptions(true, false, false);
         $this->group(-1001, true);
         $post = $this->makePost($this->approved(), times: 1);
         $post->forceFill(['payload' => ['kind' => 'text', 'text' => 'Нужны водители', 'entities' => [['type' => 'bold', 'offset' => 0, 'length' => 5]]]])->save();
@@ -542,6 +544,127 @@ final class SenderBotTest extends TestCase
     }
 
     private const DRIVER = 9100;
+
+    public function test_a_copy_carries_the_authors_profile_our_channel_and_the_coloured_buttons(): void
+    {
+        $this->group(-1001, true);
+        $operator = $this->approved();
+        $operator->forceFill(['username' => 'ali_uz'])->save();
+        $post = $this->makePost($operator, times: 1);
+        $post->forceFill(['payload' => ['kind' => 'text', 'text' => 'Нужны водители 🚛', 'entities' => [['type' => 'bold', 'offset' => 0, 'length' => 5]]]])->save();
+
+        $this->app->make(SenderBotDelivery::class)->dispatch($this->api, fn () => null);
+
+        $this->assertSame([], collect($this->sent)->where('method', 'copyMessage')->all());
+        $sent = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', -1001)['params'];
+        $this->assertStringStartsWith("Нужны водители 🚛\n\n" . SenderBotWatermark::LINE . "\n👤 E'lon egasi: Ali\n", $sent['text']);
+        $this->assertStringEndsWith(SenderBotSettings::DEFAULT_OPTIONS['channel_text'], $sent['text']);
+
+        $entities = collect($sent['entities']);
+        $this->assertSame(['type' => 'bold', 'offset' => 0, 'length' => 5], $entities->first());
+
+        $author = $entities->firstWhere('url', 'https://t.me/ali_uz');
+        $this->assertSame('Ali', $this->cut($sent['text'], $author['offset'], $author['length']));
+
+        $channel = $entities->firstWhere('url', 'https://t.me/egsgrouplogisticsrequest');
+        $this->assertSame(SenderBotSettings::DEFAULT_OPTIONS['channel_text'], $this->cut($sent['text'], $channel['offset'], $channel['length']));
+
+        $rows = $sent['reply_markup']['inline_keyboard'];
+        $this->assertSame([['success'], ['primary', 'danger']], array_map(fn ($row) => array_column($row, 'style'), $rows));
+        $this->assertSame('https://t.me/ali_uz', $rows[0][0]['url']);
+        $this->assertSame('https://t.me/egsgrouplogisticsrequest', $rows[1][0]['url']);
+        $this->assertSame('https://t.me/our_sender_bot?start', $rows[1][1]['url']);
+        $this->assertSame(1, TelegramSenderBotSend::query()->whereNull('error')->count());
+    }
+
+    public function test_an_author_without_a_username_is_mentioned_by_id_and_the_button_opens_the_bot(): void
+    {
+        $this->group(-1001, true);
+        $post = $this->makePost($this->approved(), times: 1);
+        $post->forceFill(['payload' => ['kind' => 'photo', 'file_id' => 'AgAD', 'caption' => 'Фура на Москву']])->save();
+
+        $this->app->make(SenderBotDelivery::class)->dispatch($this->api, fn () => null);
+
+        $sent = $this->last('sendPhoto');
+        $this->assertSame(-1001, $sent['chat_id']);
+        $this->assertStringStartsWith("Фура на Москву\n\n" . SenderBotWatermark::LINE, $sent['caption']);
+        $mention = collect($sent['caption_entities'])->firstWhere('type', 'text_mention');
+        $this->assertSame(self::PERSON, $mention['user']['id']);
+        $this->assertSame('Ali', $this->cut($sent['caption'], $mention['offset'], $mention['length']));
+        $this->assertSame('https://t.me/our_sender_bot?start=p' . $post->id, $sent['reply_markup']['inline_keyboard'][0][0]['url']);
+    }
+
+    public function test_a_copy_telegram_refuses_with_the_watermark_goes_plain(): void
+    {
+        $this->group(-1001, true);
+        $post = $this->makePost($this->approved(), times: 1);
+        $post->forceFill(['payload' => ['kind' => 'text', 'text' => 'Нужны водители']])->save();
+        $this->answers['sendMessage'] = fn (array $p) => $p['chat_id'] === -1001
+            ? ['ok' => false, 'error_code' => 400, 'description' => "Bad Request: can't parse entities"]
+            : null;
+
+        $this->app->make(SenderBotDelivery::class)->dispatch($this->api, fn () => null);
+
+        $this->assertSame([-1001], collect($this->sent)->where('method', 'copyMessage')->pluck('params.chat_id')->all());
+        $this->assertArrayNotHasKey('reply_markup', $this->last('copyMessage'));
+        $this->assertSame(TelegramSenderBotPost::STATUS_DONE, $post->fresh()->status);
+        $this->assertSame(1, TelegramSenderBotSend::query()->whereNull('error')->count());
+    }
+
+    public function test_no_watermark_when_it_is_off_or_would_not_fit(): void
+    {
+        $this->group(-1001, true);
+        $post = $this->makePost($this->approved(), times: 2, interval: 1);
+        $post->forceFill(['payload' => ['kind' => 'text', 'text' => str_repeat('а', 4090)]])->save();
+        $delivery = $this->app->make(SenderBotDelivery::class);
+
+        $delivery->dispatch($this->api, fn () => null);
+        $this->assertSame([-1001], collect($this->sent)->where('method', 'copyMessage')->pluck('params.chat_id')->all());
+        $this->assertSame('success', $this->last('copyMessage')['reply_markup']['inline_keyboard'][0][0]['style']);
+
+        $this->app->make(SenderBotSettings::class)->saveOptions(true, false, false);
+        $post->forceFill(['payload' => ['kind' => 'text', 'text' => 'Нужны водители']])->save();
+        $this->sent = [];
+        $this->travel(2)->minutes();
+        $delivery->dispatch($this->api, fn () => null);
+
+        $this->assertSame([-1001], collect($this->sent)->where('method', 'copyMessage')->pluck('params.chat_id')->all());
+        $this->assertArrayNotHasKey('reply_markup', $this->last('copyMessage'));
+    }
+
+    public function test_a_forwarded_copy_with_the_watermark_finds_its_post(): void
+    {
+        $this->group(-1001, true);
+        $operator = $this->approved();
+        $operator->forceFill(['username' => 'ali_uz'])->save();
+        $post = $this->makePost($operator, times: 1);
+        $post->forceFill(['payload' => ['kind' => 'text', 'text' => 'Нужны водители']])->save();
+        $this->app->make(SenderBotDelivery::class)->dispatch($this->api, fn () => null);
+        $copy = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', -1001)['params']['text'];
+        $this->sent = [];
+
+        $this->webhook(['message' => $this->forward($copy, date: now()->timestamp)]);
+
+        $this->assertSame($post->id, TelegramSenderBotLead::query()->sole()->sender_bot_post_id);
+        $this->assertSame('Нужны водители', SenderBotWatermark::strip($copy));
+    }
+
+    /** What went into the groups (negative chat ids), copied or sent anew. */
+    private function toGroups(): array
+    {
+        return collect($this->sent)
+            ->whereIn('method', ['copyMessage', 'sendMessage', 'sendPhoto'])
+            ->pluck('params.chat_id')
+            ->filter(fn ($id) => $id < 0)
+            ->values()
+            ->all();
+    }
+
+    /** A piece of a text by Telegram's UTF-16 offsets. */
+    private function cut(string $text, int $offset, int $length): string
+    {
+        return mb_convert_encoding(substr(mb_convert_encoding($text, 'UTF-16LE', 'UTF-8'), $offset * 2, $length * 2), 'UTF-8', 'UTF-16LE');
+    }
 
     /** @var array<string, callable> answers of the fake by method; null from one falls through */
     private array $answers = [];
