@@ -208,7 +208,8 @@ final class SenderBotPosts
 
     /**
      * The draft of a new post made from an earlier one: the same message,
-     * groups, times and pause (held to today's limits).
+     * times and pause (held to today's limits), into every group that is on
+     * now - the groups are not chosen any more.
      */
     public function repeatDraft(TelegramSenderBotPost $post): array
     {
@@ -221,7 +222,7 @@ final class SenderBotPosts
             'kind' => $post->kind,
             'text' => (string) $post->text,
             'payload' => $post->payload,
-            'groups' => $post->chosenGroups(),
+            'groups' => null,
             'times' => $times,
             'interval' => $times > 1 ? max($limits['min_interval'], min($limits['max_interval'], $post->interval_minutes ?: $limits['min_interval'])) : 0,
             'repeat_of' => $post->id,

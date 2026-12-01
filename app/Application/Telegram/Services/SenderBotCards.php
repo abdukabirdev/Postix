@@ -265,26 +265,6 @@ final class SenderBotCards
             ->implode("\n");
     }
 
-    /**
-     * The group choice of the draft: each group a switch, then All / Next.
-     *
-     * @param array<int, int>|null $chosen null: all
-     */
-    public function groupChoice(Collection $groups, ?array $chosen, string $locale): array
-    {
-        $rows = $groups->map(fn (TelegramSenderBotGroup $g) => [[
-            'text' => ($chosen === null || in_array($g->id, $chosen, true) ? '✅ ' : '▫️ ') . $g->label(),
-            'callback_data' => 'g:' . $g->id,
-        ]])->values()->all();
-
-        $rows[] = [
-            ['text' => __('sender_bot.btn_all_groups', [], $locale), 'callback_data' => 'g:all'],
-            ['text' => __('sender_bot.btn_next', [], $locale), 'callback_data' => 'g:next'],
-        ];
-
-        return ['inline_keyboard' => $rows];
-    }
-
     public static function when(?Carbon $at, string $locale): string
     {
         if ($at === null) {

@@ -33,12 +33,10 @@ return [
     'btn_cancel' => '✖️ Bekor qilish',
     'btn_start' => '✅ Boshlash',
     'btn_later' => '🕒 Keyinroq',
-    'btn_all_groups' => '☑️ Hammasi / hech biri',
-    'btn_next' => 'Keyingi ➡️',
     'btn_back' => '⬅️ Orqaga',
 
     'help' => "Botdan qanday foydalanish:\n\n"
-        . "✉️ Xabar yuborish — matn, rasm yoki video yuboring (tugmasiz ham bo‘ladi). So‘ng guruhlarni, necha marta va necha daqiqada takrorlashni tanlang. «🕒 Keyinroq» — kerakli vaqtda boshlash.\n\n"
+        . "✉️ Xabar yuborish — matn, rasm yoki video yuboring (tugmasiz ham bo‘ladi). So‘ng necha marta va necha daqiqada takrorlashni yozing. Xabar botning barcha guruhlariga ketadi. «🕒 Keyinroq» — kerakli vaqtda boshlash.\n\n"
         . "📋 Mening xabarlarim — ketayotgan xabarlar: ⏸ pauza, ⚡️ hozir yuborish, ⏹ to‘xtatish, 👁 xabarni ko‘rish.\n\n"
         . "📜 Tarix — oldingi xabarlar: 🔁 shu matn bilan takrorlash, 🗑 guruhlardan o‘chirish (48 soat ichida).\n\n"
         . "👥 Guruhlar — xabarlar qayerga ketadi, havolalari bilan.\n\n"
@@ -46,9 +44,6 @@ return [
 
     'ask_text' => "Guruhlarga yuboriladigan xabarni jo‘nating.\nMatn, rasm yoki izohli video bo‘lishi mumkin.",
     'bad_message' => "Bunday xabarni yubora olmayman. Matn, rasm, video yoki fayl jo‘nating.",
-    'ask_groups' => "Qaysi guruhlarga yuborilsin? Guruhni olib tashlash yoki qaytarish uchun ustiga bosing, so‘ng «Keyingi ➡️».",
-    'groups_buttons' => 'Yuqoridagi tugmalar bilan guruhlarni tanlang va «Keyingi ➡️» ni bosing.',
-    'groups_pick_one' => 'Kamida bitta guruhni tanlang.',
     'ask_times' => 'Xabar necha marta yuborilsin? 1 dan :max gacha son yozing.',
     'bad_times' => '1 dan :max gacha son kerak.',
     'ask_interval' => 'Necha daqiqada bir takrorlansin? :min dan :max gacha son yozing.',
@@ -83,7 +78,7 @@ return [
     'done' => '✅ #:id xabar tugadi: :times marta, :groups ta guruhga.',
     'done_links' => 'Oxirgi yuborish:',
     'failed' => "⚠️ #:id xabar hech bir guruhga yetib bormadi.\n:error",
-    'failed_no_groups' => "⚠️ #:id xabar to‘xtatildi: tanlangan guruhlar o‘chirilgan.",
+    'failed_no_groups' => "⚠️ #:id xabar to‘xtatildi: yuborish guruhlari o‘chirilgan.",
     'delete_nothing' => "O‘chiradigan narsa yo‘q: guruhlarda nusxa yo‘q yoki 48 soatdan ko‘p o‘tgan.",
     'delete_queued' => "🗑 Guruhlardan :count ta xabarni o‘chiryapman. Tugatgach yozaman.",
     'deleted_done' => "🗑 #:id xabar: guruhlardan o‘chirildi :deleted, bo‘lmadi :failed.",

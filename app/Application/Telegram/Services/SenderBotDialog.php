@@ -126,8 +126,8 @@ final class SenderBotDialog
                 $this->dropButtons($api, $source);
                 $this->reset($user);
                 $this->say($api, $user, 'cancelled', keyboard: $this->menuKeyboard($user));
-            } elseif (preg_match('/^g:(all|next|\d+)$/', $data, $m) === 1) {
-                $alert = $this->chooseGroup($api, $user, $m[1], $source);
+            } elseif (preg_match('/^g:(all|next|\d+)$/', $data) === 1) {
+                $this->oldGroupButton($api, $user, $source);
             } elseif (preg_match('/^h:(\d+)$/', $data, $m) === 1) {
                 $this->history($api, $user, (int) $m[1], $source);
             } elseif (preg_match('/^(?:p:([a-z]+)|(stop)):(\d+)$/', $data, $m) === 1) {
@@ -547,7 +547,7 @@ final class SenderBotDialog
 
         match ($user->step) {
             self::STEP_TEXT => $this->takeText($api, $user, $message),
-            self::STEP_GROUPS => $this->say($api, $user, 'groups_buttons'),
+            self::STEP_GROUPS => $this->askTimes($api, $user, [...(array) $user->draft, 'groups' => null]),
             self::STEP_TIMES => $this->takeTimes($api, $user, $text),
             self::STEP_INTERVAL => $this->takeInterval($api, $user, $text),
             self::STEP_START_AT => $this->takeStartAt($api, $user, $text),
@@ -598,78 +598,25 @@ final class SenderBotDialog
             'kind' => $kind,
             'text' => mb_substr((string) ($message['text'] ?? $message['caption'] ?? ''), 0, 4000),
             'payload' => self::payload($message, $kind),
+            /* Every group the admin turned on: the person is not asked (the owner, 12-01). */
             'groups' => null,
         ];
-
-        $groups = $this->posts->groups(null);
-
-        if ($groups->count() > 1) {
-            $user->forceFill(['step' => self::STEP_GROUPS, 'draft' => $draft])->save();
-
-            $api->call('sendMessage', [
-                'chat_id' => $user->telegram_user_id,
-                'text' => __('sender_bot.ask_groups', [], $user->locale()),
-                'reply_markup' => $this->cards->groupChoice($groups, null, $user->locale()),
-            ]);
-
-            return;
-        }
 
         $this->askTimes($api, $user, $draft);
     }
 
     /**
-     * A switch of the group choice: one group on or off, all of them, or on
-     * to the next question.
-     *
-     * @return string|null an alert
+     * A button of the old group choice (sent before 12-01): the groups are
+     * not chosen any more - every group that is on gets the post. A person
+     * caught at that step goes on to the next question.
      */
-    private function chooseGroup(BotApi $api, TelegramSenderBotUser $user, string $pick, array $source): ?string
+    private function oldGroupButton(BotApi $api, TelegramSenderBotUser $user, array $source): void
     {
-        $locale = $user->locale();
+        $this->dropButtons($api, $source);
 
-        if ($user->step !== self::STEP_GROUPS) {
-            $this->dropButtons($api, $source);
-
-            return null;
+        if ($user->step === self::STEP_GROUPS) {
+            $this->askTimes($api, $user, [...(array) $user->draft, 'groups' => null]);
         }
-
-        $draft = (array) $user->draft;
-        $groups = $this->posts->groups(null);
-        $all = $groups->pluck('id')->map(fn ($id) => (int) $id)->all();
-        $chosen = isset($draft['groups']) && is_array($draft['groups']) ? array_map('intval', $draft['groups']) : $all;
-
-        if ($pick === 'next') {
-            $chosen = array_values(array_intersect($chosen, $all));
-
-            if ($chosen === []) {
-                return __('sender_bot.groups_pick_one', [], $locale);
-            }
-
-            $draft['groups'] = count($chosen) === count($all) ? null : $chosen;
-            $this->dropButtons($api, $source, $this->cards->groupsLine($draft['groups'], $locale), html: true);
-            $this->askTimes($api, $user, $draft);
-
-            return null;
-        }
-
-        if ($pick === 'all') {
-            $chosen = count($chosen) === count($all) ? [] : $all;
-        } else {
-            $id = (int) $pick;
-            $chosen = in_array($id, $chosen, true) ? array_values(array_diff($chosen, [$id])) : [...$chosen, $id];
-        }
-
-        $draft['groups'] = $chosen;
-        $user->forceFill(['draft' => $draft])->save();
-
-        $this->quietly(fn () => $api->call('editMessageReplyMarkup', [
-            'chat_id' => $user->telegram_user_id,
-            'message_id' => (int) ($source['message_id'] ?? 0),
-            'reply_markup' => $this->cards->groupChoice($groups, count($chosen) === count($all) ? null : $chosen, $locale),
-        ]));
-
-        return null;
     }
 
     private function askTimes(BotApi $api, TelegramSenderBotUser $user, array $draft): void

@@ -375,32 +375,41 @@ final class SenderBotTest extends TestCase
         $this->assertSame(TelegramSenderBotLead::STATUS_NOT_FOUND, TelegramSenderBotLead::query()->sole()->status);
     }
 
-    public function test_the_person_chooses_the_groups_and_only_those_get_the_post(): void
+    public function test_the_groups_are_not_asked_and_every_group_that_is_on_gets_the_post(): void
     {
-        $a = $this->group(-1001, true);
+        $this->group(-1001, true);
         $this->group(-1002, true);
+        $this->group(-1003, false);
         $person = $this->approved();
         $dialog = $this->app->make(SenderBotDialog::class);
 
         $dialog->message($this->api, $this->message('Нужны водители на Ташкент', id: 55));
-        $this->assertSame(SenderBotDialog::STEP_GROUPS, $person->fresh()->step);
-        $this->assertSame(['g:' . $a->id, 'g:' . ($a->id + 1)], array_column(array_merge(...array_slice($this->last('sendMessage')['reply_markup']['inline_keyboard'], 0, 2)), 'callback_data'));
-
-        $dialog->callback($this->api, $this->press('g:' . ($a->id + 1)));
-        $dialog->callback($this->api, $this->press('g:next'));
-        $this->assertSame([$a->id], $person->fresh()->draft['groups']);
         $this->assertSame(SenderBotDialog::STEP_TIMES, $person->fresh()->step);
+        $this->assertNull($person->fresh()->draft['groups']);
 
         $dialog->message($this->api, $this->message('1'));
+        $this->assertStringContainsString('Все группы (2)', $this->last('sendMessage')['text']);
         $dialog->callback($this->api, $this->press('post:go'));
 
         $post = TelegramSenderBotPost::query()->sole();
-        $this->assertSame([$a->id], $post->group_ids);
+        $this->assertNull($post->group_ids);
         $this->assertSame('text', $post->payload['kind']);
 
         $this->sent = [];
         $this->app->make(SenderBotDelivery::class)->dispatch($this->api, fn () => null);
-        $this->assertSame([-1001], $this->toGroups());
+        $this->assertSame([-1001, -1002], $this->toGroups());
+    }
+
+    public function test_a_person_caught_at_the_old_group_question_goes_on_to_the_next_one(): void
+    {
+        $this->group(-1001, true);
+        $person = $this->approved();
+        $person->forceFill(['step' => SenderBotDialog::STEP_GROUPS, 'draft' => ['chat_id' => self::PERSON, 'message_id' => 55, 'kind' => 'text', 'text' => 'x', 'groups' => [1]]])->save();
+
+        $this->app->make(SenderBotDialog::class)->callback($this->api, $this->press('g:next'));
+
+        $this->assertSame(SenderBotDialog::STEP_TIMES, $person->fresh()->step);
+        $this->assertNull($person->fresh()->draft['groups']);
     }
 
     public function test_a_message_that_cannot_be_copied_is_sent_anew_from_what_was_kept(): void
