@@ -38,6 +38,7 @@
             postShow: @js(route('api.telegram.sender-bot.posts.show', '__ID__')),
             postAction: @js(str_replace('/pause', '/__ACTION__', route('api.telegram.sender-bot.posts.action', ['senderBotPost' => '__ID__', 'action' => 'pause']))),
             options: @js(route('api.telegram.sender-bot.options')),
+            relay: @js(route('api.telegram.sender-bot.relay')),
             history: @js(route('api.telegram.sender-bot.history')),
             leads: @js(route('api.telegram.sender-bot.leads')),
         },
@@ -512,7 +513,14 @@
                                             <template x-if="post.user">
                                                 <a :href="personUrl(@js(route('driver-check.sender-bot.posts')), post.user)" class="block max-w-[170px] truncate hover:underline" x-text="post.user.name"></a>
                                             </template>
-                                            <span x-show="!post.user">—</span>
+                                            <template x-if="!post.user && post.relay">
+                                                <span class="block max-w-[170px]">
+                                                    <a x-show="post.relay.url" :href="post.relay.url" target="_blank" rel="noopener" class="block truncate hover:underline" x-text="post.relay.name || '—'"></a>
+                                                    <span x-show="!post.relay.url" class="block truncate" x-text="post.relay.name || '—'"></span>
+                                                    <span class="dc-sub2" x-text="post.relay.ref + ' · ' + (post.relay.url ? t.relay.from_channel : t.relay.no_link)"></span>
+                                                </span>
+                                            </template>
+                                            <span x-show="!post.user && !post.relay">—</span>
                                             <span x-show="post.user && post.user.username" class="dc-sub2" x-text="post.user ? '@' + post.user.username : ''"></span>
                                         </td>
                                         <td class="min-w-[140px]">
@@ -1138,6 +1146,53 @@
                         <div class="flex flex-wrap items-center gap-3 pt-1">
                             <x-driver-check.button type="submit" variant="primary" ::disabled="busy">{{ __('driver_check.sender_bot.save') }}</x-driver-check.button>
                             <a href="{{ route('driver-check.sender-bot.leads') }}" class="text-[12.5px] font-medium text-brand-600 hover:underline dark:text-brand-400" x-text="t.numbers.leads_today + ': ' + number(counts.leads_today ?? 0) + ' →'"></a>
+                        </div>
+                    </form>
+                </x-driver-check.surface>
+
+                {{-- The cargo requests of the channel, posted on behalf of their managers --}}
+                <x-driver-check.surface class="overflow-hidden">
+                    <div class="flex items-start gap-3 border-b border-gray-100 px-5 py-4 dark:border-gray-800">
+                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gray-100 text-gray-600 dark:bg-white/[0.06] dark:text-gray-300">
+                            <x-driver-check.icon name="send" class="h-[18px] w-[18px]" />
+                        </span>
+                        <div>
+                            <h2 class="text-sm font-semibold text-gray-950 dark:text-white">{{ __('driver_check.sender_bot.relay.title') }}</h2>
+                            <p class="mt-0.5 text-[12px] leading-snug text-gray-500">{{ __('driver_check.sender_bot.relay.hint') }}</p>
+                        </div>
+                    </div>
+
+                    <form class="flex flex-col gap-3 p-5" x-on:submit.prevent="saveRelay()">
+                        <label class="flex cursor-pointer items-start gap-3 rounded-xl bg-gray-50 px-3.5 py-3 dark:bg-white/[0.03]">
+                            <span class="relative mt-0.5 inline-flex h-6 w-10 shrink-0 items-center">
+                                <input type="checkbox" class="peer sr-only" x-model="form.relay_enabled" :disabled="busy">
+                                <span class="{{ $toggleTrack }}"></span>
+                                <span class="{{ $toggleKnob }}"></span>
+                            </span>
+                            <span class="text-[12.5px] leading-snug">
+                                <span class="block font-medium text-gray-800 dark:text-gray-100">{{ __('driver_check.sender_bot.relay.enabled') }}</span>
+                                <span class="block text-gray-500">{{ __('driver_check.sender_bot.relay.enabled_hint') }}</span>
+                            </span>
+                        </label>
+
+                        <div class="grid gap-4 sm:grid-cols-2">
+                            <x-driver-check.field :label="__('driver_check.sender_bot.relay.channel')" :hint="__('driver_check.sender_bot.relay.channel_hint')">
+                                <x-driver-check.input autocomplete="off" spellcheck="false" maxlength="255" x-model="form.relay_channel" placeholder="egsgrouplogisticsrequest" />
+                            </x-driver-check.field>
+
+                            <x-driver-check.field :label="__('driver_check.sender_bot.relay.times')" :hint="__('driver_check.sender_bot.relay.times_hint')">
+                                <x-driver-check.input type="number" min="1" max="20" x-model="form.relay_times" />
+                            </x-driver-check.field>
+                        </div>
+
+                        <p class="text-[12.5px] text-gray-600 dark:text-gray-300" x-show="data.relay" x-cloak>
+                            <span x-text="t.relay.today.replace(':count', number(data.relay?.today ?? 0)).replace(':no_link', number(data.relay?.without_link_today ?? 0))"></span>
+                            <span x-show="data.relay?.cursor?.checked_at" class="text-gray-500" x-text="' · ' + t.relay.checked.replace(':time', time(data.relay?.cursor?.checked_at))"></span>
+                            <span x-show="data.relay?.cursor?.error" class="block text-error-600 dark:text-error-400" x-text="data.relay?.cursor?.error"></span>
+                        </p>
+
+                        <div class="flex flex-wrap items-center gap-3 pt-1">
+                            <x-driver-check.button type="submit" variant="primary" ::disabled="busy">{{ __('driver_check.sender_bot.save') }}</x-driver-check.button>
                         </div>
                     </form>
                 </x-driver-check.surface>

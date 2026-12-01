@@ -10,6 +10,7 @@ use App\Application\Telegram\Services\SenderBotCards;
 use App\Application\Telegram\Services\SenderBotHistory;
 use App\Application\Telegram\Services\SenderBotNotices;
 use App\Application\Telegram\Services\SenderBotPosts;
+use App\Application\Telegram\Services\SenderBotRelay;
 use App\Application\Telegram\Services\SenderBotService;
 use App\Application\Telegram\Services\SenderBotSettings;
 use App\Application\Telegram\Services\SenderBotStats;
@@ -104,6 +105,12 @@ final class SenderBotController extends Controller
                 ->map(fn (TelegramListener $l) => ['key' => $l->key, 'name' => $l->name ?: $l->key, 'enabled' => (bool) $l->is_enabled]),
             'limits' => $this->settings->limits(),
             'options' => $this->settings->options(),
+            'relay' => [
+                ...SenderBotRelay::options(),
+                'cursor' => SenderBotRelay::cursor(),
+                'today' => TelegramSenderBotPost::query()->whereNotNull('relay_ref')->where('created_at', '>=', SenderBotStats::today())->count(),
+                'without_link_today' => TelegramSenderBotPost::query()->whereNotNull('relay_ref')->whereNull('author_url')->where('created_at', '>=', SenderBotStats::today())->count(),
+            ],
             'quiet_now' => $this->settings->quietUntil()?->toIso8601String(),
             'max' => [
                 'times' => SenderBotSettings::MAX_TIMES,
@@ -277,6 +284,24 @@ final class SenderBotController extends Controller
             $data['channel_url'] ?? null,
             $data['channel_text'] ?? null,
         );
+
+        return response()->json(['message' => __('driver_check.sender_bot.messages.saved')]);
+    }
+
+    /** The cargo requests of the channel: on or off, which channel, how many rounds each. */
+    public function relay(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'enabled' => ['required', 'boolean'],
+            'channel' => ['nullable', 'string', 'max:255'],
+            'times' => ['required', 'integer', 'min:1', 'max:20'],
+        ]);
+
+        if (($data['channel'] ?? '') !== '' && SenderBotRelay::channelName((string) $data['channel']) === '') {
+            return response()->json(['message' => __('driver_check.sender_bot.relay.bad_channel')], 422);
+        }
+
+        SenderBotRelay::save((bool) $data['enabled'], $data['channel'] ?? null, (int) $data['times']);
 
         return response()->json(['message' => __('driver_check.sender_bot.messages.saved')]);
     }
@@ -618,6 +643,7 @@ final class SenderBotController extends Controller
             ->map(fn (TelegramSenderBotPost $p) => [
                 'id' => $p->id,
                 'user' => $p->user ? ['id' => $p->user->id, 'name' => $p->user->name(), 'username' => $p->user->username] : null,
+                'relay' => $p->isRelay() ? ['ref' => $p->relay_ref, 'name' => $p->author_name, 'url' => $p->author_url] : null,
                 'groups' => $p->chosenGroups() === null ? null : collect($p->chosenGroups())->map(fn ($id) => $groups->get($id)?->label() ?? '#' . $id)->values(),
                 'paused_at' => $p->paused_at,
                 'repeat_of_id' => $p->repeat_of_id,

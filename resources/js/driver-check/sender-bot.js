@@ -33,7 +33,7 @@ const EVENT_TONES = {
     approved: 'ok', unblocked: 'ok', post_done: 'ok', lead_link: 'ok', lead_contact: 'ok', group_joined: 'ok', group_on: 'ok',
     rejected: 'bad', blocked: 'bad', post_failed: 'bad', lead_not_found: 'bad', group_left: 'bad',
     requested: 'warn', post_paused: 'warn', lead_asked: 'warn',
-    post_created: 'run', post_now: 'run', round: 'run',
+    post_created: 'run', post_now: 'run', round: 'run', relay_post: 'run',
     admin_message: 'run', broadcast: 'run', user_stopped_all: 'warn', user_updated: undefined,
 };
 
@@ -87,6 +87,7 @@ export function senderBotPage(config) {
             chat_id: '', listener_key: '', via_bot: true, new_posts: true,
             max_times: 20, min_interval: 1, max_interval: 1440, max_active: 3, per_day: 10, quiet_from: '', quiet_to: '',
             driver_contacts: true, contact_button: false, watermark: true, channel_url: '', channel_text: '',
+            relay_enabled: true, relay_channel: '', relay_times: 1,
         },
         formFilled: false,
 
@@ -220,6 +221,7 @@ export function senderBotPage(config) {
             const n = this.data.notify;
             const l = this.data.limits;
             const o = this.data.options ?? {};
+            const r = this.data.relay ?? {};
 
             this.form = {
                 chat_id: n.chat_id ?? '',
@@ -238,6 +240,9 @@ export function senderBotPage(config) {
                 watermark: o.watermark ?? true,
                 channel_url: o.channel_url ?? '',
                 channel_text: o.channel_text ?? '',
+                relay_enabled: r.enabled ?? true,
+                relay_channel: r.channel ?? '',
+                relay_times: r.times ?? 1,
             };
             this.formFilled = true;
         },
@@ -614,6 +619,14 @@ export function senderBotPage(config) {
                 watermark: !!this.form.watermark,
                 channel_url: String(this.form.channel_url || '').trim() || null,
                 channel_text: String(this.form.channel_text || '').trim() || null,
+            }, () => { this.formFilled = false; });
+        },
+
+        saveRelay() {
+            this.act(this.endpoints.relay, 'PATCH', {
+                enabled: !!this.form.relay_enabled,
+                channel: String(this.form.relay_channel || '').trim() || null,
+                times: Math.max(1, Math.min(20, Number(this.form.relay_times) || 1)),
             }, () => { this.formFilled = false; });
         },
 

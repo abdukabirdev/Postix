@@ -1079,6 +1079,7 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::post('/notify/test', 'testNotify')->name('api.telegram.sender-bot.notify.test');
                 Route::patch('/limits', 'limits')->name('api.telegram.sender-bot.limits');
                 Route::patch('/options', 'options')->name('api.telegram.sender-bot.options');
+                Route::patch('/relay', 'relay')->name('api.telegram.sender-bot.relay');
                 Route::get('/history', 'history')->name('api.telegram.sender-bot.history');
                 Route::get('/leads', 'leads')->name('api.telegram.sender-bot.leads');
 

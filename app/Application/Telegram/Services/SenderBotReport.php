@@ -9,6 +9,7 @@ use App\Models\Telegram\TelegramSenderBotEvent;
 use App\Models\Telegram\TelegramSenderBotGroup;
 use App\Models\Telegram\TelegramSenderBotLead;
 use App\Models\Telegram\TelegramSenderBotPost;
+use App\Models\Telegram\TelegramSenderBotRelayAuthor;
 use App\Models\Telegram\TelegramSenderBotSend;
 use App\Models\Telegram\TelegramSenderBotUser;
 use App\Telegram\TelegramProcessLock;
@@ -108,6 +109,7 @@ final class SenderBotReport
                 ->map(fn (TelegramSenderBotPost $p) => [
                     'id' => $p->id,
                     'user' => $p->user?->name(),
+                    'relay' => $p->isRelay() ? ['ref' => $p->relay_ref, 'author' => $p->author_name, 'link' => $p->author_url] : null,
                     'kind' => $p->kind,
                     'text' => mb_substr((string) $p->text, 0, 120),
                     'status' => $p->status,
@@ -122,6 +124,29 @@ final class SenderBotReport
                     'last_error' => $p->last_error,
                     'created_at' => $p->created_at?->toIso8601String(),
                 ]),
+            'relay' => [
+                'options' => SenderBotRelay::options(),
+                'cursor' => SenderBotRelay::cursor(),
+                'posts_today' => TelegramSenderBotPost::query()->whereNotNull('relay_ref')->where('created_at', '>=', SenderBotStats::today())->count(),
+                'without_link_today' => TelegramSenderBotPost::query()->whereNotNull('relay_ref')->whereNull('author_url')->where('created_at', '>=', SenderBotStats::today())->count(),
+                /* Phones masked: the report never carries a whole number. */
+                'authors' => TelegramSenderBotRelayAuthor::query()
+                    ->orderByDesc('last_post_at')
+                    ->limit(50)
+                    ->get()
+                    ->map(fn (TelegramSenderBotRelayAuthor $a) => [
+                        'name' => $a->name,
+                        'phone' => mb_substr($a->phone, 0, 6) . '***' . mb_substr($a->phone, -2),
+                        'status' => $a->status,
+                        'username' => $a->username,
+                        'source' => $a->source,
+                        'error' => $a->error,
+                        'posts' => $a->posts,
+                        'checked_at' => $a->checked_at?->toIso8601String(),
+                        'notified_at' => $a->notified_at?->toIso8601String(),
+                        'last_post_at' => $a->last_post_at?->toIso8601String(),
+                    ]),
+            ],
             'sends' => TelegramSenderBotSend::query()
                 ->with('group:id,title,chat_id')
                 ->latest('id')
