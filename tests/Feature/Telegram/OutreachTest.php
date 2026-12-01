@@ -233,20 +233,38 @@ class OutreachTest extends TestCase
         $this->assertSame('pending', TelegramOutreachMessage::query()->where('target_username', 'admin_two')->value('status'));
     }
 
-    public function test_peer_flood_rests_the_account_and_the_message_waits(): void
+    public function test_a_person_telegram_will_not_deliver_to_is_passed_by_and_the_queue_goes_on(): void
+    {
+        $this->queue(['to' => '@admin_one'])->assertCreated();
+        $this->queue(['to' => '@admin_two'])->assertCreated();
+
+        $this->api->onSend = static fn (array $p) => $p['peer'] === 1001 ? throw new RuntimeException('PEER_FLOOD') : null;
+        $this->flush();
+
+        $row = TelegramOutreachMessage::query()->where('target_username', 'admin_one')->first();
+        $this->assertSame('failed', $row->status);
+        $this->assertStringContainsString('PEER_FLOOD', $row->error);
+        $this->assertNull(app(OutreachSender::class)->pausedUntil(self::SPARE));
+
+        Carbon::setTestNow(now()->addSeconds(37));
+        $this->flush();
+
+        $this->assertCount(1, $this->api->sent);
+        $this->assertSame(1002, $this->api->sent[0]['peer']);
+    }
+
+    public function test_a_flood_wait_rests_the_account_and_the_message_waits(): void
     {
         $this->queue(['to' => '@admin_one'])->assertCreated();
 
-        $this->api->onSend = static fn () => throw new RuntimeException('PEER_FLOOD');
+        $this->api->onSend = static fn () => throw new RuntimeException('FLOOD_WAIT_120');
         $this->flush();
 
-        $row = TelegramOutreachMessage::query()->first();
-        $this->assertSame('pending', $row->status);
-        $this->assertSame(0, $row->attempts);
+        $this->assertSame('pending', TelegramOutreachMessage::query()->first()->status);
         $this->assertNotNull(app(OutreachSender::class)->pausedUntil(self::SPARE));
 
         $this->api->onSend = null;
-        Carbon::setTestNow(now()->addMinutes(30));
+        Carbon::setTestNow(now()->addSeconds(60));
         $this->flush();
         $this->assertSame([], $this->api->sent);
 

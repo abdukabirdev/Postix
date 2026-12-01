@@ -18,8 +18,8 @@ use Throwable;
  * writes down the answers that come back.
  *
  * A one-off job of a few hours: 100 messages an hour (one every GAP_SECONDS),
- * a follow-up in a talk that is going first. When Telegram limits the
- * account (PEER_FLOOD) it rests an hour, a flood wait as long as Telegram
+ * a follow-up in a talk that is going first. A person Telegram will not
+ * deliver to (PEER_FLOOD) is marked and passed by; a flood wait as long as Telegram
  * says; the message waits in the queue meanwhile.
  *
  * $telegram is the account's API (the listener's handler itself).
@@ -33,8 +33,6 @@ final class OutreachSender
 
     /** 100 an hour. */
     private const GAP_SECONDS = 36;
-
-    private const PEER_FLOOD_PAUSE_SECONDS = 3600;
 
     private const REPLY_KEEP = 2000;
 
@@ -267,9 +265,13 @@ final class OutreachSender
 
         Log::warning('Outreach: send failed', ['id' => $row->id, 'account_id' => $row->telegram_account_id, 'error' => $error]);
 
+        /*
+         * Telegram refuses this one person, not the account: the next ones
+         * go through (seen 11-30 on two accounts). Marked as not delivered,
+         * the queue goes on.
+         */
         if (str_contains($error, 'PEER_FLOOD')) {
-            $this->pause($row->telegram_account_id, self::PEER_FLOOD_PAUSE_SECONDS, 'PEER_FLOOD: Telegram limited writing to strangers');
-            $this->backToQueue($row, 'FLOOD ' . $error);
+            $this->fail($row, 'PEER_FLOOD: Telegram did not deliver to this person');
 
             return;
         }
