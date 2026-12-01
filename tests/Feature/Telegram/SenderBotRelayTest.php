@@ -1,0 +1,314 @@
+<?php
+
+namespace Tests\Feature\Telegram;
+
+use App\Application\Telegram\Services\SenderBotDelivery;
+use App\Application\Telegram\Services\SenderBotRelay;
+use App\Application\Telegram\Services\SenderBotSettings;
+use App\Application\Telegram\Support\BotApi;
+use App\Models\Telegram\OperationUser;
+use App\Models\Telegram\TelegramListener;
+use App\Models\Telegram\TelegramSenderBotGroup;
+use App\Models\Telegram\TelegramSenderBotPost;
+use App\Models\Telegram\TelegramSenderBotRelayAuthor;
+use App\Models\Telegram\TelegramSetting;
+use danog\MadelineProto\RPCErrorException;
+use danog\MadelineProto\SimpleEventHandler;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
+use ReflectionClass;
+use Tests\TestCase;
+
+final class FakeRelayHandler extends SimpleEventHandler
+{
+}
+
+/** messages.*: the channel's history and the messages the account wrote. */
+final class FakeRelayMessages
+{
+    /** @var list<array<string, mixed>> newest first, as Telegram gives them */
+    public array $history = [];
+
+    /** @var list<array<string, mixed>> */
+    public array $sent = [];
+
+    public function getHistory(array $params): array
+    {
+        $min = (int) ($params['min_id'] ?? 0);
+
+        return ['messages' => array_values(array_filter($this->history, static fn (array $m) => $m['id'] > $min))];
+    }
+
+    public function sendMessage(array $params): array
+    {
+        $this->sent[] = $params;
+
+        return ['_' => 'updateShortSentMessage'];
+    }
+}
+
+/** contacts.resolvePhone: the users by phone; a phone missing here is nobody's. */
+final class FakeRelayContacts
+{
+    /** @var array<string, array<string, mixed>> */
+    public array $users = [];
+
+    /** @var list<string> */
+    public array $asked = [];
+
+    public function resolvePhone(string $phone, mixed ...$rest): array
+    {
+        $this->asked[] = $phone;
+
+        if (! isset($this->users[$phone])) {
+            throw new RPCErrorException('PHONE_NOT_OCCUPIED', 400);
+        }
+
+        return ['users' => [$this->users[$phone]]];
+    }
+}
+
+/**
+ * The cargo requests of the channel taken by the listener and posted by
+ * the sender bot on behalf of the manager named in them.
+ */
+final class SenderBotRelayTest extends TestCase
+{
+    private const TOKEN = '123456789:AAccccccccccccccccccccccccccccccccc';
+
+    private const ADMIN = 8028326577;
+
+    private const CHANNEL = -1001269019477;
+
+    private FakeRelayMessages $messages;
+
+    private FakeRelayContacts $contacts;
+
+    private SimpleEventHandler $telegram;
+
+    /** @var list<array{method: string, params: array<string, mixed>}> */
+    private array $sent = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        (include database_path('migrations/2026_10_05_100000_create_telegram_settings_table.php'))->up();
+        (include database_path('migrations/2026_11_17_100000_create_telegram_sender_bot_tables.php'))->up();
+        (include database_path('migrations/2026_11_17_200000_extend_telegram_sender_bot_tables.php'))->up();
+        (include database_path('migrations/2026_12_01_100000_add_control_to_telegram_sender_bot_users_table.php'))->up();
+        (include database_path('migrations/2026_12_01_120000_add_relay_to_telegram_sender_bot.php'))->up();
+
+        Schema::create('telegram_listeners', function (Blueprint $table): void {
+            $table->id();
+            $table->string('key', 32)->unique();
+            $table->string('name');
+            $table->unsignedBigInteger('telegram_account_id')->nullable();
+            $table->boolean('is_enabled')->default(true);
+            $table->json('duties')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('operation_users', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name');
+            $table->string('name_normalized')->index();
+            $table->string('telegram_username')->nullable();
+            $table->unsignedBigInteger('telegram_id')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('telegram_resolved_phones', function (Blueprint $table): void {
+            $table->id();
+            $table->string('phone_normalized');
+            $table->unsignedBigInteger('telegram_user_id')->nullable();
+            $table->string('telegram_username')->nullable();
+            $table->timestamp('resolved_at')->nullable();
+            $table->timestamps();
+        });
+
+        config(['services.telegram.sender_bot_group_gap' => 0]);
+
+        $this->app->make(SenderBotSettings::class)->saveToken(self::TOKEN, ['id' => 900, 'username' => 'our_sender_bot', 'name' => 'Sender']);
+
+        TelegramListener::query()->create(['key' => 'zanjeer', 'name' => 'Shohruh', 'telegram_account_id' => 1, 'is_enabled' => true]);
+
+        $this->messages = new FakeRelayMessages();
+        $this->contacts = new FakeRelayContacts();
+
+        $handler = (new ReflectionClass(FakeRelayHandler::class))->newInstanceWithoutConstructor();
+        $handler->messages = $this->messages;
+        $handler->contacts = $this->contacts;
+        $this->telegram = $handler;
+
+        Http::fake(function (Request $request) {
+            $this->sent[] = ['method' => basename(parse_url($request->url(), PHP_URL_PATH)), 'params' => $request->data()];
+
+            return Http::response(['ok' => true, 'result' => ['message_id' => 77]]);
+        });
+
+        TelegramSenderBotGroup::query()->create(['chat_id' => -1001, 'title' => 'Haydovchilar', 'is_active' => true, 'bot_status' => 'administrator']);
+    }
+
+    public function test_a_request_is_read_into_the_code_the_phone_and_the_manager(): void
+    {
+        $this->assertSame(
+            ['ref' => 'EGS22142', 'phone' => '+998933891467', 'name' => "MUSAYEV ISMOIL DILSHOD O'G'LI"],
+            SenderBotRelay::parse($this->request('EGS22142', '+998933891467', "MUSAYEV ISMOIL DILSHOD O'G'LI")),
+        );
+        $this->assertNull(SenderBotRelay::parse('Hammaga salom!'));
+        $this->assertSame('egsgrouplogisticsrequest', SenderBotRelay::channelName('https://t.me/egsgrouplogisticsrequest'));
+        $this->assertSame('egsgrouplogisticsrequest', SenderBotRelay::channelName('@egsgrouplogisticsrequest'));
+        $this->assertSame('', SenderBotRelay::channelName('not a channel'));
+    }
+
+    public function test_the_first_look_only_remembers_where_the_channel_is(): void
+    {
+        $this->channelHas(10, 'EGS1', '+998933891467', 'ALIYEV ALI');
+
+        $this->poll();
+
+        $this->assertSame(0, TelegramSenderBotPost::query()->count());
+        $this->assertSame(10, SenderBotRelay::cursor()['last_id']);
+    }
+
+    public function test_a_new_request_goes_to_the_groups_with_the_managers_link_from_our_people(): void
+    {
+        OperationUser::query()->create(['name' => "MUSAYEV ISMOIL DILSHOD O'G'LI", 'name_normalized' => OperationUser::normalizeName("MUSAYEV ISMOIL DILSHOD O`G`LI"), 'telegram_username' => '@ismoil_m']);
+        $this->seen(10);
+        $this->channelHas(11, 'EGS22142', '+998933891467', "MUSAYEV ISMOIL DILSHOD O'G'LI");
+
+        $this->poll();
+
+        $post = TelegramSenderBotPost::query()->sole();
+        $this->assertNull($post->sender_bot_user_id);
+        $this->assertSame('EGS22142', $post->relay_ref);
+        $this->assertSame('https://t.me/ismoil_m', $post->author_url);
+        $this->assertSame(self::CHANNEL, $post->source_chat_id);
+        $this->assertSame([], $this->contacts->asked, 'found in our people: Telegram is not asked');
+        $this->assertSame([], $this->messages->sent, 'the admin is not bothered');
+        $this->assertSame(11, SenderBotRelay::cursor()['last_id']);
+
+        $this->app->make(SenderBotDelivery::class)->dispatch(new BotApi(self::TOKEN), fn () => null);
+
+        $this->assertSame([], collect($this->sent)->where('method', 'copyMessage')->all(), 'the bot is not in the channel: never copied');
+        $sent = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', -1001)['params'];
+        $this->assertStringStartsWith('EGS22142', $sent['text']);
+        $this->assertStringContainsString('+998933891467', $sent['text']);
+        $this->assertSame('https://t.me/ismoil_m', $sent['reply_markup']['inline_keyboard'][0][0]['url']);
+        $this->assertSame('success', $sent['reply_markup']['inline_keyboard'][0][0]['style']);
+        $this->assertSame(TelegramSenderBotPost::STATUS_DONE, $post->fresh()->status);
+    }
+
+    public function test_the_link_is_found_by_the_phone_in_telegram_and_kept(): void
+    {
+        $this->contacts->users['+998946551144'] = ['_' => 'user', 'id' => 501, 'username' => 'farxod_x'];
+        $this->seen(10);
+        $this->channelHas(11, 'EGS22220', '+998946551144', 'XASANOV FARXOD TAXIROVICH');
+
+        $this->poll();
+
+        $this->assertSame('https://t.me/farxod_x', TelegramSenderBotPost::query()->sole()->author_url);
+        $author = TelegramSenderBotRelayAuthor::query()->sole();
+        $this->assertSame(TelegramSenderBotRelayAuthor::STATUS_FOUND, $author->status);
+        $this->assertSame(TelegramSenderBotRelayAuthor::SOURCE_TELEGRAM, $author->source);
+        $this->assertSame(501, $author->telegram_user_id);
+
+        /* The next request of the same manager: the kept link, Telegram not asked again. */
+        $this->channelHas(12, 'EGS22221', '+998946551144', 'XASANOV FARXOD TAXIROVICH');
+        $this->poll();
+
+        $this->assertSame(['+998946551144'], $this->contacts->asked);
+        $this->assertSame(2, TelegramSenderBotPost::query()->whereNotNull('author_url')->count());
+    }
+
+    public function test_no_link_the_request_goes_without_the_button_and_the_admin_is_told_once(): void
+    {
+        $this->contacts->users['+998933890039'] = ['_' => 'user', 'id' => 502];
+        $this->seen(10);
+        $this->channelHas(11, 'EGS22227', '+998933890039', 'ABDUKARIM TOSHMUQUMOV');
+
+        $this->poll();
+
+        $post = TelegramSenderBotPost::query()->sole();
+        $this->assertNull($post->author_url);
+        $this->assertSame(TelegramSenderBotRelayAuthor::STATUS_NO_USERNAME, TelegramSenderBotRelayAuthor::query()->sole()->status);
+
+        $this->assertCount(1, $this->messages->sent);
+        $this->assertSame(self::ADMIN, $this->messages->sent[0]['peer']);
+        $this->assertStringContainsString('EGS22227', $this->messages->sent[0]['message']);
+        $this->assertStringContainsString('ABDUKARIM TOSHMUQUMOV', $this->messages->sent[0]['message']);
+        $this->assertStringContainsString('+998933890039', $this->messages->sent[0]['message']);
+
+        $this->app->make(SenderBotDelivery::class)->dispatch(new BotApi(self::TOKEN), fn () => null);
+
+        $sent = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', -1001)['params'];
+        $rows = $sent['reply_markup']['inline_keyboard'];
+        $this->assertNotContains('success', array_column($rows[0], 'style'), 'no green button without a link');
+
+        /* The next request of the same manager the same day: no second message to the admin. */
+        $this->channelHas(12, 'EGS22228', '+998933890039', 'ABDUKARIM TOSHMUQUMOV');
+        $this->poll();
+
+        $this->assertSame(2, TelegramSenderBotPost::query()->count());
+        $this->assertCount(1, $this->messages->sent);
+    }
+
+    public function test_a_repeated_or_old_request_is_not_posted(): void
+    {
+        $this->seen(10);
+        $this->channelHas(11, 'EGS1', '+998933891467', 'ALIYEV ALI');
+        $this->channelHas(12, 'EGS1', '+998933891467', 'ALIYEV ALI');
+        $this->channelHas(13, 'EGS2', '+998933891467', 'ALIYEV ALI', date: now()->subHours(3)->getTimestamp());
+
+        $this->poll();
+
+        $this->assertSame(['EGS1'], TelegramSenderBotPost::query()->pluck('relay_ref')->all());
+        $this->assertSame(13, SenderBotRelay::cursor()['last_id']);
+    }
+
+    public function test_off_or_another_listener_reads_nothing(): void
+    {
+        $this->seen(10);
+        $this->channelHas(11, 'EGS1', '+998933891467', 'ALIYEV ALI');
+
+        SenderBotRelay::save(false, null, 1);
+        $this->poll();
+        $this->assertSame(0, TelegramSenderBotPost::query()->count());
+
+        SenderBotRelay::save(true, null, 1);
+        $this->app->make(SenderBotRelay::class)->poll($this->telegram, 'other');
+        $this->assertSame(0, TelegramSenderBotPost::query()->count());
+
+        $this->poll();
+        $this->assertSame(1, TelegramSenderBotPost::query()->count());
+    }
+
+    private function poll(): void
+    {
+        $this->app->make(SenderBotRelay::class)->poll($this->telegram, 'zanjeer');
+    }
+
+    private function seen(int $lastId): void
+    {
+        TelegramSetting::set(SenderBotRelay::CURSOR_KEY, ['last_id' => $lastId, 'chat_id' => null, 'channel' => SenderBotRelay::DEFAULTS['channel']]);
+    }
+
+    private function channelHas(int $id, string $ref, string $phone, string $name, ?int $date = null): void
+    {
+        array_unshift($this->messages->history, [
+            '_' => 'message',
+            'id' => $id,
+            'peer_id' => self::CHANNEL,
+            'date' => $date ?? now()->getTimestamp(),
+            'message' => $this->request($ref, $phone, $name),
+        ]);
+    }
+
+    private function request(string $ref, string $phone, string $name): string
+    {
+        return "{$ref}\n\n🇺🇿 Наманган, Узбекистан → 🇷🇺 Иваново, Россия\n\n🚚 Тент: Объём: 96 M3\n⚖️ Вес: 22 Т\n📦 Кол-во машин: 2\n🗓 Дата погрузки: 01.12.2026\n\n🪝🏗 Задняя\n\n📞💬 {$phone}\n{$name}";
+    }
+}
