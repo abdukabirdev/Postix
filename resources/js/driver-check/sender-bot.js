@@ -32,7 +32,7 @@ const LEAD_TONES = { link_given: 'ok', contact_sent: 'ok', contact_asked: 'warn'
 const EVENT_TONES = {
     approved: 'ok', approved_auto: 'ok', cargo_on: 'ok', unblocked: 'ok', post_done: 'ok', lead_link: 'ok', lead_contact: 'ok', group_joined: 'ok', group_on: 'ok',
     rejected: 'bad', blocked: 'bad', post_failed: 'bad', lead_not_found: 'bad', group_left: 'bad',
-    requested: 'warn', post_paused: 'warn', lead_asked: 'warn', cargo_off: 'warn', cargo_stopped_all: 'warn',
+    requested: 'warn', post_paused: 'warn', post_day_full: 'warn', lead_asked: 'warn', cargo_off: 'warn', cargo_stopped_all: 'warn',
     post_created: 'run', post_now: 'run', round: 'run', relay_post: 'run', cargo_quick: 'run',
     admin_message: 'run', broadcast: 'run', user_stopped_all: 'warn', user_updated: undefined,
 };
@@ -85,7 +85,7 @@ export function senderBotPage(config) {
         /* The forms: filled from the first answer and after a save, not by the refreshes. */
         form: {
             chat_id: '', listener_key: '', via_bot: true, new_posts: true,
-            max_times: 20, min_interval: 1, max_interval: 1440, max_active: 3, per_day: 10, quiet_from: '', quiet_to: '',
+            max_times: 5, min_interval: 1, max_interval: 1440, max_active: 3, per_day: 100, quiet_from: '', quiet_to: '',
             driver_contacts: true, contact_button: false, watermark: true, channel_url: '', channel_text: '',
             relay_enabled: true, relay_channel: '', relay_times: 5, relay_interval: 60, relay_quick_times: 4, relay_quick_interval: 60, relay_notify_authors: true,
         },
@@ -233,7 +233,7 @@ export function senderBotPage(config) {
                 min_interval: l.min_interval,
                 max_interval: l.max_interval,
                 max_active: l.max_active ?? 3,
-                per_day: l.per_day ?? 10,
+                per_day: l.per_day ?? 100,
                 quiet_from: l.quiet_from ?? '',
                 quiet_to: l.quiet_to ?? '',
                 driver_contacts: o.driver_contacts ?? true,

@@ -40,9 +40,14 @@ final class SenderBotSettings
     /** The owner is told until the panel says otherwise. */
     public const DEFAULT_ADMIN_CHAT = JoinBotSettings::DEFAULT_REPORT_CHAT;
 
-    public const DEFAULT_LIMITS = ['max_times' => 20, 'min_interval' => 1, 'max_interval' => 1440, 'max_active' => 3, 'per_day' => 10];
+    /**
+     * The owner, 12-02: a post goes 1 to 5 times; a person sends at most 100
+     * rounds a day (per_day counts rounds, not posts - see
+     * SenderBotPosts::roundsToday).
+     */
+    public const DEFAULT_LIMITS = ['max_times' => 5, 'min_interval' => 1, 'max_interval' => 1440, 'max_active' => 3, 'per_day' => 100];
 
-    /** The most posts one person may have running, and start in a day, the panel takes. */
+    /** The most posts one person may have running, and rounds a day, the panel takes. */
     public const MAX_ACTIVE = 50;
 
     public const MAX_PER_DAY = 500;
@@ -159,7 +164,7 @@ final class SenderBotSettings
      * (channel_text, a link to channel_url), with coloured buttons; see
      * SenderBotWatermark.
      *
-     * @return array{driver_contacts: bool, contact_button: bool, watermark: bool, channel_url: string, channel_text: string}
+     * @return array{driver_contacts: bool, contact_button: bool, watermark: bool, channel_url: string, channel_text: string
      */
     public function options(): array
     {
@@ -221,7 +226,7 @@ final class SenderBotSettings
 
     /**
      * What one post and one person may: rounds, the pause, posts running at
-     * once, posts started in a day; and the quiet hours (HH:MM, both or
+     * once, rounds sent in a day; and the quiet hours (HH:MM, both or
      * neither) when no round goes - those are put off till the end.
      *
      * @return array{max_times: int, min_interval: int, max_interval: int, max_active: int, per_day: int, quiet_from: string|null, quiet_to: string|null}

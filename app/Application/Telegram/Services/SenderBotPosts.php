@@ -7,9 +7,11 @@ namespace App\Application\Telegram\Services;
 use App\Models\Telegram\TelegramSenderBotEvent;
 use App\Models\Telegram\TelegramSenderBotGroup;
 use App\Models\Telegram\TelegramSenderBotPost;
+use App\Models\Telegram\TelegramSenderBotSend;
 use App\Models\Telegram\TelegramSenderBotUser;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * What can be done to a post, the same from the bot (the person, the
@@ -43,9 +45,7 @@ final class SenderBotPosts
             return ['limit_active', ['max' => $maxActive]];
         }
 
-        $today = $user->posts()->where('created_at', '>=', now()->timezone(config('app.timezone'))->startOfDay())->count();
-
-        if ($today >= $perDay) {
+        if ($this->roundsToday($user) >= $perDay) {
             return ['limit_day', ['max' => $perDay]];
         }
 
@@ -53,7 +53,42 @@ final class SenderBotPosts
     }
 
     /**
-     * The person's own limits set in the panel, else the common ones.
+     * The person's own posts' rounds that went out today (one round = the
+     * post once into every group). The day limit counts these (the owner,
+     * 12-02: 100 a day); the channel's cargo requests are nobody's and are
+     * not counted.
+     */
+    public function roundsToday(TelegramSenderBotUser $user): int
+    {
+        $rounds = TelegramSenderBotSend::query()
+            ->join('telegram_sender_bot_posts as p', 'p.id', '=', 'telegram_sender_bot_sends.sender_bot_post_id')
+            ->where('p.sender_bot_user_id', $user->id)
+            ->where('telegram_sender_bot_sends.created_at', '>=', self::dayStart())
+            ->select('telegram_sender_bot_sends.sender_bot_post_id', 'telegram_sender_bot_sends.round')
+            ->distinct();
+
+        return DB::query()->fromSub($rounds, 'r')->count();
+    }
+
+    /**
+     * The person may send no more rounds today: the day limit is reached
+     * (the admin has none).
+     */
+    public function dayFull(TelegramSenderBotUser $user): bool
+    {
+        return ! $this->settings->isAdmin($user->telegram_user_id)
+            && $this->roundsToday($user) >= $this->limitsOf($user)['per_day'];
+    }
+
+    /** When today began, in the app's time zone. */
+    public static function dayStart(): Carbon
+    {
+        return now()->timezone(config('app.timezone'))->startOfDay();
+    }
+
+    /**
+     * The person's own limits set in the panel, else the common ones:
+     * posts running at once, rounds a day.
      *
      * @return array{max_active: int, per_day: int}
      */

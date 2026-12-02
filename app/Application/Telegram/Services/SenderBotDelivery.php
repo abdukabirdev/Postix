@@ -156,6 +156,12 @@ final class SenderBotDelivery
 
     private function round(BotApi $api, TelegramSenderBotPost $post, callable $say): int
     {
+        if ($post->user !== null && ! $post->isRelay() && $this->posts->dayFull($post->user)) {
+            $this->putOffTillTomorrow($api, $post, $say);
+
+            return 0;
+        }
+
         $round = $post->sent_times + 1;
 
         /* Taken by this process: a second one (or a stop pressed meanwhile) finds it changed. */
@@ -250,6 +256,37 @@ final class SenderBotDelivery
             ->update(['next_at' => $next, 'last_error' => $post->last_error]);
 
         return $copied;
+    }
+
+    /**
+     * The person sent their rounds of the day (SenderBotPosts::roundsToday):
+     * the rest of this post goes tomorrow (the quiet hours may put it off
+     * further), and the person is told.
+     */
+    private function putOffTillTomorrow(BotApi $api, TelegramSenderBotPost $post, callable $say): void
+    {
+        $tomorrow = SenderBotPosts::dayStart()->addDay();
+
+        $moved = TelegramSenderBotPost::query()
+            ->whereKey($post->id)
+            ->where('status', TelegramSenderBotPost::STATUS_ACTIVE)
+            ->where('sent_times', $post->sent_times)
+            ->update(['next_at' => $tomorrow]);
+
+        if ($moved === 0) {
+            return;
+        }
+
+        $max = $this->posts->limitsOf($post->user)['per_day'];
+
+        SenderBotHistory::add('post_day_full', post: $post, data: ['max' => $max, 'left' => $post->times - $post->sent_times]);
+        $this->dialog->tell($api, $post->user, 'day_full', [
+            'id' => $post->id,
+            'max' => $max,
+            'left' => $post->times - $post->sent_times,
+            'time' => $tomorrow->format('d.m H:i'),
+        ]);
+        $say("post #{$post->id}: the person's {$max} rounds of today are out, the rest goes tomorrow");
     }
 
     /**

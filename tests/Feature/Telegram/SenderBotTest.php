@@ -145,7 +145,7 @@ final class SenderBotTest extends TestCase
         $this->assertSame(SenderBotDialog::STEP_TIMES, $person->fresh()->step);
 
         $dialog->message($this->api, $this->message('999'));
-        $this->assertStringContainsString('Нужно число от 1 до 20', $this->last('sendMessage')['text']);
+        $this->assertStringContainsString('Нужно число от 1 до 5', $this->last('sendMessage')['text']);
 
         $dialog->message($this->api, $this->message('3'));
         $this->assertSame(SenderBotDialog::STEP_INTERVAL, $person->fresh()->step);
@@ -510,6 +510,81 @@ final class SenderBotTest extends TestCase
         $this->assertStringContainsString('это предел', $this->last('sendMessage')['text']);
     }
 
+    public function test_a_post_goes_at_most_five_times(): void
+    {
+        $this->group(-1001, true);
+        $person = $this->approved();
+        $dialog = $this->app->make(SenderBotDialog::class);
+
+        $dialog->message($this->api, $this->message('✉️ Отправить сообщение'));
+        $dialog->message($this->api, $this->message('Нужны водители', id: 55));
+
+        $offered = array_merge(...array_map(fn (array $row) => array_column($row, 'text'), $this->last('sendMessage')['reply_markup']['keyboard']));
+        $this->assertContains('1', $offered);
+        $this->assertContains('5', $offered);
+        $this->assertNotContains('10', $offered);
+
+        $dialog->message($this->api, $this->message('6'));
+        $this->assertSame(SenderBotDialog::STEP_TIMES, $person->fresh()->step);
+
+        $dialog->message($this->api, $this->message('1'));
+        $this->assertSame(SenderBotDialog::STEP_CONFIRM, $person->fresh()->step);
+    }
+
+    public function test_rounds_over_the_day_limit_go_tomorrow_and_no_new_post_today(): void
+    {
+        $this->travelTo(now()->timezone(config('app.timezone'))->setTime(12, 0));
+        $this->app->make(SenderBotSettings::class)->saveLimits(5, 1, 1440, 3, 2);
+        $this->group(-1001, true);
+        $this->group(-1002, true);
+        $person = $this->approved();
+        $post = $this->makePost($person, times: 5, interval: 1);
+        $delivery = $this->app->make(SenderBotDelivery::class);
+
+        $delivery->dispatch($this->api, fn () => null);
+        $this->travel(1)->minutes();
+        $delivery->dispatch($this->api, fn () => null);
+        $this->assertSame(2, $post->fresh()->sent_times, 'two rounds = 4 copies, the limit counts rounds');
+
+        $this->travel(1)->minutes();
+        $this->sent = [];
+        $delivery->dispatch($this->api, fn () => null);
+
+        $post->refresh();
+        $this->assertSame([], collect($this->sent)->where('method', 'copyMessage')->all());
+        $this->assertSame(2, $post->sent_times);
+        $this->assertSame(TelegramSenderBotPost::STATUS_ACTIVE, $post->status);
+        $this->assertSame('00:00', $post->next_at->timezone(config('app.timezone'))->format('H:i'));
+        $this->assertTrue($post->next_at->timezone(config('app.timezone'))->isTomorrow());
+        $this->assertStringContainsString('предел на день', $this->last('sendMessage')['text']);
+        $this->assertSame(1, TelegramSenderBotEvent::query()->where('type', 'post_day_full')->count());
+
+        $this->app->make(SenderBotDialog::class)->message($this->api, $this->message('✉️ Отправить сообщение'));
+        $this->assertNull($person->fresh()->step);
+        $this->assertStringContainsString('Сегодня уже ушло 2 отправок', $this->last('sendMessage')['text']);
+
+        $this->travelTo(now()->timezone(config('app.timezone'))->addDay()->setTime(0, 1));
+        $delivery->dispatch($this->api, fn () => null);
+        $this->assertSame(3, $post->fresh()->sent_times, 'a new day, the rounds go on');
+    }
+
+    public function test_the_saved_limits_become_five_times_and_100_rounds_a_day(): void
+    {
+        $settings = $this->app->make(SenderBotSettings::class);
+        $settings->saveLimits(20, 2, 600, 3, 10);
+        $person = $this->approved();
+        $person->forceFill(['limit_per_day' => 3])->save();
+
+        (include database_path('migrations/2026_12_02_160000_sender_bot_day_limit_in_rounds.php'))->up();
+
+        $limits = $settings->limits();
+        $this->assertSame(5, $limits['max_times']);
+        $this->assertSame(100, $limits['per_day']);
+        $this->assertSame(2, $limits['min_interval']);
+        $this->assertSame(600, $limits['max_interval']);
+        $this->assertSame(15, $person->fresh()->limit_per_day, 'their own 3 posts a day = 15 rounds');
+    }
+
     public function test_in_the_quiet_hours_the_rounds_wait_till_their_end(): void
     {
         $this->travelTo(now()->timezone(config('app.timezone'))->setTime(23, 30));
@@ -795,7 +870,7 @@ final class SenderBotTest extends TestCase
         $this->assertSame(1, $found[0]['today_posts']);
         $this->assertSame(1, $found[0]['copies']);
         $this->assertSame(1, $found[0]['copies_today']);
-        $this->assertSame(['max_active' => 3, 'per_day' => 10], $found[0]['limits']);
+        $this->assertSame(['max_active' => 3, 'per_day' => 100], $found[0]['limits']);
 
         $this->assertCount(1, $this->getJson('/api/telegram/sender-bot/users?q=@ali_uz')->json('users'));
         $this->assertCount(1, $this->getJson('/api/telegram/sender-bot/posts?q=' . urlencode('водители') . '&today=1')->json('posts'));

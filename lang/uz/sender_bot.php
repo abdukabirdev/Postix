@@ -60,7 +60,8 @@ return [
     'cancelled' => 'Bekor qilindi.',
     'no_groups' => "Administrator hali yuborish uchun guruh qo‘shmagan. Keyinroq urinib ko‘ring.",
     'limit_active' => "⏳ Sizda allaqachon :max ta ketayotgan xabar bor — bu chegara. Tugashini kuting yoki «📋 Mening xabarlarim» da birini to‘xtating.",
-    'limit_day' => "⏳ Bugun :max ta xabar boshladingiz — bu kunlik chegara. Ertaga yana mumkin.",
+    'limit_day' => "⏳ Bugun :max marta yuborildi — bu kunlik chegara. Ertaga yana mumkin.",
+    'day_full' => "⏳ #:id xabar: bugun :max marta yuborildi — bu kunlik chegara. Qolganlari (:left) ertaga, :time dan yuboriladi.",
 
     'groups_list' => "Xabarlar shu guruhlarga yuboriladi:\n\n:list",
     'groups_no_link' => "Havolasi yo‘q guruhlarning ochiq manzili yo‘q — havolani administratordan so‘rang.",
