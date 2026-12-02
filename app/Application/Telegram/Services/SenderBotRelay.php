@@ -41,6 +41,11 @@ use Throwable;
  *
  * A request posted again (the channel repeats some) goes once a day; one
  * found older than MAX_AGE (the listener was down) is passed by.
+ *
+ * Each request goes `times` rounds `interval` minutes apart (the owner,
+ * 12-02: 5 times, every hour). Its manager, when they are in the bot,
+ * gets its card there and may stop it (SenderBotCargo); one who turned
+ * their cargo off finds it waiting paused.
  */
 final class SenderBotRelay
 {
@@ -51,8 +56,18 @@ final class SenderBotRelay
     public const DEFAULTS = [
         'enabled' => true,
         'channel' => 'egsgrouplogisticsrequest',
-        'times' => 1,
+        'times' => 5,
+        'interval' => 60,
+        /* "4 times in the next 4 hours": the manager's button under a request. */
+        'quick_times' => 4,
+        'quick_interval' => 60,
+        /* The manager in the bot hears of each new and finished request of theirs. */
+        'notify_authors' => true,
     ];
+
+    public const MAX_TIMES = 20;
+
+    public const MAX_INTERVAL = 1440;
 
     /** A request older than this is not posted any more, seconds. */
     private const MAX_AGE = 7200;
@@ -76,10 +91,13 @@ final class SenderBotRelay
 
     private static bool $running = false;
 
-    public function __construct(private readonly SenderBotSettings $settings) {}
+    public function __construct(
+        private readonly SenderBotSettings $settings,
+        private readonly SenderBotCargo $cargo,
+    ) {}
 
     /**
-     * @return array{enabled: bool, channel: string, times: int}
+     * @return array{enabled: bool, channel: string, times: int, interval: int, quick_times: int, quick_interval: int, notify_authors: bool}
      */
     public static function options(): array
     {
@@ -87,23 +105,39 @@ final class SenderBotRelay
         $saved = is_array($saved) ? $saved : [];
 
         $channel = self::channelName((string) ($saved['channel'] ?? ''));
+        $number = static fn (string $key, int $max): int => max(1, min($max, (int) ($saved[$key] ?? self::DEFAULTS[$key])));
 
         return [
             'enabled' => filter_var($saved['enabled'] ?? self::DEFAULTS['enabled'], FILTER_VALIDATE_BOOLEAN),
             'channel' => $channel !== '' ? $channel : self::DEFAULTS['channel'],
-            'times' => max(1, min(20, (int) ($saved['times'] ?? self::DEFAULTS['times']))),
+            'times' => $number('times', self::MAX_TIMES),
+            'interval' => $number('interval', self::MAX_INTERVAL),
+            'quick_times' => $number('quick_times', self::MAX_TIMES),
+            'quick_interval' => $number('quick_interval', self::MAX_INTERVAL),
+            'notify_authors' => filter_var($saved['notify_authors'] ?? self::DEFAULTS['notify_authors'], FILTER_VALIDATE_BOOLEAN),
         ];
     }
 
-    public static function save(bool $enabled, ?string $channel, int $times): void
+    /**
+     * The panel's card. What $more does not give keeps its saved value.
+     *
+     * @param array{interval?: int|null, quick_times?: int|null, quick_interval?: int|null, notify_authors?: bool|null} $more
+     */
+    public static function save(bool $enabled, ?string $channel, int $times, array $more = []): void
     {
-        $before = self::options()['channel'];
+        $current = self::options();
+        $before = $current['channel'];
         $channel = self::channelName((string) $channel);
+        $more = array_filter($more, static fn ($v) => $v !== null);
 
         TelegramSetting::set(self::SETTINGS_KEY, [
             'enabled' => $enabled,
             'channel' => $channel !== '' ? $channel : self::DEFAULTS['channel'],
-            'times' => max(1, min(20, $times)),
+            'times' => max(1, min(self::MAX_TIMES, $times)),
+            'interval' => max(1, min(self::MAX_INTERVAL, (int) ($more['interval'] ?? $current['interval']))),
+            'quick_times' => max(1, min(self::MAX_TIMES, (int) ($more['quick_times'] ?? $current['quick_times']))),
+            'quick_interval' => max(1, min(self::MAX_INTERVAL, (int) ($more['quick_interval'] ?? $current['quick_interval']))),
+            'notify_authors' => (bool) ($more['notify_authors'] ?? $current['notify_authors']),
         ]);
 
         /* Another channel: read from its newest request on, not from the old one's number. */
@@ -218,7 +252,7 @@ final class SenderBotRelay
     }
 
     /**
-     * @param array{enabled: bool, channel: string, times: int} $options
+     * @param array<string, mixed> $options
      */
     private function read(SimpleEventHandler $telegram, array $options): void
     {
@@ -276,7 +310,7 @@ final class SenderBotRelay
 
     /**
      * @param array<string, mixed> $message
-     * @param array{enabled: bool, channel: string, times: int} $options
+     * @param array<string, mixed> $options
      */
     private function take(SimpleEventHandler $telegram, array $message, int $chatId, array $options): void
     {
@@ -306,6 +340,10 @@ final class SenderBotRelay
         $author = $this->author($telegram, $request['phone'], $request['name']);
         $url = $author->url();
         $payload = self::withLink($text, $request['name'], $url !== null ? (string) $author->username : null);
+        $operatorId = $this->operatorId($request['name'], $author);
+
+        /* A manager of it in the bot turned their cargo off: it waits for them, paused. */
+        $held = $this->cargo->ownersOf($author->telegram_user_id, $operatorId, $url)->contains(fn ($owner) => (bool) $owner->cargo_off);
 
         $post = TelegramSenderBotPost::query()->create([
             'sender_bot_user_id' => null,
@@ -316,14 +354,17 @@ final class SenderBotRelay
             'group_ids' => null,
             'payload' => $payload,
             'times' => $options['times'],
-            'interval_minutes' => $options['times'] > 1 ? max(1, $this->settings->limits()['min_interval']) : 0,
+            'interval_minutes' => $options['times'] > 1 ? $options['interval'] : 0,
             'sent_times' => 0,
             'next_at' => now(),
-            'status' => TelegramSenderBotPost::STATUS_ACTIVE,
+            'status' => $held ? TelegramSenderBotPost::STATUS_PAUSED : TelegramSenderBotPost::STATUS_ACTIVE,
+            'paused_at' => $held ? now() : null,
             'relay_ref' => $ref,
             'author_name' => $request['name'],
             'author_phone' => $request['phone'],
             'author_url' => $url,
+            'author_operation_user_id' => $operatorId,
+            'author_telegram_id' => $author->telegram_user_id,
         ]);
 
         $author->forceFill(['posts' => $author->posts + 1, 'last_post_at' => now()])->save();
@@ -332,11 +373,35 @@ final class SenderBotRelay
             'ref' => $ref,
             'author' => $request['name'] ?? $request['phone'],
             'link' => $url,
+            'held' => $held ? true : null,
         ], static fn ($v) => $v !== null));
 
         if ($url === null) {
             $this->tellAdmin($author, $post);
         }
+
+        $this->cargo->announce($post);
+    }
+
+    /**
+     * Our person (operation_users) the request is of: by the name in it,
+     * else by the manager's Telegram id or @username found.
+     */
+    private function operatorId(?string $name, TelegramSenderBotRelayAuthor $author): ?int
+    {
+        if ($name !== null && trim($name) !== '') {
+            $id = OperationUser::query()->where('name_normalized', OperationUser::normalizeName($name))->value('id');
+
+            if ($id !== null) {
+                return (int) $id;
+            }
+        }
+
+        if ($author->telegram_user_id === null && ($author->username === null || $author->username === '')) {
+            return null;
+        }
+
+        return $this->cargo->operatorOf((int) $author->telegram_user_id, $author->username)?->id;
     }
 
     /**

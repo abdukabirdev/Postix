@@ -347,6 +347,7 @@
                                             <span class="dc-main flex max-w-[260px] items-center gap-1.5">
                                                 <span class="truncate" x-text="userName(user)"></span>
                                                 <span x-show="user.is_admin" class="dc-tag shrink-0" data-tone="run" x-text="t.users.admin"></span>
+                                                <span x-show="user.operator" class="dc-tag shrink-0" data-tone="ok" :title="user.operator" x-text="t.users.ours"></span>
                                             </span>
                                             <span class="dc-sub2 truncate" x-text="userSub(user) + ' · ' + language(user.language)"></span>
                                             <span x-show="user.note" class="dc-sub2 max-w-[260px] truncate text-gray-700 dark:text-gray-200" :title="user.note" x-text="'📝 ' + user.note"></span>
@@ -1183,7 +1184,31 @@
                             <x-driver-check.field :label="__('driver_check.sender_bot.relay.times')" :hint="__('driver_check.sender_bot.relay.times_hint')">
                                 <x-driver-check.input type="number" min="1" max="20" x-model="form.relay_times" />
                             </x-driver-check.field>
+
+                            <x-driver-check.field :label="__('driver_check.sender_bot.relay.interval')" :hint="__('driver_check.sender_bot.relay.interval_hint')">
+                                <x-driver-check.input type="number" min="1" max="1440" x-model="form.relay_interval" />
+                            </x-driver-check.field>
+
+                            <x-driver-check.field :label="__('driver_check.sender_bot.relay.quick')" :hint="__('driver_check.sender_bot.relay.quick_hint')">
+                                <div class="flex items-center gap-2">
+                                    <x-driver-check.input type="number" min="1" max="20" x-model="form.relay_quick_times" />
+                                    <span class="shrink-0 text-[12.5px] text-gray-500">{{ __('driver_check.sender_bot.relay.quick_every') }}</span>
+                                    <x-driver-check.input type="number" min="1" max="1440" x-model="form.relay_quick_interval" />
+                                </div>
+                            </x-driver-check.field>
                         </div>
+
+                        <label class="flex cursor-pointer items-start gap-3 rounded-xl bg-gray-50 px-3.5 py-3 dark:bg-white/[0.03]">
+                            <span class="relative mt-0.5 inline-flex h-6 w-10 shrink-0 items-center">
+                                <input type="checkbox" class="peer sr-only" x-model="form.relay_notify_authors" :disabled="busy">
+                                <span class="{{ $toggleTrack }}"></span>
+                                <span class="{{ $toggleKnob }}"></span>
+                            </span>
+                            <span class="text-[12.5px] leading-snug">
+                                <span class="block font-medium text-gray-800 dark:text-gray-100">{{ __('driver_check.sender_bot.relay.notify_authors') }}</span>
+                                <span class="block text-gray-500">{{ __('driver_check.sender_bot.relay.notify_authors_hint') }}</span>
+                            </span>
+                        </label>
 
                         <p class="text-[12.5px] text-gray-600 dark:text-gray-300" x-show="data.relay" x-cloak>
                             <span x-text="t.relay.today.replace(':count', number(data.relay?.today ?? 0)).replace(':no_link', number(data.relay?.without_link_today ?? 0))"></span>

@@ -68,6 +68,7 @@ final class SenderBotDelivery
         private readonly SenderBotPosts $posts,
         private readonly SenderBotCards $cards,
         private readonly SenderBotWatermark $watermark,
+        private readonly SenderBotCargo $cargo,
     ) {
         $this->groupGap = (float) config('services.telegram.sender_bot_group_gap', self::GROUP_GAP);
     }
@@ -100,6 +101,10 @@ final class SenderBotDelivery
     public function dispatch(BotApi $api, callable $say): int
     {
         $this->deletions($api, $say);
+
+        if (($expired = $this->cargo->expire()) > 0) {
+            $say("{$expired} cargo request(s) paused for a day stopped");
+        }
 
         if ($this->holdForQuiet($say)) {
             return 0;
@@ -221,6 +226,10 @@ final class SenderBotDelivery
             $this->finish($post, TelegramSenderBotPost::STATUS_DONE, $post->last_error, $round);
             SenderBotHistory::add('post_done', post: $post, data: ['times' => $post->times, 'groups' => $groups->count()]);
             $this->tellDone($api, $post, $groups->count());
+
+            if ($post->isRelay()) {
+                $this->cargo->finished($post);
+            }
 
             return $copied;
         }

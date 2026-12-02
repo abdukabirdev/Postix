@@ -32,6 +32,10 @@ final class SenderBotCards
      */
     public function post(TelegramSenderBotPost $post, string $locale, string $scope = 'p'): array
     {
+        if ($scope === 'c') {
+            return $this->cargo($post, $locale);
+        }
+
         $tr = fn (string $key, array $replace = []) => __('sender_bot.' . $key, $replace, $locale);
         $copies = $post->sends()->whereNull('error')->count();
         $failed = $post->sends()->whereNotNull('error')->count();
@@ -78,6 +82,61 @@ final class SenderBotCards
             'parse_mode' => 'HTML',
             'link_preview_options' => ['is_disabled' => true],
             'reply_markup' => ['inline_keyboard' => $this->postButtons($post, $locale, $scope)],
+        ];
+    }
+
+    /**
+     * The card of a cargo request from the channel, for its manager
+     * ("c:<act>:<id>"): Pause / Now / Stop while it goes, and "4 times in
+     * 4 hours" to send it more or again.
+     *
+     * @return array{text: string, parse_mode: string, reply_markup: array, link_preview_options: array}
+     */
+    public function cargo(TelegramSenderBotPost $post, string $locale): array
+    {
+        $tr = fn (string $key, array $replace = []) => __('sender_bot.' . $key, $replace, $locale);
+        $copies = $post->sends()->whereNull('error')->count();
+
+        $lines = [$tr('cargo_card_title', ['ref' => self::e((string) $post->relay_ref), 'status' => $tr('cargo_status_' . $post->status)])];
+        $lines[] = '«' . self::e(SenderBotDialog::preview($post, $locale, 120)) . '»';
+        $lines[] = '';
+        $lines[] = $tr('card_progress', [
+            'sent' => $post->sent_times,
+            'times' => $post->times,
+            'interval' => $post->times > 1 ? SenderBotDialog::interval($post->interval_minutes, $locale) : $tr('interval_none'),
+        ]);
+
+        if ($post->status === TelegramSenderBotPost::STATUS_ACTIVE && $post->next_at !== null) {
+            $lines[] = $tr('card_next', ['next' => self::when($post->next_at, $locale)]);
+        }
+
+        if ($copies > 0) {
+            $lines[] = $tr('card_copies', ['ok' => $copies]);
+        }
+
+        if (! $post->isOpen() && $post->finished_at !== null) {
+            $lines[] = $tr('card_finished', ['time' => self::when($post->finished_at, $locale)]);
+        }
+
+        $b = fn (string $key, string $act, array $replace = []) => ['text' => __('sender_bot.' . $key, $replace, $locale), 'callback_data' => "c:{$act}:{$post->id}"];
+        $quick = ['text' => SenderBotCargo::quickLabel($locale), 'callback_data' => "c:quick:{$post->id}"];
+        $rows = [];
+
+        if ($post->status === TelegramSenderBotPost::STATUS_ACTIVE) {
+            $rows[] = [$b('btn_pause', 'pause'), $b('btn_now', 'now')];
+            $rows[] = [$b('btn_cargo_stop', 'stop'), $quick];
+        } elseif ($post->status === TelegramSenderBotPost::STATUS_PAUSED) {
+            $rows[] = [$b('btn_resume', 'resume'), $b('btn_cargo_stop', 'stop')];
+            $rows[] = [$quick];
+        } elseif ($post->status !== TelegramSenderBotPost::STATUS_FAILED) {
+            $rows[] = [$quick];
+        }
+
+        return [
+            'text' => implode("\n", $lines),
+            'parse_mode' => 'HTML',
+            'link_preview_options' => ['is_disabled' => true],
+            'reply_markup' => ['inline_keyboard' => $rows],
         ];
     }
 

@@ -40,6 +40,7 @@ return [
         . "📋 Mening xabarlarim — ketayotgan xabarlar: ⏸ pauza, ⚡️ hozir yuborish, ⏹ to‘xtatish, 👁 xabarni ko‘rish.\n\n"
         . "📜 Tarix — oldingi xabarlar: 🔁 shu matn bilan takrorlash, 🗑 guruhlardan o‘chirish (48 soat ichida).\n\n"
         . "👥 Guruhlar — xabarlar qayerga ketadi, havolalari bilan.\n\n"
+        . "📦 Mening yuklarim (xodimlarimiz uchun) — kanaldagi yuklaringiz: ⏹ to‘xtatish, ⏸ pauza, 🔁 yana yuborish, hamda «yangi yuklarimni yubormaslik».\n\n"
         . "🚚 Haydovchilar e'loningizni botga yuborishadi va lichkangizni olishadi. Lichka berib bo‘lmasa (@username yo‘q), bot haydovchidan kontakt so‘rab, sizga yuboradi.",
 
     'ask_text' => "Guruhlarga yuboriladigan xabarni jo‘nating.\nMatn, rasm yoki izohli video bo‘lishi mumkin.",
@@ -152,7 +153,36 @@ Unga qo‘ng‘iroq qiling yoki yozing.",
     'hours_minutes' => ':h soat :m daqiqa',
     'interval_none' => '—',
 
+    /* Our people and their cargo requests from the channel (HTML: cargo_title, cargo_none, cargo_open, cargo_auto_*, cargo_card_title, cargo_new*, cargo_done). */
+    'approved_ours' => "🎉 Siz bizning bazamizda borsiz — ruxsat darhol berildi.\n\n📦 «Mening yuklarim» — kanaldagi yuklaringiz: bot ularni o‘zi guruhlarga yuboradi, siz esa to‘xtatishingiz, pauza qilishingiz yoki yana yuborishingiz mumkin.\n✉️ «Xabar yuborish» — o‘z e'loningizni guruhlarga yuborish.",
+    'btn_cargo' => '📦 Mening yuklarim',
+    'cargo_title' => '📦 <b>Kanaldagi yuklarim</b>',
+    'cargo_none' => 'Hozir yuklaringiz yo‘q. Kanalda yukingiz chiqishi bilan uni shu yerga yuboraman.',
+    'cargo_open' => 'Yuborilmoqda yoki pauzada: :count. Kartochkalar — pastda.',
+    'cargo_auto_on' => '🔔 Yangi yuklar guruhlarga o‘zi ketadi: :times marta, har :interval da. Keraksiz yukni ⏹ tugmasi bilan to‘xtating.',
+    'cargo_auto_off' => '🔕 Avto-yuborish o‘chiq: yangi yuk siz ▶️ yoki 🔁 ni bosmaguningizcha pauzada turadi.',
+    'btn_cargo_stop_all' => '⏹ Hammasini to‘xtatish (:count)',
+    'btn_cargo_auto_off' => '🔕 Yangi yuklarimni yubormaslik',
+    'btn_cargo_auto_on' => '🔔 Yangi yuklarimni yuborish',
+    'cargo_stopped_all' => 'To‘xtatilgan yuklar: :count.',
+    'cargo_auto_off_alert' => 'Tayyor: yangi yuklar sizni pauzada kutadi.',
+    'cargo_auto_on_alert' => 'Tayyor: yangi yuklar yana o‘zi guruhlarga ketadi.',
+    'cargo_card_title' => '📦 <b>:ref</b> · :status',
+    'cargo_status_active' => '🟢 yuborilmoqda',
+    'cargo_status_paused' => '⏸ pauzada',
+    'cargo_status_done' => '✅ yuborildi',
+    'cargo_status_stopped' => '⏹ to‘xtatildi',
+    'cargo_status_failed' => '⚠️ xato',
+    'btn_cargo_stop' => '⏹ To‘xtatish',
+    'btn_cargo_quick' => '🔁 :span ichida :times×',
+    'cargo_quick_alert' => 'Yuk :times marta ketadi: hozir va keyin har :interval da.',
+    'cargo_new' => '🆕 Kanaldagi <b>:ref</b> yukingiz guruhlarga yuborishga qo‘yildi. Mashina topilgan bo‘lsa — ⏹ ni bosing.',
+    'cargo_new_held' => '🆕 Kanaldagi <b>:ref</b> yukingiz pauzada kutmoqda (avto-yuborish o‘chiq). ▶️ — boshlash, 🔁 — tez yuborish.',
+    'cargo_done' => '🏁 <b>:ref</b> yuki barcha marta yuborildi. Yana kerak bo‘lsa — 🔁 ni bosing.',
+
     /* To the admin (the admin reads Russian; these stay for completeness). */
+    'admin_ours_in' => "✅ Xabar botiga bizning odam kirdi — ruxsat darhol berildi\n\n👤 :name\n:username🆔 :id\n🗂 :base",
+    'admin_ours_author' => 'kanaldagi yuklar menejeri',
     'admin_request' => "🔔 Xabar botiga yangi so'rov\n\n👤 :name\n:username🆔 :id\n🌐 :language",
     'admin_request_link' => "\n\nRuxsat berish yoki rad etish: :link",
     'admin_test' => "🔔 Tekshiruv: yangi so'rovlar haqida xabarlar shunday keladi.",

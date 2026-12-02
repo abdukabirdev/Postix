@@ -14,6 +14,7 @@ use App\Models\Telegram\TelegramSenderBotLead;
 use App\Models\Telegram\TelegramSenderBotPost;
 use App\Models\Telegram\TelegramSenderBotSend;
 use App\Models\Role;
+use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramSenderBotUser;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
@@ -49,6 +50,17 @@ final class SenderBotTest extends TestCase
         (include database_path('migrations/2026_11_17_200000_extend_telegram_sender_bot_tables.php'))->up();
         (include database_path('migrations/2026_12_01_100000_add_control_to_telegram_sender_bot_users_table.php'))->up();
         (include database_path('migrations/2026_12_01_120000_add_relay_to_telegram_sender_bot.php'))->up();
+        (include database_path('migrations/2026_12_02_120000_add_operators_to_telegram_sender_bot.php'))->up();
+
+        /* Our people: the bot lets them in at once. */
+        Schema::create('operation_users', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name');
+            $table->string('name_normalized')->index();
+            $table->string('telegram_username')->nullable();
+            $table->unsignedBigInteger('telegram_id')->nullable();
+            $table->timestamps();
+        });
 
         /* No 3-second wait between two copies into one group here. */
         config(['services.telegram.sender_bot_group_gap' => 0]);
@@ -836,6 +848,172 @@ final class SenderBotTest extends TestCase
         $this->assertSame([self::PERSON, 7002], collect($this->sent)->where('method', 'sendMessage')->pluck('params.chat_id')->all());
         $this->assertCount(1, $answer['failed']);
         $this->assertSame(['sent' => 1, 'failed' => 1], array_intersect_key(TelegramSenderBotEvent::query()->where('type', 'broadcast')->sole()->data, ['sent' => 1, 'failed' => 1]));
+    }
+
+    public function test_one_of_ours_is_let_in_at_start_and_sees_their_cargo(): void
+    {
+        $ours = $this->operator();
+        $cargo = $this->cargo($ours);
+        $this->cargo(OperationUser::query()->create(['name' => 'OTHER', 'name_normalized' => 'OTHER']), 'EGS2');
+
+        $this->app->make(SenderBotDialog::class)->message($this->api, $this->message('/start'));
+
+        $person = $this->person();
+        $this->assertSame(TelegramSenderBotUser::STATUS_APPROVED, $person->status, 'no language question, no admin decision');
+        $this->assertSame($ours->id, $person->operation_user_id);
+        $this->assertNotNull($person->language);
+        $this->assertSame('approved_auto', TelegramSenderBotEvent::query()->sole()->type);
+
+        $toPerson = collect($this->sent)->where('method', 'sendMessage')->where('params.chat_id', self::PERSON)->values();
+        $this->assertStringContainsString('📦', $toPerson[0]['params']['text']);
+        $this->assertContains(__('sender_bot.btn_cargo', [], $person->locale()), collect($toPerson[0]['params']['reply_markup']['keyboard'])->flatten(1)->pluck('text')->all());
+
+        $buttons = $toPerson->pluck('params.reply_markup.inline_keyboard')->filter()->flatten(2)->pluck('callback_data')->all();
+        $this->assertContains('c:stop:' . $cargo->id, $buttons, 'their own cargo, with its buttons');
+        $this->assertCount(1, array_filter($buttons, fn ($data) => str_starts_with((string) $data, 'c:stop:')), "nobody else's cargo");
+
+        $toAdmin = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', self::ADMIN);
+        $this->assertStringContainsString('наш человек', $toAdmin['params']['text']);
+        $this->assertStringContainsString('ALI VALIYEV', $toAdmin['params']['text']);
+    }
+
+    public function test_ours_are_found_by_the_username_and_strangers_still_ask(): void
+    {
+        OperationUser::query()->create(['name' => 'ALI', 'name_normalized' => 'ALI', 'telegram_username' => '@Ali_UZ']);
+        $dialog = $this->app->make(SenderBotDialog::class);
+
+        $dialog->message($this->api, $this->message('/start'));
+        $this->assertSame(TelegramSenderBotUser::STATUS_APPROVED, $this->person()->status);
+
+        $stranger = [...$this->message('/start'), 'from' => ['id' => 7009, 'first_name' => 'Stranger', 'username' => 'nobody']];
+        $dialog->message($this->api, $stranger);
+
+        $this->assertSame(TelegramSenderBotUser::STATUS_NEW, TelegramSenderBotUser::query()->where('telegram_user_id', 7009)->sole()->status);
+        $this->assertSame(['lang:ru', 'lang:uz'], array_column($this->last('sendMessage')['reply_markup']['inline_keyboard'][0], 'callback_data'));
+    }
+
+    public function test_the_manager_pauses_stops_and_sends_more_of_their_own_cargo_only(): void
+    {
+        $ours = $this->operator();
+        $this->linked($ours);
+        $cargo = $this->cargo($ours);
+        $cargo->forceFill(['sent_times' => 2])->save();
+        $other = $this->cargo(OperationUser::query()->create(['name' => 'OTHER', 'name_normalized' => 'OTHER']), 'EGS2');
+        $dialog = $this->app->make(SenderBotDialog::class);
+
+        $dialog->callback($this->api, $this->press('c:pause:' . $cargo->id));
+        $this->assertSame(TelegramSenderBotPost::STATUS_PAUSED, $cargo->fresh()->status);
+        $this->assertSame('c:resume:' . $cargo->id, $this->last('editMessageText')['reply_markup']['inline_keyboard'][0][0]['callback_data'], 'the card drawn again in place');
+
+        $dialog->callback($this->api, $this->press('c:stop:' . $cargo->id));
+        $this->assertSame(TelegramSenderBotPost::STATUS_STOPPED, $cargo->fresh()->status);
+
+        $dialog->callback($this->api, $this->press('c:quick:' . $cargo->id));
+        $cargo->refresh();
+        $this->assertSame(TelegramSenderBotPost::STATUS_ACTIVE, $cargo->status, 'a stopped one is opened again');
+        $this->assertSame(6, $cargo->times, '4 more on top of the 2 sent');
+        $this->assertSame(60, $cargo->interval_minutes);
+        $this->assertTrue($cargo->next_at->lte(now()));
+        $this->assertNull($cargo->finished_at);
+
+        $dialog->callback($this->api, $this->press('c:stop:' . $other->id));
+        $this->assertSame(TelegramSenderBotPost::STATUS_ACTIVE, $other->fresh()->status);
+        $this->assertSame('Этой рассылки уже нет.', $this->last('answerCallbackQuery')['text']);
+
+        $dialog->callback($this->api, $this->press('c:delok:' . $cargo->id));
+        $this->assertNull($cargo->fresh()->delete_asked_at, 'only the cargo buttons work here');
+    }
+
+    public function test_the_manager_turns_their_cargo_off_and_stops_it_all(): void
+    {
+        $ours = $this->operator();
+        $person = $this->linked($ours);
+        $one = $this->cargo($ours);
+        $two = $this->cargo($ours, 'EGS3');
+        $dialog = $this->app->make(SenderBotDialog::class);
+
+        $dialog->callback($this->api, $this->press('cg:auto:off'));
+        $this->assertTrue($person->fresh()->cargo_off);
+        $this->assertSame('cg:auto:on', collect($this->last('editMessageText')['reply_markup']['inline_keyboard'])->flatten(1)->last()['callback_data']);
+
+        $dialog->callback($this->api, $this->press('cg:stopall'));
+        $this->assertSame(TelegramSenderBotPost::STATUS_STOPPED, $one->fresh()->status);
+        $this->assertSame(TelegramSenderBotPost::STATUS_STOPPED, $two->fresh()->status);
+        $this->assertStringContainsString('2', $this->last('answerCallbackQuery')['text']);
+    }
+
+    public function test_ours_send_four_times_in_four_hours_in_one_press(): void
+    {
+        $this->group(-100, true);
+        $this->linked($this->operator());
+        $dialog = $this->app->make(SenderBotDialog::class);
+
+        $dialog->message($this->api, $this->message('Toshkent - Moskva, tent 22 t', 5));
+
+        $quick = $this->last('sendMessage')['reply_markup']['keyboard'][0][0]['text'];
+        $this->assertSame('🔁 4× за 4 ч', $quick);
+
+        $dialog->message($this->api, $this->message($quick, 6));
+
+        $person = $this->person();
+        $this->assertSame(SenderBotDialog::STEP_CONFIRM, $person->step);
+        $this->assertSame(4, $person->draft['times']);
+        $this->assertSame(60, $person->draft['interval']);
+    }
+
+    public function test_a_finished_cargo_is_brought_to_its_manager_and_one_paused_for_a_day_is_stopped(): void
+    {
+        $this->group(-100, true);
+        $ours = $this->operator();
+        $this->linked($ours);
+        $cargo = $this->cargo($ours);
+        $cargo->forceFill(['times' => 1])->save();
+        $old = $this->cargo($ours, 'EGS9');
+        $old->forceFill(['status' => TelegramSenderBotPost::STATUS_PAUSED, 'paused_at' => now()->subHours(25)])->save();
+
+        $this->app->make(SenderBotDelivery::class)->dispatch($this->api, fn () => null);
+
+        $this->assertSame(TelegramSenderBotPost::STATUS_DONE, $cargo->fresh()->status);
+        $told = collect($this->sent)->where('method', 'sendMessage')->where('params.chat_id', self::PERSON)->last()['params'];
+        $this->assertStringContainsString('EGS1', $told['text']);
+        $this->assertSame('c:quick:' . $cargo->id, $told['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+        $this->assertSame(TelegramSenderBotPost::STATUS_STOPPED, $old->fresh()->status);
+    }
+
+    /** One of ours, by the Telegram id of the person in these tests. */
+    private function operator(): OperationUser
+    {
+        return OperationUser::query()->create(['name' => 'ALI VALIYEV', 'name_normalized' => 'ALI VALIYEV', 'telegram_id' => self::PERSON]);
+    }
+
+    /** The person let in and tied to our base. */
+    private function linked(OperationUser $operator): TelegramSenderBotUser
+    {
+        $person = $this->approved();
+        $person->forceFill(['operation_user_id' => $operator->id])->save();
+
+        return $person;
+    }
+
+    /** A cargo request from the channel, of this person of our base, going 5 times an hour apart. */
+    private function cargo(OperationUser $operator, string $ref = 'EGS1'): TelegramSenderBotPost
+    {
+        return TelegramSenderBotPost::query()->create([
+            'sender_bot_user_id' => null,
+            'source_chat_id' => -1001269019477,
+            'source_message_id' => 10,
+            'kind' => 'text',
+            'text' => "{$ref}\nToshkent → Moskva\n📞 +998901234567\n{$operator->name}",
+            'payload' => ['kind' => 'text', 'text' => "{$ref}\nToshkent → Moskva", 'entities' => []],
+            'times' => 5,
+            'interval_minutes' => 60,
+            'next_at' => now(),
+            'status' => TelegramSenderBotPost::STATUS_ACTIVE,
+            'relay_ref' => $ref,
+            'author_name' => $operator->name,
+            'author_phone' => '+998901234567',
+            'author_operation_user_id' => $operator->id,
+        ]);
     }
 
     /** The panel's API wants a signed-in driver-check user. */

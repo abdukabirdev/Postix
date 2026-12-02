@@ -30,10 +30,10 @@ const POST_TONES = { active: 'run', paused: 'warn', done: 'ok', stopped: undefin
 const LEAD_TONES = { link_given: 'ok', contact_sent: 'ok', contact_asked: 'warn', not_found: 'bad' };
 
 const EVENT_TONES = {
-    approved: 'ok', unblocked: 'ok', post_done: 'ok', lead_link: 'ok', lead_contact: 'ok', group_joined: 'ok', group_on: 'ok',
+    approved: 'ok', approved_auto: 'ok', cargo_on: 'ok', unblocked: 'ok', post_done: 'ok', lead_link: 'ok', lead_contact: 'ok', group_joined: 'ok', group_on: 'ok',
     rejected: 'bad', blocked: 'bad', post_failed: 'bad', lead_not_found: 'bad', group_left: 'bad',
-    requested: 'warn', post_paused: 'warn', lead_asked: 'warn',
-    post_created: 'run', post_now: 'run', round: 'run', relay_post: 'run',
+    requested: 'warn', post_paused: 'warn', lead_asked: 'warn', cargo_off: 'warn', cargo_stopped_all: 'warn',
+    post_created: 'run', post_now: 'run', round: 'run', relay_post: 'run', cargo_quick: 'run',
     admin_message: 'run', broadcast: 'run', user_stopped_all: 'warn', user_updated: undefined,
 };
 
@@ -87,7 +87,7 @@ export function senderBotPage(config) {
             chat_id: '', listener_key: '', via_bot: true, new_posts: true,
             max_times: 20, min_interval: 1, max_interval: 1440, max_active: 3, per_day: 10, quiet_from: '', quiet_to: '',
             driver_contacts: true, contact_button: false, watermark: true, channel_url: '', channel_text: '',
-            relay_enabled: true, relay_channel: '', relay_times: 1,
+            relay_enabled: true, relay_channel: '', relay_times: 5, relay_interval: 60, relay_quick_times: 4, relay_quick_interval: 60, relay_notify_authors: true,
         },
         formFilled: false,
 
@@ -242,7 +242,11 @@ export function senderBotPage(config) {
                 channel_text: o.channel_text ?? '',
                 relay_enabled: r.enabled ?? true,
                 relay_channel: r.channel ?? '',
-                relay_times: r.times ?? 1,
+                relay_times: r.times ?? 5,
+                relay_interval: r.interval ?? 60,
+                relay_quick_times: r.quick_times ?? 4,
+                relay_quick_interval: r.quick_interval ?? 60,
+                relay_notify_authors: r.notify_authors ?? true,
             };
             this.formFilled = true;
         },
@@ -627,6 +631,10 @@ export function senderBotPage(config) {
                 enabled: !!this.form.relay_enabled,
                 channel: String(this.form.relay_channel || '').trim() || null,
                 times: Math.max(1, Math.min(20, Number(this.form.relay_times) || 1)),
+                interval: Math.max(1, Math.min(1440, Number(this.form.relay_interval) || 60)),
+                quick_times: Math.max(1, Math.min(20, Number(this.form.relay_quick_times) || 4)),
+                quick_interval: Math.max(1, Math.min(1440, Number(this.form.relay_quick_interval) || 60)),
+                notify_authors: !!this.form.relay_notify_authors,
             }, () => { this.formFilled = false; });
         },
 

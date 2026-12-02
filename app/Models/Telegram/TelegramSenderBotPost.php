@@ -62,6 +62,8 @@ class TelegramSenderBotPost extends Model
         'author_name',
         'author_phone',
         'author_url',
+        'author_operation_user_id',
+        'author_telegram_id',
     ];
 
     protected function casts(): array
@@ -72,6 +74,8 @@ class TelegramSenderBotPost extends Model
             'times' => 'integer',
             'interval_minutes' => 'integer',
             'sent_times' => 'integer',
+            'author_operation_user_id' => 'integer',
+            'author_telegram_id' => 'integer',
             'group_ids' => 'array',
             'payload' => 'array',
             'next_at' => 'datetime',

@@ -11,6 +11,7 @@ use App\Models\Telegram\TelegramListener;
 use App\Models\Telegram\TelegramSenderBotGroup;
 use App\Models\Telegram\TelegramSenderBotPost;
 use App\Models\Telegram\TelegramSenderBotRelayAuthor;
+use App\Models\Telegram\TelegramSenderBotUser;
 use App\Models\Telegram\TelegramSetting;
 use danog\MadelineProto\RPCErrorException;
 use danog\MadelineProto\SimpleEventHandler;
@@ -100,6 +101,7 @@ final class SenderBotRelayTest extends TestCase
         (include database_path('migrations/2026_11_17_200000_extend_telegram_sender_bot_tables.php'))->up();
         (include database_path('migrations/2026_12_01_100000_add_control_to_telegram_sender_bot_users_table.php'))->up();
         (include database_path('migrations/2026_12_01_120000_add_relay_to_telegram_sender_bot.php'))->up();
+        (include database_path('migrations/2026_12_02_120000_add_operators_to_telegram_sender_bot.php'))->up();
 
         Schema::create('telegram_listeners', function (Blueprint $table): void {
             $table->id();
@@ -205,7 +207,61 @@ final class SenderBotRelayTest extends TestCase
         $this->assertSame(9, $link['length']);
         $this->assertSame('https://t.me/ismoil_m', $sent['reply_markup']['inline_keyboard'][0][0]['url']);
         $this->assertSame('success', $sent['reply_markup']['inline_keyboard'][0][0]['style']);
-        $this->assertSame(TelegramSenderBotPost::STATUS_DONE, $post->fresh()->status);
+
+        /* 5 times, an hour apart (the owner, 12-02): the first round went, 4 are queued. */
+        $post->refresh();
+        $this->assertSame(TelegramSenderBotPost::STATUS_ACTIVE, $post->status);
+        $this->assertSame([1, 5, 60], [$post->sent_times, $post->times, $post->interval_minutes]);
+        $this->assertEqualsWithDelta(now()->addHour()->getTimestamp(), $post->next_at->getTimestamp(), 5);
+    }
+
+    public function test_the_manager_in_the_bot_gets_their_new_request_with_the_buttons_to_stop_it(): void
+    {
+        $ours = OperationUser::query()->create(['name' => 'ALIYEV ALI', 'name_normalized' => 'ALIYEV ALI', 'telegram_id' => 7001]);
+        $person = TelegramSenderBotUser::query()->create(['telegram_user_id' => 7001, 'operation_user_id' => $ours->id, 'language' => 'ru', 'status' => TelegramSenderBotUser::STATUS_APPROVED]);
+        $this->seen(10);
+        $this->channelHas(11, 'EGS1', '+998933891467', 'ALIYEV ALI');
+
+        $this->poll();
+
+        $post = TelegramSenderBotPost::query()->sole();
+        $this->assertSame($ours->id, $post->author_operation_user_id);
+        $this->assertSame(TelegramSenderBotPost::STATUS_ACTIVE, $post->status);
+
+        $told = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', 7001)['params'];
+        $this->assertStringContainsString('EGS1', $told['text']);
+        $this->assertStringContainsString('поставлен в рассылку', $told['text']);
+        $this->assertContains('c:stop:' . $post->id, collect($told['reply_markup']['inline_keyboard'])->flatten(1)->pluck('callback_data')->all());
+
+        /* Their cargo turned off: the next one waits paused, and nothing goes to the groups. */
+        $person->forceFill(['cargo_off' => true])->save();
+        $this->sent = [];
+        $this->channelHas(12, 'EGS2', '+998933891467', 'ALIYEV ALI');
+        $this->poll();
+
+        $held = TelegramSenderBotPost::query()->where('relay_ref', 'EGS2')->sole();
+        $this->assertSame(TelegramSenderBotPost::STATUS_PAUSED, $held->status);
+        $this->assertStringContainsString('ждёт на паузе', collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', 7001)['params']['text']);
+
+        $this->sent = [];
+        $post->forceFill(['status' => TelegramSenderBotPost::STATUS_STOPPED])->save();
+        $this->app->make(SenderBotDelivery::class)->dispatch(new BotApi(self::TOKEN), fn () => null);
+        $this->assertSame([], collect($this->sent)->where('params.chat_id', -1001)->all());
+    }
+
+    public function test_the_rounds_and_the_managers_button_are_set_in_the_panel(): void
+    {
+        SenderBotRelay::save(true, null, 3, ['interval' => 30, 'quick_times' => 2, 'quick_interval' => 90, 'notify_authors' => false]);
+
+        $this->assertSame(
+            ['times' => 3, 'interval' => 30, 'quick_times' => 2, 'quick_interval' => 90, 'notify_authors' => false],
+            array_intersect_key(SenderBotRelay::options(), array_flip(['times', 'interval', 'quick_times', 'quick_interval', 'notify_authors'])),
+        );
+
+        /* Saved without the rest (the old form): what was set stays. */
+        SenderBotRelay::save(true, null, 4);
+        $this->assertSame(30, SenderBotRelay::options()['interval']);
+        $this->assertFalse(SenderBotRelay::options()['notify_authors']);
     }
 
     public function test_the_link_is_found_by_the_phone_in_telegram_and_kept(): void

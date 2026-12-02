@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models\Telegram;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
@@ -33,6 +34,7 @@ class TelegramSenderBotUser extends Model
 
     protected $fillable = [
         'telegram_user_id',
+        'operation_user_id',
         'username',
         'first_name',
         'last_name',
@@ -40,6 +42,7 @@ class TelegramSenderBotUser extends Model
         'note',
         'limit_active',
         'limit_per_day',
+        'cargo_off',
         'status',
         'step',
         'draft',
@@ -55,6 +58,8 @@ class TelegramSenderBotUser extends Model
     {
         return [
             'telegram_user_id' => 'integer',
+            'operation_user_id' => 'integer',
+            'cargo_off' => 'boolean',
             'limit_active' => 'integer',
             'limit_per_day' => 'integer',
             'draft' => 'array',
@@ -63,6 +68,12 @@ class TelegramSenderBotUser extends Model
             'notified_at' => 'datetime',
             'last_seen_at' => 'datetime',
         ];
+    }
+
+    /** The person of our base (operation_users) this is, if any. */
+    public function operationUser(): BelongsTo
+    {
+        return $this->belongsTo(OperationUser::class, 'operation_user_id');
     }
 
     public function posts(): HasMany

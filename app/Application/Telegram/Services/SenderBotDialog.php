@@ -54,6 +54,7 @@ final class SenderBotDialog
         private readonly SenderBotSettings $settings,
         private readonly SenderBotPosts $posts,
         private readonly SenderBotCards $cards,
+        private readonly SenderBotCargo $cargo,
     ) {}
 
     /**
@@ -69,6 +70,10 @@ final class SenderBotDialog
 
         $user = $this->remember($from);
         $text = trim((string) ($message['text'] ?? ''));
+
+        if ($this->letOursIn($api, $user)) {
+            return;
+        }
 
         if (str_starts_with($text, '/start')) {
             $this->start($api, $user);
@@ -114,6 +119,10 @@ final class SenderBotDialog
             $user = $this->remember($from);
             $source = (array) ($query['message'] ?? []);
 
+            if ($this->letOursIn($api, $user)) {
+                return;
+            }
+
             if (preg_match('/^lang:(ru|uz)$/', $data, $m) === 1) {
                 $this->chooseLanguage($api, $user, $m[1]);
             } elseif ($user->status !== TelegramSenderBotUser::STATUS_APPROVED) {
@@ -135,6 +144,13 @@ final class SenderBotDialog
                 $alert = $post === null
                     ? __('sender_bot.post_gone', [], $user->locale())
                     : $this->postAction($api, $source, $post, $m[1] !== '' ? $m[1] : 'stop', 'p', TelegramSenderBotEvent::ACTOR_USER, $user->locale());
+            } elseif (preg_match('/^c:([a-z]+):(\d+)$/', $data, $m) === 1) {
+                $post = TelegramSenderBotPost::query()->find((int) $m[2]);
+                $alert = $post === null || ! $this->cargo->owns($user, $post)
+                    ? __('sender_bot.post_gone', [], $user->locale())
+                    : $this->postAction($api, $source, $post, $m[1], 'c', TelegramSenderBotEvent::ACTOR_USER, $user->locale());
+            } elseif (str_starts_with($data, 'cg:')) {
+                $alert = $this->cargoButton($api, $user, $data, $source);
             }
         } finally {
             try {
@@ -150,8 +166,9 @@ final class SenderBotDialog
     }
 
     /**
-     * A button of a post's card, pressed by its author ("p") or the admin
-     * ("a"): the post changes and the card is drawn again in place.
+     * A button of a post's card, pressed by its author ("p"), the admin
+     * ("a") or the manager of a cargo request from the channel ("c"): the
+     * post changes and the card is drawn again in place.
      *
      * @return string|null an alert for the one who pressed
      */
@@ -161,7 +178,26 @@ final class SenderBotDialog
         $chatId = (int) ($source['chat']['id'] ?? 0);
         $alert = null;
 
+        if ($scope === 'c' && ! in_array($act, ['card', 'show', 'pause', 'resume', 'now', 'stop', 'quick'], true)) {
+            return null;
+        }
+
         switch ($act) {
+            case 'quick':
+                if ($scope !== 'c') {
+                    return null;
+                }
+
+                $options = SenderBotRelay::options();
+                $quiet = $this->settings->quietUntil();
+                $alert = ! $this->cargo->quick($post, $actor)
+                    ? $tr('not_open')
+                    : $tr('cargo_quick_alert', [
+                        'times' => $options['quick_times'],
+                        'interval' => self::interval($options['quick_interval'], $locale),
+                    ]) . ($quiet !== null ? "\n" . $tr('now_quiet', ['time' => $quiet->format('H:i')]) : '');
+                break;
+
             case 'card':
                 $this->quietly(fn () => $api->call('sendMessage', ['chat_id' => $chatId, ...$this->cards->post($post, $locale, $scope)]));
 
@@ -402,9 +438,15 @@ final class SenderBotDialog
             $last[] = ['text' => __('sender_bot.btn_admin', [], $l)];
         }
 
+        $rows = [[['text' => __('sender_bot.btn_send', [], $l)]]];
+
+        if ($this->cargo->hasCargo($user)) {
+            $rows[] = [['text' => __('sender_bot.btn_cargo', [], $l)]];
+        }
+
         return [
             'keyboard' => [
-                [['text' => __('sender_bot.btn_send', [], $l)]],
+                ...$rows,
                 [['text' => __('sender_bot.btn_posts', [], $l)], ['text' => __('sender_bot.btn_history', [], $l)]],
                 [['text' => __('sender_bot.btn_groups', [], $l)], ['text' => __('sender_bot.btn_help', [], $l)]],
                 $last,
@@ -412,6 +454,76 @@ final class SenderBotDialog
             'resize_keyboard' => true,
             'is_persistent' => true,
         ];
+    }
+
+    /**
+     * One of ours (our base, or a manager of the channel's requests) is let
+     * in without the admin: welcomed, shown their cargo, the admin told.
+     *
+     * @return bool let in just now (the message itself is not gone on with)
+     */
+    private function letOursIn(BotApi $api, TelegramSenderBotUser $user): bool
+    {
+        if (! $this->cargo->sync($user)) {
+            return false;
+        }
+
+        $this->say($api, $user, 'approved_ours', keyboard: $this->menuKeyboard($user));
+        $this->quietly(fn () => $this->cargo->show($api, $user));
+
+        $admin = $this->settings->adminId();
+
+        if ($admin !== null && $admin !== $user->telegram_user_id && $this->settings->notify()['via_bot']) {
+            $operator = $user->operationUser;
+
+            $this->quietly(fn () => $api->call('sendMessage', [
+                'chat_id' => $admin,
+                'text' => __('sender_bot.admin_ours_in', [
+                    'name' => $user->name(),
+                    'username' => $user->username !== null ? '@' . $user->username . "\n" : '',
+                    'id' => (string) $user->telegram_user_id,
+                    'base' => $operator !== null ? $operator->name : __('sender_bot.admin_ours_author', [], self::ADMIN_LOCALE),
+                ], self::ADMIN_LOCALE),
+                'link_preview_options' => ['is_disabled' => true],
+            ]));
+        }
+
+        return true;
+    }
+
+    /**
+     * A button of the head of "My cargo": stop them all, the switch.
+     *
+     * @return string|null an alert
+     */
+    private function cargoButton(BotApi $api, TelegramSenderBotUser $user, string $data, array $source): ?string
+    {
+        $locale = $user->locale();
+        $alert = null;
+
+        if ($data === 'cg:stopall') {
+            $count = $this->cargo->stopAll($user);
+            $alert = __('sender_bot.cargo_stopped_all', ['count' => $count], $locale);
+        } elseif (preg_match('/^cg:auto:(on|off)$/', $data, $m) === 1) {
+            $this->cargo->setOff($user, $m[1] === 'off');
+            $alert = __('sender_bot.' . ($m[1] === 'off' ? 'cargo_auto_off_alert' : 'cargo_auto_on_alert'), [], $locale);
+        } elseif ($data === 'cg:list') {
+            $this->cargo->show($api, $user);
+
+            return null;
+        } else {
+            return null;
+        }
+
+        if (isset($source['message_id'], $source['chat']['id'])) {
+            $this->quietly(fn () => $api->call('editMessageText', [
+                'chat_id' => $source['chat']['id'],
+                'message_id' => $source['message_id'],
+                ...$this->cargo->head($user->fresh() ?? $user),
+            ]));
+        }
+
+        return $alert;
     }
 
     private function start(BotApi $api, TelegramSenderBotUser $user): void
@@ -551,6 +663,7 @@ final class SenderBotDialog
             },
             'btn_send' => fn () => $this->askText($api, $user),
             'btn_posts' => fn () => $this->openPosts($api, $user),
+            'btn_cargo' => fn () => $this->cargo->show($api, $user),
             'btn_history' => fn () => $this->history($api, $user, 1),
             'btn_groups' => fn () => $this->groups($api, $user),
             'btn_help' => fn () => $this->say($api, $user, 'help', keyboard: $this->menuKeyboard($user)),
@@ -654,14 +767,43 @@ final class SenderBotDialog
         }
 
         $user->forceFill(['step' => self::STEP_TIMES, 'draft' => $draft])->save();
-        $this->say($api, $user, 'ask_times', ['max' => $limits['max_times']], $this->numbersKeyboard(
+        $keyboard = $this->numbersKeyboard(
             $user,
             array_filter([1, 2, 3, 5, 10, 20], fn (int $n) => $n <= $limits['max_times']),
-        ));
+        );
+
+        /* Ours get "4 times in 4 hours" in one press. */
+        if ($this->quickFits($user)) {
+            array_unshift($keyboard['keyboard'], [['text' => SenderBotCargo::quickLabel($user->locale())]]);
+        }
+
+        $this->say($api, $user, 'ask_times', ['max' => $limits['max_times']], $keyboard);
+    }
+
+    /** "4 times in 4 hours" is offered: one of ours, and it fits the limits of a post. */
+    private function quickFits(TelegramSenderBotUser $user): bool
+    {
+        $limits = $this->settings->limits();
+        $options = SenderBotRelay::options();
+
+        return $user->operation_user_id !== null
+            && $options['quick_times'] <= $limits['max_times']
+            && ($options['quick_times'] === 1 || ($options['quick_interval'] >= $limits['min_interval'] && $options['quick_interval'] <= $limits['max_interval']));
     }
 
     private function takeTimes(BotApi $api, TelegramSenderBotUser $user, string $text): void
     {
+        if ($this->quickFits($user) && $text === SenderBotCargo::quickLabel($user->locale())) {
+            $options = SenderBotRelay::options();
+            $this->confirm($api, $user, [
+                ...(array) $user->draft,
+                'times' => $options['quick_times'],
+                'interval' => $options['quick_times'] > 1 ? $options['quick_interval'] : 0,
+            ]);
+
+            return;
+        }
+
         $max = $this->settings->limits()['max_times'];
         $times = self::number($text);
 

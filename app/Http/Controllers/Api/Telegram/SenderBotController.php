@@ -288,20 +288,33 @@ final class SenderBotController extends Controller
         return response()->json(['message' => __('driver_check.sender_bot.messages.saved')]);
     }
 
-    /** The cargo requests of the channel: on or off, which channel, how many rounds each. */
+    /**
+     * The cargo requests of the channel: on or off, which channel, how many
+     * rounds each and how far apart, the managers' "4 times in 4 hours"
+     * button, whether the managers hear of their requests in the bot.
+     */
     public function relay(Request $request): JsonResponse
     {
         $data = $request->validate([
             'enabled' => ['required', 'boolean'],
             'channel' => ['nullable', 'string', 'max:255'],
-            'times' => ['required', 'integer', 'min:1', 'max:20'],
+            'times' => ['required', 'integer', 'min:1', 'max:' . SenderBotRelay::MAX_TIMES],
+            'interval' => ['nullable', 'integer', 'min:1', 'max:' . SenderBotRelay::MAX_INTERVAL],
+            'quick_times' => ['nullable', 'integer', 'min:1', 'max:' . SenderBotRelay::MAX_TIMES],
+            'quick_interval' => ['nullable', 'integer', 'min:1', 'max:' . SenderBotRelay::MAX_INTERVAL],
+            'notify_authors' => ['nullable', 'boolean'],
         ]);
 
         if (($data['channel'] ?? '') !== '' && SenderBotRelay::channelName((string) $data['channel']) === '') {
             return response()->json(['message' => __('driver_check.sender_bot.relay.bad_channel')], 422);
         }
 
-        SenderBotRelay::save((bool) $data['enabled'], $data['channel'] ?? null, (int) $data['times']);
+        SenderBotRelay::save((bool) $data['enabled'], $data['channel'] ?? null, (int) $data['times'], [
+            'interval' => isset($data['interval']) ? (int) $data['interval'] : null,
+            'quick_times' => isset($data['quick_times']) ? (int) $data['quick_times'] : null,
+            'quick_interval' => isset($data['quick_interval']) ? (int) $data['quick_interval'] : null,
+            'notify_authors' => isset($data['notify_authors']) ? (bool) $data['notify_authors'] : null,
+        ]);
 
         return response()->json(['message' => __('driver_check.sender_bot.messages.saved')]);
     }
@@ -322,6 +335,7 @@ final class SenderBotController extends Controller
         $today = SenderBotStats::today();
 
         $users = TelegramSenderBotUser::query()
+            ->with('operationUser:id,name')
             ->withCount([
                 'posts',
                 'posts as active_posts_count' => fn ($q) => $q->where('status', TelegramSenderBotPost::STATUS_ACTIVE),
@@ -364,6 +378,7 @@ final class SenderBotController extends Controller
             'limit_per_day' => $u->limit_per_day,
             'limits' => $this->actions->limitsOf($u),
             'is_admin' => $this->settings->isAdmin($u->telegram_user_id),
+            'operator' => $u->operationUser?->name,
             'requested_at' => $u->requested_at,
             'decided_at' => $u->decided_at,
             'last_seen_at' => $u->last_seen_at,
