@@ -664,12 +664,13 @@ final class SenderBotTest extends TestCase
 
         $this->assertSame([], collect($this->sent)->where('method', 'copyMessage')->all());
         $sent = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', -1001)['params'];
-        $this->assertSame("Нужны водители 🚛\n\n" . SenderBotWatermark::LINE . "\n" . SenderBotSettings::DEFAULT_OPTIONS['channel_text'], $sent['text']);
-        $this->assertStringNotContainsString("E'lon egasi", $sent['text']);
+        /* The person's text as it is, their name a link under the line (the owner, 12-02). */
+        $this->assertSame("Нужны водители 🚛\n\n" . SenderBotWatermark::LINE . "\n👤 E'lon egasi: " . $operator->name() . "\n" . SenderBotSettings::DEFAULT_OPTIONS['channel_text'], $sent['text']);
 
         $entities = collect($sent['entities']);
         $this->assertSame(['type' => 'bold', 'offset' => 0, 'length' => 5], $entities->first());
-        $this->assertNull($entities->firstWhere('url', 'https://t.me/ali_uz'));
+        $name = $entities->firstWhere('url', 'https://t.me/ali_uz');
+        $this->assertSame($operator->name(), $this->cut($sent['text'], $name['offset'], $name['length']));
 
         /* The channel line opens our site too (the owner, 12-02). */
         /* Each link says which post and group it was in: the panel counts the visits (the owner, 12-02). */
@@ -725,7 +726,8 @@ final class SenderBotTest extends TestCase
         $sent = $this->last('sendPhoto');
         $this->assertSame(-1001, $sent['chat_id']);
         $this->assertStringStartsWith("Фура на Москву\n\n" . SenderBotWatermark::LINE, $sent['caption']);
-        $this->assertNull(collect($sent['caption_entities'])->firstWhere('type', 'text_mention'));
+        /* No @username: the name is a mention of the person by id. */
+        $this->assertSame(7001, collect($sent['caption_entities'])->firstWhere('type', 'text_mention')['user']['id']);
         $this->assertSame('https://postixai.uz/t/our_sender_bot?k=p&start=p' . $post->id . '&p=' . $post->id . '&g=' . $group->id, $sent['reply_markup']['inline_keyboard'][0][0]['url']);
     }
 

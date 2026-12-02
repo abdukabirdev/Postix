@@ -13,7 +13,7 @@ use App\Models\Telegram\TelegramSenderBotUser;
  *   <the author's own text>
  *
  *   ➖➖➖➖➖➖➖➖➖➖
- *   👤 E'lon egasi: <the author, a link to their profile>   (AUTHOR_LINE, off now)
+ *   👤 E'lon egasi: <the author, a link to their profile>   (AUTHOR_LINE)
  *   <our channel line, a link to the channel>
  *
  * and the coloured buttons: write to the author (green), our channel (blue),
@@ -29,10 +29,11 @@ final class SenderBotWatermark
     public const LINE = '➖➖➖➖➖➖➖➖➖➖';
 
     /**
-     * The "👤 E'lon egasi: <author>" line. Off for now (the owner, 12-01);
-     * the green "write to the author" button stays. true brings it back.
+     * The "👤 E'lon egasi: <author>" line, the name a link to the author.
+     * Off on 12-01, back on 12-02 (the owner: the person's text as it is,
+     * their name a link under it). false takes it away again.
      */
-    private const AUTHOR_LINE = false;
+    private const AUTHOR_LINE = true;
 
     private const LOCALE = 'uz';
 
