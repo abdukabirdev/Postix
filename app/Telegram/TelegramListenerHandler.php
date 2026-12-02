@@ -25,7 +25,6 @@ use App\Application\Telegram\Services\OutreachSender;
 use App\Application\Telegram\Services\OwnMessages;
 use App\Application\Telegram\Services\RequestCancellationAsker;
 use App\Application\Telegram\Services\SenderBotNotices;
-use App\Application\Telegram\Services\SenderBotRelay;
 use App\Application\Telegram\Services\UntrackedOrdersReminder;
 use App\Application\Telegram\Services\ScheduledMessageSender;
 use App\Application\Telegram\Services\TelegramDriverCheckChats;
@@ -269,29 +268,6 @@ final class TelegramListenerHandler extends SimpleEventHandler
             app(SenderBotNotices::class)->flush($this, (string) self::$key);
         } catch (Throwable $e) {
             Log::error('TelegramListenerHandler: sender bot notice failed', [
-                'key' => self::$key,
-                'error' => $e->getMessage(),
-                'exception' => $e::class,
-            ]);
-        }
-    }
-
-    /**
-     * The cargo requests of the channel (EGS GROUP) posted by the sender bot
-     * into its groups, on behalf of the manager named in each. Only the
-     * sender bot's listener reads the channel (SenderBotRelay).
-     */
-    #[Cron(period: 20.0)]
-    public function relaySenderBotCargo(): void
-    {
-        if ($this->restartRequested) {
-            return;
-        }
-
-        try {
-            app(SenderBotRelay::class)->poll($this, (string) self::$key);
-        } catch (Throwable $e) {
-            Log::error('TelegramListenerHandler: sender bot relay failed', [
                 'key' => self::$key,
                 'error' => $e->getMessage(),
                 'exception' => $e::class,

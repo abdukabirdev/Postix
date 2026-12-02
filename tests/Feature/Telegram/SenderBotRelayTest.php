@@ -35,9 +35,18 @@ final class FakeRelayMessages
     /** @var list<array<string, mixed>> */
     public array $sent = [];
 
+    /** Runs once, inside the next read: a post that comes while the channel is read. */
+    public ?\Closure $during = null;
+
     public function getHistory(array $params): array
     {
         $min = (int) ($params['min_id'] ?? 0);
+
+        if ($this->during !== null) {
+            $during = $this->during;
+            $this->during = null;
+            $during();
+        }
 
         return ['messages' => array_values(array_filter($this->history, static fn (array $m) => $m['id'] > $min))];
     }
@@ -72,8 +81,8 @@ final class FakeRelayContacts
 }
 
 /**
- * The cargo requests of the channel taken by the listener and posted by
- * the sender bot on behalf of the manager named in them.
+ * The cargo requests of the channel taken by Driver Check (Shohruh's
+ * account) and posted by the sender bot on behalf of the manager named in them.
  */
 final class SenderBotRelayTest extends TestCase
 {
@@ -134,8 +143,6 @@ final class SenderBotRelayTest extends TestCase
         config(['services.telegram.sender_bot_group_gap' => 0, 'services.telegram.sender_bot_pause' => 0]);
 
         $this->app->make(SenderBotSettings::class)->saveToken(self::TOKEN, ['id' => 900, 'username' => 'our_sender_bot', 'name' => 'Sender']);
-
-        TelegramListener::query()->create(['key' => 'zanjeer', 'name' => 'Shohruh', 'telegram_account_id' => 1, 'is_enabled' => true]);
 
         $this->messages = new FakeRelayMessages();
         $this->contacts = new FakeRelayContacts();
@@ -334,7 +341,7 @@ final class SenderBotRelayTest extends TestCase
         $this->assertSame(13, SenderBotRelay::cursor()['last_id']);
     }
 
-    public function test_off_or_another_listener_reads_nothing(): void
+    public function test_off_reads_nothing(): void
     {
         $this->seen(10);
         $this->channelHas(11, 'EGS1', '+998933891467', 'ALIYEV ALI');
@@ -344,16 +351,41 @@ final class SenderBotRelayTest extends TestCase
         $this->assertSame(0, TelegramSenderBotPost::query()->count());
 
         SenderBotRelay::save(true, null, 1);
-        $this->app->make(SenderBotRelay::class)->poll($this->telegram, 'other');
-        $this->assertSame(0, TelegramSenderBotPost::query()->count());
-
         $this->poll();
         $this->assertSame(1, TelegramSenderBotPost::query()->count());
     }
 
+    /** A post that comes while the channel is read is taken right after, not at the next check. */
+    public function test_a_post_during_a_read_makes_one_more_read(): void
+    {
+        $this->seen(10);
+        $this->channelHas(11, 'EGS1', '+998933891467', 'ALIYEV ALI');
+        $this->messages->during = function (): void {
+            $this->channelHas(12, 'EGS2', '+998933891468', 'VALIYEV VALI');
+            $this->poll();
+        };
+
+        $this->poll();
+
+        $this->assertEqualsCanonicalizing(['EGS1', 'EGS2'], TelegramSenderBotPost::query()->pluck('relay_ref')->all());
+        $this->assertSame(12, SenderBotRelay::cursor()['last_id']);
+    }
+
+    /** No listener on at all (12-02 on prod): Driver Check reads the channel anyway. */
+    public function test_reads_with_no_listener_on(): void
+    {
+        TelegramListener::query()->create(['key' => 'spare', 'name' => 'Spare', 'telegram_account_id' => 7, 'is_enabled' => false]);
+        $this->seen(10);
+        $this->channelHas(11, 'EGS1', '+998933891467', 'ALIYEV ALI');
+
+        $this->poll();
+
+        $this->assertSame(['EGS1'], TelegramSenderBotPost::query()->pluck('relay_ref')->all());
+    }
+
     private function poll(): void
     {
-        $this->app->make(SenderBotRelay::class)->poll($this->telegram, 'zanjeer');
+        $this->app->make(SenderBotRelay::class)->poll($this->telegram);
     }
 
     private function seen(int $lastId): void

@@ -2466,7 +2466,7 @@ return [
             'enabled' => "Kanaldagi yangi yuklarni olib guruhlarga yuborish",
             'enabled_hint' => "Menejer havolasi bazamizdan ism bo'yicha, topilgan raqamlar orasidan, bo'lmasa Telegramdan raqam bo'yicha qidiriladi. Havola yo'q bo'lsa yuk yashil tugmasiz ketadi va sizga kimdan @username qo'yishni so'rash kerakligi yoziladi. Bitta yuk kodi kuniga bir martadan ko'p ketmaydi.",
             'channel' => 'Kanal',
-            'channel_hint' => "Kanal username yoki t.me/... havolasi. Listener akkaunti kanalni ko'rishi kerak.",
+            'channel_hint' => "Kanal username yoki t.me/... havolasi. Kanalni Shohruh akkaunti (Driver Check jarayoni) o'qiydi: u kanalga obuna bo'lishi kerak - shunda yangi yuk darhol olinadi, yana har 5 daqiqada tekshiriladi.",
             'times' => 'Har bir yukni necha marta yuborish',
             'times_hint' => "Darhol navbatga qo'yiladi: odatda 5 marta. Menejer o'z yukini botda to'xtata oladi («📦 Mening yuklarim»).",
             'interval' => 'Necha daqiqada takrorlash',

@@ -28,8 +28,10 @@ use Throwable;
  *   📞💬 +998933891467
  *   MUSAYEV ISMOIL DILSHOD O'G'LI
  *
- * Run by the sender bot's listener (the one that tells the admin) on its
- * tick: the channel is read from the last request seen on (the first run
+ * Run by Driver Check's process on Shohruh's account (subscribed to the
+ * channel): on each new post of it, which comes as an update, and every
+ * 5 min to catch up - whatever listeners are on (the owner, 12-02 - it was the sender bot's listener,
+ * and the channel went unread once none was on): the channel is read from the last request seen on (the first run
  * only remembers where the channel is), each new one becomes a post with
  * no person of the bot behind it. The manager's link (a "✍️ Telegram:
  * @username" line under their name and the green "write to the author"
@@ -40,7 +42,7 @@ use Throwable;
  * a @username.
  *
  * A request posted again (the channel repeats some) goes once a day; one
- * found older than MAX_AGE (the listener was down) is passed by.
+ * found older than MAX_AGE (Driver Check was down) is passed by.
  *
  * Each request goes `times` rounds `interval` minutes apart (the owner,
  * 12-02: 5 times, every hour). Its manager, when they are in the bot,
@@ -90,6 +92,9 @@ final class SenderBotRelay
     private const NOT_REGISTERED = ['PHONE_NOT_OCCUPIED', 'PHONE_NUMBER_UNOCCUPIED', 'PHONE_NUMBER_INVALID'];
 
     private static bool $running = false;
+
+    /** A new post came while a look was under way: look once more. */
+    private static bool $again = false;
 
     public function __construct(
         private readonly SenderBotSettings $settings,
@@ -176,30 +181,37 @@ final class SenderBotRelay
     }
 
     /**
-     * One look at the channel. $key is the listener asking: only the sender
-     * bot's own listener reads it.
+     * One look at the channel, on Driver Check's session (Shohruh's account):
+     * on each new post of it (an update) and every few minutes. A post that
+     * comes while a look is under way makes one more look right after it.
      */
-    public function poll(SimpleEventHandler $telegram, string $key): void
+    public function poll(SimpleEventHandler $telegram): void
     {
         if (self::$running) {
+            self::$again = true;
+
             return;
         }
 
         $options = self::options();
 
-        if (! $options['enabled'] || $this->settings->token() === null || $this->settings->notifyListener()?->key !== $key) {
+        if (! $options['enabled'] || $this->settings->token() === null) {
             return;
         }
 
         self::$running = true;
 
         try {
-            $this->read($telegram, $options);
+            do {
+                self::$again = false;
+                $this->read($telegram, $options);
+            } while (self::$again);
         } catch (Throwable $e) {
             Log::warning('Sender bot relay: the channel was not read', ['channel' => $options['channel'], 'error' => $e->getMessage()]);
             $this->remember(['error' => mb_substr($e->getMessage(), 0, 255)]);
         } finally {
             self::$running = false;
+            self::$again = false;
         }
     }
 

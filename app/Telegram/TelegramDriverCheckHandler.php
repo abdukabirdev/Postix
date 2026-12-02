@@ -28,6 +28,7 @@ use App\Application\Telegram\Services\OwnMessages;
 use App\Application\Telegram\Services\RequestCancellationAsker;
 use App\Application\Telegram\Services\UntrackedOrdersReminder;
 use App\Application\Telegram\Services\ScheduledMessageSender;
+use App\Application\Telegram\Services\SenderBotRelay;
 use App\Application\Telegram\Services\TelegramDriverCheckChats;
 use App\Application\Telegram\Services\TelegramDriverCheckRecorder;
 use App\Application\Telegram\Services\TelegramMessageTypeDetector;
@@ -92,6 +93,13 @@ final class TelegramDriverCheckHandler extends SimpleEventHandler
     private int $unhealthyStrikes = 0;
 
     private bool $restartRequested = false;
+
+    /** The sender bot's cargo channel, as the relay found it; re-read every RELAY_CHAT_REFRESH seconds. */
+    private ?int $relayChatId = null;
+
+    private float $relayChatAt = 0.0;
+
+    private const RELAY_CHAT_REFRESH = 60.0;
 
     public function onStart(): void
     {
@@ -673,6 +681,59 @@ final class TelegramDriverCheckHandler extends SimpleEventHandler
         } catch (Throwable $e) {
             Log::error(
                 'TelegramDriverCheckHandler: scheduled messages failed',
+                [
+                    'error' => $e->getMessage(),
+                    'exception' => $e::class,
+                ],
+            );
+        }
+    }
+
+    /**
+     * The cargo channel (EGS GROUP) of the sender bot: Shohruh's account is
+     * subscribed, so a new post arrives here as an update and is taken at
+     * once (SenderBotRelay reads the channel from its cursor - the same path
+     * as the check below, so nothing goes twice). Every other chat: nothing.
+     */
+    #[Handler]
+    public function relaySenderBotChannelPost(Incoming&TelegramIncomingMessage $message): void
+    {
+        if ($this->restartRequested || $message->chatId === null) {
+            return;
+        }
+
+        if (microtime(true) - $this->relayChatAt > self::RELAY_CHAT_REFRESH) {
+            $this->relayChatId = SenderBotRelay::cursor()['chat_id'];
+            $this->relayChatAt = microtime(true);
+        }
+
+        if ($this->relayChatId === null || (int) $message->chatId !== $this->relayChatId) {
+            return;
+        }
+
+        $this->relaySenderBotCargo();
+    }
+
+    /**
+     * The cargo requests of the channel (EGS GROUP) posted by the sender bot
+     * into its groups, on behalf of the manager named in each. Shohruh's
+     * account reads the channel, whatever listeners are on (the owner,
+     * 12-02); see SenderBotRelay. A new post comes as an update (above);
+     * this check only catches up - after a restart, an update Telegram did
+     * not send - and finds the channel the first time.
+     */
+    #[Cron(period: 300.0)]
+    public function relaySenderBotCargo(): void
+    {
+        if ($this->restartRequested) {
+            return;
+        }
+
+        try {
+            app(SenderBotRelay::class)->poll($this);
+        } catch (Throwable $e) {
+            Log::error(
+                'TelegramDriverCheckHandler: sender bot relay failed',
                 [
                     'error' => $e->getMessage(),
                     'exception' => $e::class,
