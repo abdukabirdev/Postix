@@ -587,15 +587,8 @@ final class SenderBotTest extends TestCase
 
         $this->assertSame([], collect($this->sent)->where('method', 'copyMessage')->all());
         $sent = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', -1001)['params'];
-        $this->assertSame("Нужны водители 🚛\n\n" . SenderBotWatermark::LINE . "\n" . SenderBotSettings::DEFAULT_OPTIONS['channel_text'], $sent['text']);
-        $this->assertStringNotContainsString("E'lon egasi", $sent['text']);
-
-        $entities = collect($sent['entities']);
-        $this->assertSame(['type' => 'bold', 'offset' => 0, 'length' => 5], $entities->first());
-        $this->assertNull($entities->firstWhere('url', 'https://t.me/ali_uz'));
-
-        $channel = $entities->firstWhere('url', 'https://t.me/egsgrouplogisticsrequest');
-        $this->assertSame(SenderBotSettings::DEFAULT_OPTIONS['channel_text'], $this->cut($sent['text'], $channel['offset'], $channel['length']));
+        $this->assertSame('Нужны водители 🚛', $sent['text'], 'no line and no Telegram link under the text (the owner, 12-02): the buttons only');
+        $this->assertSame([['type' => 'bold', 'offset' => 0, 'length' => 5]], $sent['entities']);
 
         $rows = $sent['reply_markup']['inline_keyboard'];
         $this->assertSame([['success'], ['primary', 'danger']], array_map(fn ($row) => array_column($row, 'style'), $rows));
@@ -615,8 +608,8 @@ final class SenderBotTest extends TestCase
 
         $sent = $this->last('sendPhoto');
         $this->assertSame(-1001, $sent['chat_id']);
-        $this->assertStringStartsWith("Фура на Москву\n\n" . SenderBotWatermark::LINE, $sent['caption']);
-        $this->assertNull(collect($sent['caption_entities'])->firstWhere('type', 'text_mention'));
+        $this->assertSame('Фура на Москву', $sent['caption']);
+        $this->assertNull(collect($sent['caption_entities'] ?? [])->firstWhere('type', 'text_mention'));
         $this->assertSame('https://t.me/our_sender_bot?start=p' . $post->id, $sent['reply_markup']['inline_keyboard'][0][0]['url']);
     }
 
@@ -696,9 +689,10 @@ final class SenderBotTest extends TestCase
         $post->forceFill(['payload' => ['kind' => 'text', 'text' => str_repeat('а', 4090)]])->save();
         $delivery = $this->app->make(SenderBotDelivery::class);
 
+        /* Nothing is added under the text any more (the owner, 12-02): a long one goes as it is, with the buttons. */
         $delivery->dispatch($this->api, fn () => null);
-        $this->assertSame([-1001], collect($this->sent)->where('method', 'copyMessage')->pluck('params.chat_id')->all());
-        $this->assertSame('success', $this->last('copyMessage')['reply_markup']['inline_keyboard'][0][0]['style']);
+        $this->assertSame(str_repeat('а', 4090), $this->last('sendMessage')['text']);
+        $this->assertSame('success', $this->last('sendMessage')['reply_markup']['inline_keyboard'][0][0]['style']);
 
         $this->app->make(SenderBotSettings::class)->saveOptions(true, false, false);
         $post->forceFill(['payload' => ['kind' => 'text', 'text' => 'Нужны водители']])->save();

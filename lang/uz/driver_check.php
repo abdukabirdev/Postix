@@ -2490,7 +2490,7 @@ return [
             'contact_button' => "Guruhlardagi har bir xabar ostida «✍️ Muallif bilan bog‘lanish» tugmasi",
             'contact_button_hint' => "Haydovchi yuborishi shart emas: tugmani bosdi — bot muallif kontakti bilan ochildi. Yangi yuborishlarga ta'sir qiladi.",
             'watermark' => "Guruhlardagi har bir xabar ostida suv belgisi",
-            'watermark_hint' => "Matn ostida kanalimizga havola qatori. Xabar ostida rangli tugmalar: yashil «✍️ E'lon egasiga yozish», ko‘k «🚚 Boshqa yuklar» (kanal), qizil «📢 E'lon berish» (bot). Yoqilganda alohida «Muallif bilan bog‘lanish» tugmasi kerak emas. Yangi yuborishlarga ta'sir qiladi.",
+            'watermark_hint' => "Matn o‘zgarishsiz, havolalarsiz ketadi. Xabar ostida rangli tugmalar: yashil «✍️ E'lon egasiga yozish», ko‘k «🚚 Boshqa yuklar» (kanal), qizil «📢 E'lon berish» (bot). Yoqilganda alohida «Muallif bilan bog‘lanish» tugmasi kerak emas. Yangi yuborishlarga ta'sir qiladi.",
             'channel_url' => 'Kanal havolasi',
             'channel_url_hint' => 'https://t.me/ bilan boshlanadi',
             'channel_text' => 'Kanal haqidagi qator',

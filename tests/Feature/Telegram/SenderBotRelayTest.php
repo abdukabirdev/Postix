@@ -199,12 +199,9 @@ final class SenderBotRelayTest extends TestCase
         $sent = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', -1001)['params'];
         $this->assertStringStartsWith('EGS22142', $sent['text']);
         $this->assertStringContainsString('+998933891467', $sent['text']);
-        $this->assertStringContainsString("+998933891467\nMUSAYEV ISMOIL DILSHOD O'G'LI\n✍️ Telegram: @ismoil_m", $sent['text'], 'the link is in the text, under the name');
-        $link = collect($sent['entities'])->firstWhere('type', 'text_link');
-        $this->assertSame('https://t.me/ismoil_m', $link['url']);
-        $before = mb_substr($sent['text'], 0, mb_strpos($sent['text'], '@ismoil_m'));
-        $this->assertSame(intdiv(strlen(mb_convert_encoding($before, 'UTF-16LE', 'UTF-8')), 2), $link['offset']);
-        $this->assertSame(9, $link['length']);
+        $this->assertStringNotContainsString('ismoil_m', $sent['text'], 'no Telegram link in the text (the owner, 12-02): the button only');
+        $this->assertStringNotContainsString('t.me', $sent['text']);
+        $this->assertNull(collect($sent['entities'] ?? [])->firstWhere('type', 'text_link'));
         $this->assertSame('https://t.me/ismoil_m', $sent['reply_markup']['inline_keyboard'][0][0]['url']);
         $this->assertSame('success', $sent['reply_markup']['inline_keyboard'][0][0]['style']);
 
