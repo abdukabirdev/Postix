@@ -114,7 +114,7 @@ final class SenderBotWatermark
     }
 
     /**
-     * The buttons under a copy. Watermark on: author / channel / post your
+     * The buttons under a copy, each through our site (SenderBotLinks). Watermark on: author / channel / post your
      * own, coloured. Off: the old "Write to the author" one when the panel
      * turned it on. Null: none.
      */
@@ -137,13 +137,13 @@ final class SenderBotWatermark
         $rows = [];
 
         if ($authorUrl !== null) {
-            $rows[] = [['text' => __('sender_bot.wm_btn_author', [], self::LOCALE), 'url' => $authorUrl, 'style' => 'success']];
+            $rows[] = [['text' => __('sender_bot.wm_btn_author', [], self::LOCALE), 'url' => SenderBotLinks::site($authorUrl, str_contains($authorUrl, '?start=p') ? 'p' : 'a'), 'style' => 'success']];
         }
 
-        $row = [['text' => __('sender_bot.wm_btn_channel', [], self::LOCALE), 'url' => $this->settings->options()['channel_url'], 'style' => 'primary']];
+        $row = [['text' => __('sender_bot.wm_btn_channel', [], self::LOCALE), 'url' => SenderBotLinks::site($this->settings->options()['channel_url'], 'c'), 'style' => 'primary']];
 
         if ($bot !== '') {
-            $row[] = ['text' => __('sender_bot.wm_btn_post', [], self::LOCALE), 'url' => 'https://t.me/' . $bot . '?start', 'style' => 'danger'];
+            $row[] = ['text' => __('sender_bot.wm_btn_post', [], self::LOCALE), 'url' => SenderBotLinks::site('https://t.me/' . $bot . '?start', 'b'), 'style' => 'danger'];
         }
 
         $rows[] = $row;
@@ -162,7 +162,7 @@ final class SenderBotWatermark
         /* A request from the channel: straight to the manager, when there is a link. */
         if ($post->isRelay()) {
             return $post->author_url && $this->settings->options()['contact_button']
-                ? ['inline_keyboard' => [[['text' => __('sender_bot.btn_contact_author', [], 'uz'), 'url' => $post->author_url]]]]
+                ? ['inline_keyboard' => [[['text' => __('sender_bot.btn_contact_author', [], 'uz'), 'url' => SenderBotLinks::site($post->author_url, 'a')]]]]
                 : null;
         }
 
@@ -172,7 +172,7 @@ final class SenderBotWatermark
 
         return ['inline_keyboard' => [[[
             'text' => __('sender_bot.btn_contact_author', [], $post->user?->locale() ?? 'uz'),
-            'url' => 'https://t.me/' . $bot . '?start=p' . $post->id,
+            'url' => SenderBotLinks::site('https://t.me/' . $bot . '?start=p' . $post->id, 'p'),
         ]]]];
     }
 

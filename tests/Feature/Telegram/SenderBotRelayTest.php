@@ -202,7 +202,7 @@ final class SenderBotRelayTest extends TestCase
         $this->assertStringNotContainsString('ismoil_m', $sent['text'], 'no Telegram link in the text (the owner, 12-02): the button only');
         $this->assertStringNotContainsString('t.me', $sent['text']);
         $this->assertNull(collect($sent['entities'] ?? [])->firstWhere('type', 'text_link'));
-        $this->assertSame('https://t.me/ismoil_m', $sent['reply_markup']['inline_keyboard'][0][0]['url']);
+        $this->assertSame('https://postixai.uz/t/ismoil_m?k=a', $sent['reply_markup']['inline_keyboard'][0][0]['url'], 'the button opens our site');
         $this->assertSame('success', $sent['reply_markup']['inline_keyboard'][0][0]['style']);
 
         /* 5 times, an hour apart (the owner, 12-02): the first round went, 4 are queued. */

@@ -57,10 +57,14 @@ use App\Http\Controllers\View\MessageGroupController;
 use App\Http\Controllers\View\Messages\ShowController;
 use App\Http\Controllers\View\ProfileController;
 use App\Http\Controllers\View\TelegramController;
+use App\Http\Controllers\View\TelegramGoController;
 use App\Http\Controllers\View\UserController;
 use Illuminate\Support\Facades\Route;
 
 require __DIR__.'/methods/web.php';
+
+// The sender bot's buttons open this page, not Telegram straight (public, no login).
+Route::get('/t/{name}', TelegramGoController::class)->where('name', '[A-Za-z][A-Za-z0-9_]{3,31}')->name('telegram.go');
 
 Route::get('/login', [AuthController::class, 'login'])->name('login');
 Route::post('/login', [AuthController::class, 'authenticate']);

@@ -592,9 +592,10 @@ final class SenderBotTest extends TestCase
 
         $rows = $sent['reply_markup']['inline_keyboard'];
         $this->assertSame([['success'], ['primary', 'danger']], array_map(fn ($row) => array_column($row, 'style'), $rows));
-        $this->assertSame('https://t.me/ali_uz', $rows[0][0]['url']);
-        $this->assertSame('https://t.me/egsgrouplogisticsrequest', $rows[1][0]['url']);
-        $this->assertSame('https://t.me/our_sender_bot?start', $rows[1][1]['url']);
+        /* Every button opens our site, not Telegram straight (the owner, 12-02). */
+        $this->assertSame('https://postixai.uz/t/ali_uz?k=a', $rows[0][0]['url']);
+        $this->assertSame('https://postixai.uz/t/egsgrouplogisticsrequest?k=c', $rows[1][0]['url']);
+        $this->assertSame('https://postixai.uz/t/our_sender_bot?k=b&start=', $rows[1][1]['url']);
         $this->assertSame(1, TelegramSenderBotSend::query()->whereNull('error')->count());
     }
 
@@ -610,7 +611,7 @@ final class SenderBotTest extends TestCase
         $this->assertSame(-1001, $sent['chat_id']);
         $this->assertSame('Фура на Москву', $sent['caption']);
         $this->assertNull(collect($sent['caption_entities'] ?? [])->firstWhere('type', 'text_mention'));
-        $this->assertSame('https://t.me/our_sender_bot?start=p' . $post->id, $sent['reply_markup']['inline_keyboard'][0][0]['url']);
+        $this->assertSame('https://postixai.uz/t/our_sender_bot?k=p&start=p' . $post->id, $sent['reply_markup']['inline_keyboard'][0][0]['url']);
     }
 
     public function test_a_copy_telegram_refuses_with_the_watermark_goes_plain(): void
