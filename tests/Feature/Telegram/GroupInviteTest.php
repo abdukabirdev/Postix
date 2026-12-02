@@ -11,6 +11,7 @@ use App\Application\Telegram\Support\AccountAge;
 use App\Application\Telegram\Support\MemberCount;
 use App\Application\Telegram\Support\PhoneCountry;
 use App\Application\Telegram\Support\SessionProbe;
+use App\Application\Telegram\Support\SpamBotAsker;
 use App\Application\Telegram\Support\UsernameLookup;
 use ArrayObject;
 use danog\MadelineProto\API;
@@ -30,6 +31,7 @@ use App\Models\Role;
 use App\Models\Telegram\TelegramAccount;
 use App\Models\Telegram\TelegramAccountContact;
 use App\Models\Telegram\TelegramAccountProcess;
+use App\Models\Telegram\TelegramAccountSpamCheck;
 use App\Models\Telegram\TelegramGroupInvite;
 use App\Models\Telegram\TelegramGroupInviteLog;
 use App\Models\Telegram\TelegramInviteGroup;
@@ -120,6 +122,9 @@ final class GroupInviteTest extends TestCase
 
         /* Every session answers, wherever the tests run. */
         $this->probe();
+
+        /* @SpamBot says every account is free, unless a test says otherwise. */
+        $this->spamBot("Good news, no limits are currently applied to your account. You're free as a bird!");
 
         /* Everybody may be invited unless a test says otherwise: the activity rule has tests of its own. */
         $this->app->make(GroupInviteSettings::class)->save([
@@ -3061,6 +3066,62 @@ final class GroupInviteTest extends TestCase
         $this->assertSame(PeopleActivity::WHO_ACTIVE, $started->context['who']);
     }
 
+    public function test_every_session_asks_spambot_before_and_after_and_a_limited_one_invites_nobody(): void
+    {
+        TelegramInviteGroup::query()->create(['link' => 'drivers', 'is_active' => true]);
+        DB::table('telegram_accounts')->where('id', 2)->delete();
+
+        $person = $this->person(3901, 'Person');
+        $this->hold(1, $person);
+
+        /* Free before, limited after: the session Telegram limited is named. */
+        $asked = $this->spamBot([
+            "Good news, no limits are currently applied to your account. You're free as a bird!",
+            "I'm afraid some Telegram users found your messages annoying and forwarded them to our team of moderators. Your account is now limited until 5 Dec 2026, 14:23 UTC.",
+        ]);
+
+        $calls = $this->fakeTelegram(
+            invite: fn (array $users) => $this->added($users),
+            member: fn (int $id) => ['participant' => ['_' => 'channelParticipant', 'user_id' => $id, 'date' => now()->timestamp]],
+            messages: $this->noHistory(),
+        );
+
+        $this->service->run();
+
+        $this->assertSame([3901], array_merge(...$calls->getArrayCopy()));
+        $this->assertCount(2, $asked);
+
+        $checks = TelegramAccountSpamCheck::query()->orderBy('id')->get();
+        $this->assertSame(['before', 'after'], $checks->pluck('stage')->all());
+        $this->assertSame(['free', 'limited'], $checks->pluck('status')->all());
+        $this->assertSame('complaints', $checks[1]->reason);
+        $this->assertSame($checks[0]->run_id, $checks[1]->run_id);
+
+        $after = TelegramGroupInviteLog::query()->get()->first(fn ($log) => ($log->context['mode'] ?? null) === 'spambot' && ($log->context['stage'] ?? null) === 'after');
+        $this->assertTrue($after->context['became_limited']);
+        $this->assertSame(1, $after->context['session']['invited']);
+        $this->assertStringContainsString('LIMITED DURING THIS SESSION', $after->message);
+
+        /* Limited before it starts: nobody invited this time. */
+        $other = $this->person(3902, 'Other');
+        $this->hold(1, $other);
+
+        $this->spamBot('Unfortunately, some phone numbers may trigger a harsh response from our anti-spam systems. If you think this is the case with you, you can submit a complaint to our moderators.');
+
+        $calls = $this->fakeTelegram(
+            invite: fn (array $users) => $this->added($users),
+            member: fn (int $id) => ['participant' => ['_' => 'channelParticipant', 'user_id' => $id, 'date' => now()->timestamp]],
+            messages: $this->noHistory(),
+        );
+
+        $this->service->run();
+
+        $this->assertSame([], $calls->getArrayCopy());
+        $skipped = TelegramGroupInviteLog::query()->where('event', 'skipped')->get()->first(fn ($log) => ($log->context['reason'] ?? null) === 'spambot_limited');
+        $this->assertNotNull($skipped);
+        $this->assertSame('number', $skipped->context['spambot_reason']);
+    }
+
     public function test_who_writes_in_our_groups_is_noted_for_the_choice(): void
     {
         $known = $this->person(3951, 'Known');
@@ -3092,6 +3153,34 @@ final class GroupInviteTest extends TestCase
         ]);
 
         $this->service = $this->app->make(GroupInviteService::class);
+    }
+
+    /**
+     * @SpamBot's answer for every account: one text, or one per call in turn.
+     *
+     * @param string|list<string> $answers
+     *
+     * @return ArrayObject<int, string> the stages asked, in turn
+     */
+    private function spamBot(string|array $answers): ArrayObject
+    {
+        $asked = new ArrayObject;
+
+        $this->app->instance(SpamBotAsker::class, new class((array) $answers, $asked) extends SpamBotAsker
+        {
+            public function __construct(private array $answers, private ArrayObject $asked) {}
+
+            public function ask(API $api, int $wait): string
+            {
+                $this->asked[] = $wait;
+
+                return count($this->answers) > 1 ? array_shift($this->answers) : $this->answers[0];
+            }
+        });
+
+        $this->service = $this->app->make(GroupInviteService::class);
+
+        return $asked;
     }
 
     private function noHistory(): object

@@ -847,6 +847,7 @@ return [
                 'checking_left' => 'Kim chiqib ketganini tekshirmoqda: :size dan :done',
                 'reading' => 'A\'zolar ro\'yxatini o\'qimoqda: :size dan :done',
                 'activity' => 'Akkaunt odamlaridan kim faolligini ko\'rmoqda',
+                'spambot' => '@SpamBot dan akkaunt cheklanganmi deb so\'rayapti',
                 'resolving' => 'Odamlarni @username bo\'yicha qidirmoqda: :size dan :done',
                 'inviting' => ':size kishilik pachkani taklif qilmoqda',
                 'pause' => 'Keyingi pachkadan oldin pauza',

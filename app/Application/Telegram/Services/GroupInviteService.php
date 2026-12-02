@@ -11,10 +11,12 @@ use App\Application\Telegram\Support\MemberCount;
 use App\Application\Telegram\Support\SessionHung;
 use App\Application\Telegram\Support\SessionProbe;
 use App\Application\Telegram\Support\SessionSleep;
+use App\Application\Telegram\Support\SpamBotAsker;
 use App\Application\Telegram\Support\UsernameLookup;
 use App\Enums\Telegram\TelegramAccountProcess as ProcessEnum;
 use App\Models\Telegram\TelegramAccount;
 use App\Models\Telegram\TelegramAccountProcess;
+use App\Models\Telegram\TelegramAccountSpamCheck;
 use App\Models\Telegram\TelegramGroupInvite;
 use App\Models\Telegram\TelegramGroupInviteLog;
 use App\Models\Telegram\TelegramInviteGroup;
@@ -382,6 +384,9 @@ final class GroupInviteService
     /** @var array<int, int> account id => invite calls it made in this run */
     private array $runCalls = [];
 
+    /** How long an invite session waits for @SpamBot's answer. Seconds. */
+    private const SPAMBOT_WAIT = 25;
+
     public function __construct(
         private readonly MadelineService $madeline,
         private readonly TelegramAccountProcessService $pool,
@@ -392,6 +397,7 @@ final class GroupInviteService
         private readonly JoinRequestService $joinRequests,
         private readonly SessionProbe $probe,
         private readonly PeopleActivity $activity,
+        private readonly SpamBotAsker $spamBot,
     ) {}
 
     /**
@@ -581,12 +587,34 @@ final class GroupInviteService
                     continue;
                 }
 
+                /*
+                 * An invite session asks @SpamBot before it adds anybody and
+                 * when it is done (the owner, 2026-12-02): a limited account
+                 * adds nobody this time, and the two answers side by side
+                 * show which session Telegram limited.
+                 */
+                $before = ! $checkOnly ? $this->askSpamBot($api, $account, TelegramAccountSpamCheck::STAGE_BEFORE, $say) : null;
+
+                if ($before?->status === TelegramAccountSpamCheck::LIMITED) {
+                    $this->log('skipped', 'Limited by Telegram (@SpamBot) - no invites this time', $account->id, null, [
+                        'reason' => 'spambot_limited',
+                        'spambot_reason' => $before->reason,
+                        'until' => $before->limited_until?->toIso8601String(),
+                    ]);
+                    $say('  limited by Telegram: no invites this time');
+
+                    continue;
+                }
+
                 $result = match (true) {
                     $activity => $this->lookAtPeople($api, $account, $say),
                     $whoLeft => $this->checkLeft($api, $account, $config, $say),
                     default => $this->runAccount($api, $account, $config, $say, $checkOnly),
                 };
 
+                if ($before !== null && ! $this->stopping()) {
+                    $this->askSpamBot($api, $account, TelegramAccountSpamCheck::STAGE_AFTER, $say, $result, $before);
+                }
 
                 $totals['batches'] += $result['calls'] ?? 0;
                 $totals['stayed'] += $result['stayed'] ?? 0;
@@ -1858,6 +1886,58 @@ final class GroupInviteService
         GroupInviteBase::forget();
 
         return [];
+    }
+
+    /**
+     * The account writes /start to @SpamBot through its open session and
+     * the answer is kept (stage before / after, this run). After: when it
+     * was free before and is limited now, the log says so with what this
+     * session did - that is the session Telegram limited.
+     *
+     * @param array<string, mixed> $result the session's counts (after)
+     */
+    private function askSpamBot(
+        API $api,
+        TelegramAccount $account,
+        string $stage,
+        callable $say,
+        array $result = [],
+        ?TelegramAccountSpamCheck $before = null,
+    ): TelegramAccountSpamCheck {
+        $this->doing('spambot', ['stage' => $stage]);
+
+        try {
+            $check = SpamBotCheck::keepAnswer($account->id, $this->spamBot->ask($api, self::SPAMBOT_WAIT), stage: $stage, runId: $this->runId);
+        } catch (Throwable $e) {
+            /* A dead session is the run's to tell. */
+            if (self::classify($e, self::STEP_SESSION) === self::KIND_DEAD) {
+                throw $e;
+            }
+
+            $check = SpamBotCheck::keepAnswer($account->id, null, self::code($e), $stage, $this->runId);
+        }
+
+        $became = $stage === TelegramAccountSpamCheck::STAGE_AFTER
+            && $before?->status !== TelegramAccountSpamCheck::LIMITED
+            && $check->status === TelegramAccountSpamCheck::LIMITED;
+
+        $line = SpamBotCheck::summary($check);
+
+        $this->log(TelegramGroupInviteLog::EVENT_CHECK, "@SpamBot {$stage}: {$line}" . ($became ? ' - LIMITED DURING THIS SESSION' : ''), $account->id, null, [
+            'mode' => 'spambot',
+            'stage' => $stage,
+            'status' => $check->status,
+            'reason' => $check->reason,
+            'until' => $check->limited_until?->toIso8601String(),
+            'became_limited' => $became,
+            'session' => $stage === TelegramAccountSpamCheck::STAGE_AFTER ? array_intersect_key($result, array_flip(['calls', 'invited', 'not_added', 'already', 'failed'])) : null,
+            'text' => $check->text !== null ? mb_substr($check->text, 0, 300) : null,
+            'error' => $check->error,
+        ]);
+
+        $say("  @SpamBot {$stage}: {$line}" . ($became ? ' - limited during this session' : ''));
+
+        return $check;
     }
 
     /**

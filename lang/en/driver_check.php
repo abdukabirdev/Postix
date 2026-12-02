@@ -847,6 +847,7 @@ return [
                 'checking_left' => 'Checking who left: :done of :size',
                 'reading' => 'Reading the members list: :done of :size',
                 'activity' => 'Looking at who of the account\'s people is active',
+                'spambot' => 'Asking @SpamBot whether the account is limited',
                 'resolving' => 'Looking people up by @username: :done of :size',
                 'inviting' => 'Inviting a batch of :size',
                 'pause' => 'Pause before the next batch',

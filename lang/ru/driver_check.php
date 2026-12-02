@@ -847,6 +847,7 @@ return [
                 'checking_left' => 'Проверяет, кто вышел: :done из :size',
                 'reading' => 'Читает список участников: :done из :size',
                 'activity' => 'Смотрит, кто из людей аккаунта активен',
+                'spambot' => 'Спрашивает @SpamBot, не ограничен ли аккаунт',
                 'resolving' => 'Ищет людей по @username: :done из :size',
                 'inviting' => 'Приглашает пачку из :size',
                 'pause' => 'Пауза перед следующей пачкой',
