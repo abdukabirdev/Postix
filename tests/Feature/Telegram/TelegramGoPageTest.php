@@ -6,6 +6,7 @@ namespace Tests\Feature\Telegram;
 
 use App\Application\Telegram\Services\SenderBotLinks;
 use App\Application\Telegram\Services\SenderBotRelay;
+use App\Application\Telegram\Services\SenderBotSettings;
 use App\Models\Telegram\TelegramLinkClick;
 use App\Models\Telegram\TelegramSenderBotGroup;
 use App\Models\Telegram\TelegramSenderBotPost;
@@ -24,12 +25,16 @@ final class TelegramGoPageTest extends TestCase
     {
         parent::setUp();
 
+        (include database_path('migrations/2026_10_05_100000_create_telegram_settings_table.php'))->up();
         (include database_path('migrations/2026_11_17_100000_create_telegram_sender_bot_tables.php'))->up();
         (include database_path('migrations/2026_11_17_200000_extend_telegram_sender_bot_tables.php'))->up();
         (include database_path('migrations/2026_12_01_100000_add_control_to_telegram_sender_bot_users_table.php'))->up();
         (include database_path('migrations/2026_12_01_120000_add_relay_to_telegram_sender_bot.php'))->up();
         (include database_path('migrations/2026_12_02_120000_add_operators_to_telegram_sender_bot.php'))->up();
         (include database_path('migrations/2026_12_02_140000_create_telegram_link_clicks_table.php'))->up();
+
+        /* The links go through our site here (off by default: straight t.me). */
+        $this->app->make(SenderBotSettings::class)->saveOptions(true, false, true, null, null, true);
     }
 
     public function test_links_go_through_our_site(): void

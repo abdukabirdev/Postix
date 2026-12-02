@@ -143,6 +143,8 @@ final class SenderBotRelayTest extends TestCase
         config(['services.telegram.sender_bot_group_gap' => 0, 'services.telegram.sender_bot_pause' => 0]);
 
         $this->app->make(SenderBotSettings::class)->saveToken(self::TOKEN, ['id' => 900, 'username' => 'our_sender_bot', 'name' => 'Sender']);
+        /* The links go through our site here (off by default: straight t.me). */
+        $this->app->make(SenderBotSettings::class)->saveOptions(true, false, true, null, null, true);
 
         $this->messages = new FakeRelayMessages();
         $this->contacts = new FakeRelayContacts();

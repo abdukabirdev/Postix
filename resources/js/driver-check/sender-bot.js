@@ -86,7 +86,7 @@ export function senderBotPage(config) {
         form: {
             chat_id: '', listener_key: '', via_bot: true, new_posts: true,
             max_times: 5, min_interval: 1, max_interval: 1440, max_active: 3, per_day: 100, quiet_from: '', quiet_to: '',
-            driver_contacts: true, contact_button: false, watermark: true, channel_url: '', channel_text: '',
+            driver_contacts: true, contact_button: false, watermark: true, via_site: false, channel_url: '', channel_text: '',
             relay_enabled: true, relay_channel: '', relay_times: 5, relay_interval: 60, relay_quick_times: 4, relay_quick_interval: 60, relay_notify_authors: true,
         },
         formFilled: false,
@@ -239,6 +239,7 @@ export function senderBotPage(config) {
                 driver_contacts: o.driver_contacts ?? true,
                 contact_button: o.contact_button ?? false,
                 watermark: o.watermark ?? true,
+                via_site: o.via_site ?? false,
                 channel_url: o.channel_url ?? '',
                 channel_text: o.channel_text ?? '',
                 relay_enabled: r.enabled ?? true,
@@ -638,6 +639,7 @@ export function senderBotPage(config) {
                 driver_contacts: !!this.form.driver_contacts,
                 contact_button: !!this.form.contact_button,
                 watermark: !!this.form.watermark,
+                via_site: !!this.form.via_site,
                 channel_url: String(this.form.channel_url || '').trim() || null,
                 channel_text: String(this.form.channel_text || '').trim() || null,
             }, () => { this.formFilled = false; });

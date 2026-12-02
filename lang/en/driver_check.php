@@ -2483,6 +2483,8 @@ return [
             'driver_contacts_hint' => 'The bot finds the post and gives a link to its author. When the author has no @username and Telegram will not link them, the bot asks the driver for a contact and sends it to the author.',
             'contact_button' => 'A "✍️ Contact the author" button under every copy in the groups',
             'contact_button_hint' => 'No forwarding needed: the driver presses it and the bot opens with the author. For new rounds.',
+            'via_site' => 'Links through our site (postixai.uz/t/…)',
+            'via_site_hint' => 'The links in the text and the buttons open our page first, then Telegram; the Visits page counts them. Off: straight t.me links. For new rounds.',
         ],
         'leads' => [
             'title' => 'Drivers who asked',

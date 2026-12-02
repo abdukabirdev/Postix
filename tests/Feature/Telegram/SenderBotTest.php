@@ -66,6 +66,8 @@ final class SenderBotTest extends TestCase
         config(['services.telegram.sender_bot_group_gap' => 0, 'services.telegram.sender_bot_pause' => 0]);
 
         $this->app->make(SenderBotSettings::class)->saveToken(self::TOKEN, ['id' => 900, 'username' => 'our_sender_bot', 'name' => 'Sender']);
+        /* The links go through our site here (off by default: straight t.me). */
+        $this->app->make(SenderBotSettings::class)->saveOptions(true, false, true, null, null, true);
         $this->api = new BotApi(self::TOKEN);
         $this->fakeTelegram();
     }
@@ -682,6 +684,34 @@ final class SenderBotTest extends TestCase
         $this->assertSame('https://postixai.uz/t/egsgrouplogisticsrequest?k=c' . $tag, $rows[1][0]['url']);
         $this->assertSame('https://postixai.uz/t/our_sender_bot?k=b&start=' . $tag, $rows[1][1]['url']);
         $this->assertSame(1, TelegramSenderBotSend::query()->whereNull('error')->count());
+    }
+
+    public function test_with_the_site_off_every_link_is_straight_telegram(): void
+    {
+        $settings = $this->app->make(SenderBotSettings::class);
+        $settings->saveOptions(true, false, true, null, null, false);
+        $this->assertFalse($settings->options()['via_site']);
+
+        /* Saving the other options keeps the switch as it is. */
+        $settings->saveOptions(true, false, true);
+        $this->assertFalse($settings->options()['via_site']);
+
+        $this->group(-1001, true);
+        $operator = $this->approved();
+        $operator->forceFill(['username' => 'ali_uz'])->save();
+        $post = $this->makePost($operator, times: 1);
+        $post->forceFill(['payload' => ['kind' => 'text', 'text' => 'Нужны водители']])->save();
+
+        $this->app->make(SenderBotDelivery::class)->dispatch($this->api, fn () => null);
+
+        $sent = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', -1001)['params'];
+        $this->assertNotNull(collect($sent['entities'])->firstWhere('url', 'https://t.me/egsgrouplogisticsrequest'));
+
+        $rows = $sent['reply_markup']['inline_keyboard'];
+        $this->assertSame('https://t.me/ali_uz', $rows[0][0]['url']);
+        $this->assertSame('https://t.me/egsgrouplogisticsrequest', $rows[1][0]['url']);
+        $this->assertSame('https://t.me/our_sender_bot?start', $rows[1][1]['url']);
+        $this->assertStringNotContainsString('postixai.uz', json_encode($sent, JSON_UNESCAPED_SLASHES));
     }
 
     public function test_an_author_without_a_username_gets_a_button_that_opens_the_bot(): void
