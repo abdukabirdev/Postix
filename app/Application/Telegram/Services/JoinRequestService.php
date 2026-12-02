@@ -14,6 +14,7 @@ use App\Models\Telegram\TelegramScrapedUser;
 use DomainException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -392,6 +393,9 @@ final class JoinRequestService
             /* "Our account added somebody": that service line is deleted so the chat stays clean. */
             $this->notices->take($api, $update['message'], $say);
 
+            /* Somebody wrote in one of our groups: "wrote in our groups" may be invited elsewhere. */
+            $this->noteWriter($update['message']);
+
             /* In the bot's own chat: an admin's invite link opened, or an admin's forward of a spammer's message. */
             if (! $this->admins->takeStart($api, $update['message'], $say)) {
                 $this->forwards->take($api, $update['message'], $say);
@@ -734,6 +738,46 @@ final class JoinRequestService
 
         if ($row->status === TelegramGroupInvite::STATUS_LEFT) {
             $row->update(['status' => TelegramGroupInvite::STATUS_INVITED, 'left_at' => null, 'checked_at' => now()]);
+        }
+    }
+
+    /** What a message of a person carries, as opposed to a service line (joined, left, title...). */
+    private const WRITTEN = ['text', 'caption', 'photo', 'video', 'voice', 'audio', 'document', 'sticker', 'video_note', 'animation', 'contact', 'location', 'poll'];
+
+    /**
+     * A person's own message in one of our groups: they are noted as one
+     * who writes there (PeopleActivity::wroteInOurs). Our groups' chat ids
+     * are kept for five minutes - every group message passes here.
+     *
+     * @param array<string, mixed> $message
+     */
+    private function noteWriter(array $message): void
+    {
+        $chat = (array) ($message['chat'] ?? []);
+        $from = $message['from'] ?? null;
+
+        if (! in_array($chat['type'] ?? null, ['group', 'supergroup'], true) || ! is_array($from) || isset($message['sender_chat'])) {
+            return;
+        }
+
+        if (array_intersect(self::WRITTEN, array_keys($message)) === []) {
+            return;
+        }
+
+        try {
+            $ours = Cache::remember('join_bot:our_chat_ids', 300, fn () => TelegramInviteGroup::withTrashed()
+                ->whereNotNull('telegram_chat_id')
+                ->pluck('telegram_chat_id')
+                ->map(fn ($id) => (int) $id)
+                ->all());
+        } catch (Throwable $e) {
+            Log::warning('Join bot: our groups not read', ['error' => $e->getMessage()]);
+
+            return;
+        }
+
+        if (in_array((int) ($chat['id'] ?? 0), $ours, true)) {
+            PeopleActivity::wroteInOurs($from, (int) ($message['date'] ?? 0));
         }
     }
 

@@ -110,6 +110,8 @@ final class GroupInviteTest extends TestCase
         (include database_path('migrations/2026_10_20_100000_create_telegram_group_join_tables.php'))->up();
         (include database_path('migrations/2026_11_16_100000_add_activity_to_telegram_scraped_users_table.php'))->up();
         (include database_path('migrations/2026_11_16_100100_add_members_welcome_to_telegram_invite_groups_table.php'))->up();
+        (include database_path('migrations/2026_12_02_100000_add_our_posted_at_to_telegram_scraped_users.php'))->up();
+        (include database_path('migrations/2026_12_02_100100_add_stage_to_telegram_account_spam_checks.php'))->up();
 
         DB::table('telegram_accounts')->insert([
             ['id' => 1, 'phone' => '+998900000001', 'telegram_user_id' => 9001, 'session_path' => '/sessions/1'],
@@ -122,7 +124,7 @@ final class GroupInviteTest extends TestCase
         /* Everybody may be invited unless a test says otherwise: the activity rule has tests of its own. */
         $this->app->make(GroupInviteSettings::class)->save([
             ...$this->app->make(GroupInviteSettings::class)->current(),
-            'only_active' => false,
+            'invite_who' => PeopleActivity::WHO_ALL,
         ]);
     }
 
@@ -2878,11 +2880,215 @@ final class GroupInviteTest extends TestCase
         $this->assertSame(1, $activity['day']['looks']);
     }
 
-    private function onlyActive(): void
+    public function test_who_is_inactive_slightly_active_or_active_is_told_by_the_hours_since_they_were_online(): void
+    {
+        Carbon::setTestNow('2026-12-02 12:00:00');
+
+        $at = fn (int $hours) => now()->subHours($hours);
+
+        /* The owner's table, 2026-12-02. */
+        $this->assertSame(PeopleActivity::WHO_ACTIVE, PeopleActivity::category('online', now()));
+        $this->assertSame(PeopleActivity::WHO_ACTIVE, PeopleActivity::category('offline', $at(71)));
+        $this->assertSame(PeopleActivity::WHO_ACTIVE, PeopleActivity::category('recently', $at(200)));
+        $this->assertSame(PeopleActivity::WHO_LOW, PeopleActivity::category('offline', $at(73)));
+        $this->assertSame(PeopleActivity::WHO_LOW, PeopleActivity::category('offline', $at(95)));
+        $this->assertSame(PeopleActivity::WHO_INACTIVE, PeopleActivity::category('offline', $at(97)));
+        /* Today the 2nd, online on the 25th. */
+        $this->assertSame(PeopleActivity::WHO_INACTIVE, PeopleActivity::category('offline', '2026-11-25 10:00:00'));
+        $this->assertSame(PeopleActivity::WHO_INACTIVE, PeopleActivity::category('last_week', null));
+        $this->assertSame(PeopleActivity::WHO_INACTIVE, PeopleActivity::category('last_month', null));
+        $this->assertSame(PeopleActivity::WHO_INACTIVE, PeopleActivity::category('long_ago', null));
+        $this->assertNull(PeopleActivity::category(null, null));
+
+        $group = TelegramInviteGroup::query()->create(['link' => 'drivers', 'is_active' => true]);
+        $account = TelegramAccount::query()->find(1);
+
+        $people = [
+            'now' => ['online', $at(0)],
+            'hidden_recent' => ['recently', $at(48)],
+            'two_days' => ['offline', $at(48)],
+            'three_and_a_half' => ['offline', $at(84)],
+            'week_old' => ['offline', $at(170)],
+            'this_week' => ['last_week', $at(144)],
+            'long_ago' => ['long_ago', null],
+        ];
+
+        $ids = [];
+
+        foreach (array_keys($people) as $i => $name) {
+            [$kind, $seen] = $people[$name];
+            $person = $this->person(3700 + $i, $name);
+            $person->forceFill(['invite_ok' => true, 'seen_status' => $kind, 'last_seen_at' => $seen, 'activity_checked_at' => now()])->save();
+            $this->hold(1, $person);
+            $ids[$name] = $person->id;
+        }
+
+        /* Green but only wrote in our group; and one who left: never. */
+        $wrote = $this->person(3790, 'Wrote');
+        $wrote->forceFill(['invite_ok' => true, 'last_posted_at' => now(), 'our_posted_at' => now()])->save();
+        $this->hold(1, $wrote);
+        $left = $this->person(3791, 'Left');
+        $left->forceFill(['invite_ok' => false, 'seen_status' => 'long_ago'])->save();
+        $this->hold(1, $left);
+
+        $pick = function (string $who) use ($account, $group): array {
+            $this->onlyActive($who);
+
+            return $this->service->candidates($account, $group, 50)->pluck('first_name')->sort()->values()->all();
+        };
+
+        $this->assertSame(['long_ago', 'this_week', 'week_old'], $pick(PeopleActivity::WHO_INACTIVE));
+        $this->assertSame(['three_and_a_half'], $pick(PeopleActivity::WHO_LOW));
+        $this->assertSame(['hidden_recent', 'now', 'two_days'], $pick(PeopleActivity::WHO_ACTIVE));
+        $this->assertSame(['Wrote'], $pick(PeopleActivity::WHO_WROTE));
+        $this->assertCount(8, $pick(PeopleActivity::WHO_GREEN));
+
+        /* The page's numbers: the same split. */
+        $config = $this->app->make(GroupInviteSettings::class)->current();
+        $this->assertSame(PeopleActivity::WHO_GREEN, $config['invite_who']);
+        $this->assertTrue($config['only_active']);
+
+        $this->onlyActive(PeopleActivity::WHO_INACTIVE);
+        $config = $this->app->make(GroupInviteSettings::class)->current();
+        $this->assertSame(['proven' => 0, 'other' => 3], $this->app->make(GroupInviteBase::class)->queue($group, $config));
+
+        $counts = PeopleActivity::whoCounts($this->app->make(GroupInviteBase::class)->people()->toBase());
+        $this->assertSame(
+            ['inactive' => 3, 'low_active' => 1, 'active' => 3, 'wrote_ours' => 1, 'unknown_time' => 1],
+            $counts,
+        );
+
+        Carbon::setTestNow();
+    }
+
+    public function test_the_settings_keep_the_choice_and_an_old_only_active_off_means_everybody(): void
+    {
+        $settings = $this->app->make(GroupInviteSettings::class);
+
+        /* Saved before the choice existed. */
+        DB::table('telegram_settings')->where('key', GroupInviteSettings::KEY)->delete();
+        TelegramSetting::set(GroupInviteSettings::KEY, ['only_active' => false]);
+        $this->assertSame(PeopleActivity::WHO_ALL, $settings->current()['invite_who']);
+
+        TelegramSetting::set(GroupInviteSettings::KEY, ['only_active' => true]);
+        $this->assertSame(PeopleActivity::WHO_INACTIVE, $settings->current()['invite_who']);
+
+        /* A fresh panel: the inactive by default. */
+        $settings->reset();
+        $this->assertSame(PeopleActivity::WHO_INACTIVE, $settings->current()['invite_who']);
+
+        $saved = $settings->save([...$settings->current(), 'invite_who' => PeopleActivity::WHO_ALL]);
+        $this->assertFalse($saved['only_active']);
+
+        $saved = $settings->save([...$saved, 'invite_who' => PeopleActivity::WHO_LOW]);
+        $this->assertTrue($saved['only_active']);
+        $this->assertSame(PeopleActivity::WHO_LOW, $saved['invite_who']);
+
+        $saved = $settings->save([...$saved, 'invite_who' => 'nonsense']);
+        $this->assertSame(PeopleActivity::WHO_INACTIVE, $saved['invite_who']);
+    }
+
+    public function test_before_inviting_the_inactive_the_contacts_statuses_are_read_again(): void
+    {
+        Carbon::setTestNow('2026-12-02 12:00:00');
+
+        TelegramInviteGroup::query()->create(['link' => 'drivers', 'is_active' => true]);
+
+        /* Both were quiet at the last look; one came online since. */
+        $back = $this->person(3801, 'Back');
+        $quiet = $this->person(3802, 'Quiet');
+
+        foreach ([$back, $quiet] as $person) {
+            $person->forceFill(['invite_ok' => true, 'seen_status' => 'offline', 'last_seen_at' => now()->subDays(6), 'activity_checked_at' => now()->subHour()])->save();
+            $this->hold(1, $person);
+        }
+
+        $this->onlyActive(PeopleActivity::WHO_INACTIVE);
+
+        /* The full look was made lately: only the statuses are read again. */
+        TelegramSetting::set('group_invite.activity_accounts', [1 => now()->timestamp, 2 => now()->timestamp]);
+
+        $calls = $this->fakeTelegram(
+            invite: fn (array $users) => $this->added($users),
+            member: fn (int $id) => ['participant' => ['_' => 'channelParticipant', 'user_id' => $id, 'date' => now()->timestamp]],
+            messages: $this->noHistory(),
+            contacts: new class
+            {
+                public function getContacts(mixed ...$args): array
+                {
+                    return ['contacts' => [], 'users' => [
+                        ['_' => 'user', 'id' => 3801, 'status' => ['_' => 'userStatusOnline']],
+                        ['_' => 'user', 'id' => 3802, 'status' => ['_' => 'userStatusOffline', 'was_online' => now()->subDays(6)->timestamp]],
+                    ]];
+                }
+            },
+        );
+
+        $this->service->run();
+
+        $this->assertSame([3802], array_merge(...$calls->getArrayCopy()));
+        $this->assertSame('online', $back->fresh()->seen_status);
+        $this->assertNull(TelegramGroupInvite::query()->where('scraped_user_id', $back->id)->first());
+
+        Carbon::setTestNow();
+    }
+
+    public function test_a_run_may_be_told_whom_to_invite_besides_the_settings(): void
+    {
+        TelegramInviteGroup::query()->create(['link' => 'drivers', 'is_active' => true]);
+
+        $active = $this->person(3851, 'Active');
+        $active->forceFill(['invite_ok' => true, 'seen_status' => 'recently', 'last_seen_at' => now()->subDay(), 'activity_checked_at' => now()])->save();
+        $inactive = $this->person(3852, 'Inactive');
+        $inactive->forceFill(['invite_ok' => true, 'seen_status' => 'long_ago', 'activity_checked_at' => now()])->save();
+        $this->hold(1, $active);
+        $this->hold(1, $inactive);
+
+        $this->onlyActive(PeopleActivity::WHO_INACTIVE);
+        TelegramSetting::set('group_invite.activity_accounts', [1 => now()->timestamp, 2 => now()->timestamp]);
+
+        $calls = $this->fakeTelegram(
+            invite: fn (array $users) => $this->added($users),
+            member: fn (int $id) => ['participant' => ['_' => 'channelParticipant', 'user_id' => $id, 'date' => now()->timestamp]],
+            messages: $this->noHistory(),
+        );
+
+        $this->service->run(who: PeopleActivity::WHO_ACTIVE);
+
+        $this->assertSame([3851], array_merge(...$calls->getArrayCopy()));
+
+        $started = TelegramGroupInviteLog::query()->where('event', 'started')->latest('id')->first();
+        $this->assertSame(PeopleActivity::WHO_ACTIVE, $started->context['who']);
+    }
+
+    public function test_who_writes_in_our_groups_is_noted_for_the_choice(): void
+    {
+        $known = $this->person(3951, 'Known');
+
+        PeopleActivity::wroteInOurs(['id' => 3951, 'first_name' => 'Known'], now()->timestamp);
+        PeopleActivity::wroteInOurs(['id' => 3952, 'first_name' => 'New', 'username' => 'newone'], now()->timestamp);
+        /* Our own account and bots are not noted. */
+        PeopleActivity::wroteInOurs(['id' => 9001, 'first_name' => 'Ours'], now()->timestamp);
+        PeopleActivity::wroteInOurs(['id' => 3953, 'first_name' => 'Bot', 'is_bot' => true], now()->timestamp);
+
+        $this->assertNotNull($known->fresh()->our_posted_at);
+        $this->assertTrue($known->fresh()->invite_ok);
+
+        $new = TelegramScrapedUser::query()->where('telegram_user_id', 3952)->first();
+        $this->assertNotNull($new);
+        $this->assertSame('newone', $new->username);
+        $this->assertTrue($new->invite_ok);
+        $this->assertNotNull($new->our_posted_at);
+
+        $this->assertNull(TelegramScrapedUser::query()->where('telegram_user_id', 9001)->first());
+        $this->assertNull(TelegramScrapedUser::query()->where('telegram_user_id', 3953)->first());
+    }
+
+    private function onlyActive(string $who = PeopleActivity::WHO_GREEN): void
     {
         $this->app->make(GroupInviteSettings::class)->save([
             ...$this->app->make(GroupInviteSettings::class)->current(),
-            'only_active' => true,
+            'invite_who' => $who,
         ]);
 
         $this->service = $this->app->make(GroupInviteService::class);

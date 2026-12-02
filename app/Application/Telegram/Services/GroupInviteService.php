@@ -373,6 +373,9 @@ final class GroupInviteService
     /** Only people PeopleActivity found green are invited (the panel's "only active"); null: read from the panel. */
     private ?bool $onlyActive = null;
 
+    /** Who is invited (PeopleActivity::WHO_*): the panel's, or the one chosen at the start; null: read from the panel. */
+    private ?string $who = null;
+
     /** A scheduled run: each account makes its share of the day's calls, the rest is for the runs after it. */
     private bool $byShare = false;
 
@@ -404,7 +407,7 @@ final class GroupInviteService
      *
      * @return array{accounts: int, batches: int, invited: int, not_added: int, already: int, sent: int, failed: int, left: int, stayed: int, back: int}
      */
-    public function run(?callable $output = null, string $trigger = 'manual', bool $checkOnly = false, bool $whoLeft = false, bool $activity = false): array
+    public function run(?callable $output = null, string $trigger = 'manual', bool $checkOnly = false, bool $whoLeft = false, bool $activity = false, ?string $who = null): array
     {
         $this->runId = (string) Str::uuid();
         $this->troubled = [];
@@ -426,7 +429,9 @@ final class GroupInviteService
 
         $config = $this->settings->current();
         $this->provenOnly = $config['audience'] === GroupInviteSettings::AUDIENCE_PROVEN;
-        $this->onlyActive = (bool) $config['only_active'];
+        /* Chosen at the start for this run alone, or the panel's. */
+        $this->who = in_array($who, PeopleActivity::WHO, true) ? $who : $config['invite_who'];
+        $this->onlyActive = $this->who !== PeopleActivity::WHO_ALL;
         $this->byShare = $trigger === 'schedule';
         $this->runCalls = [];
         $whoLeft = $whoLeft && ! $activity;
@@ -460,6 +465,7 @@ final class GroupInviteService
             'left_check' => $whoLeft,
             'activity_check' => $activity,
             'only_active' => $this->onlyActive,
+            'who' => $this->who,
             'audience' => $config['audience'],
             'pid' => getmypid(),
             'groups' => $groups->pluck('link')->all(),
@@ -580,6 +586,7 @@ final class GroupInviteService
                     $whoLeft => $this->checkLeft($api, $account, $config, $say),
                     default => $this->runAccount($api, $account, $config, $say, $checkOnly),
                 };
+
 
                 $totals['batches'] += $result['calls'] ?? 0;
                 $totals['stayed'] += $result['stayed'] ?? 0;
@@ -1366,6 +1373,15 @@ final class GroupInviteService
             if ($this->stopping()) {
                 return $result;
             }
+        } elseif (PeopleActivity::byTime($this->who)) {
+            /*
+             * Inactive / slightly active / active are told by the hours since
+             * they were online: the statuses of its contacts are read again
+             * now (one call), not taken from a look up to a day old.
+             */
+            $this->doing('activity');
+            $fresh = $this->activity->freshContacts($api);
+            $say('  statuses: ' . ($fresh['error'] ?? "{$fresh['seen']} contacts read again"));
         }
 
         while (! $this->stopping()) {
@@ -2692,6 +2708,24 @@ final class GroupInviteService
                 continue;
             }
 
+            /*
+             * The lookup brings their status as it is now: kept, and somebody
+             * who is no longer of the kind asked for (came online since the
+             * last look) is left for another run, not invited.
+             */
+            if (PeopleActivity::byTime($this->who)) {
+                PeopleActivity::quietly([$user]);
+                $seen = PeopleActivity::seen($user);
+                $now = PeopleActivity::category($seen['kind'] ?? null, $seen['at'] ?? null);
+
+                if ($seen !== null && $now !== $this->who) {
+                    $this->releasePeople($group, collect([$person]));
+                    $say("  @{$person->username}: now {$now}, not {$this->who} - left for later");
+
+                    continue;
+                }
+            }
+
             $found->push($person);
         }
 
@@ -2877,7 +2911,8 @@ final class GroupInviteService
                 fn ($q) => $q->where('can_add_to_group', true),
                 fn ($q) => $q->addableToGroup(),
             )
-            ->when($this->onlyActive ?? (bool) $this->settings->current()['only_active'], fn ($q) => $q->where('invite_ok', true))
+            /* Who the panel (or the start) asked for: the inactive, the active, every green... (the owner, 2026-12-02). */
+            ->tap(fn ($q) => PeopleActivity::scopeWho($q, $this->who ?? $this->settings->current()['invite_who']))
             /* Left one of our groups: not invited into any other (the owner, 2026-11-18). */
             ->whereNotIn('id', PeopleActivity::leftQuery())
             ->when($own !== [], fn ($q) => $q->whereNotIn('telegram_user_id', $own))

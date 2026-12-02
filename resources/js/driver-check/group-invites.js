@@ -37,6 +37,8 @@ export function groupInvitesPage(config) {
         loading: false,
         busy: false,
         error: null,
+        /* Who the next Run invites; '' = the settings' choice. */
+        runWho: '',
         /* Filled stage by stage; empty until its stage is in, so that the page can be drawn at once. */
         data: {
             base: null,
@@ -141,7 +143,7 @@ export function groupInvitesPage(config) {
             this.stopTicker();
         },
 
-        async start(endpoint, confirmText = null) {
+        async start(endpoint, confirmText = null, body = {}) {
             if (this.busy || this.running || (confirmText && !window.confirm(confirmText))) {
                 return;
             }
@@ -149,7 +151,7 @@ export function groupInvitesPage(config) {
             this.busy = true;
 
             try {
-                const json = await requestJson(endpoint, 'POST', {});
+                const json = await requestJson(endpoint, 'POST', body);
                 notify(json.message);
                 this.running = true;
                 this.startPoll();
@@ -162,7 +164,30 @@ export function groupInvitesPage(config) {
         },
 
         run() {
-            this.start(this.endpoints.run);
+            this.start(this.endpoints.run, null, this.runWho ? { who: this.runWho } : {});
+        },
+
+        /* Who is invited: the settings' choice, and the ones to pick for one run. */
+        whoLabel(value) {
+            return t.overview.who.labels[value] ?? value ?? '';
+        },
+
+        whoNowLine() {
+            return t.overview.who.now.replace(':who', this.whoLabel(this.runWho || this.activity().invite_who));
+        },
+
+        whoRunOptions() {
+            return [
+                { value: '', label: t.overview.who.run_default.replace(':who', this.whoLabel(this.activity().invite_who)) },
+                ...Object.keys(t.overview.who.labels).map((value) => ({ value, label: this.whoLabel(value) })),
+            ];
+        },
+
+        /* The green by when they were online; null for "every green" / "everybody" (no number of their own). */
+        whoCount(value) {
+            const who = this.activity().who ?? {};
+
+            return value === 'green' ? this.activity().green : (who[value] ?? null);
         },
 
         check() {
@@ -250,7 +275,7 @@ export function groupInvitesPage(config) {
 
         activity() {
             return this.data?.activity ?? {
-                only_active: false, total: 0, green: 0, red: 0, unchecked: 0, checked: 0, checked_today: 0,
+                only_active: false, invite_who: 'inactive', who: {}, total: 0, green: 0, red: 0, unchecked: 0, checked: 0, checked_today: 0,
                 why: { posted: 0, seen: 0, ours: 0 },
                 accounts: { taking_part: 0, looked: 0, never: 0, last_at: null },
                 day: { contacts: 0, groups: 0, authors: 0, green: 0, new: 0, looks: 0 },

@@ -50,6 +50,43 @@ final class PeopleActivity
 
     public const STATES = [self::GREEN, self::RED, self::UNCHECKED];
 
+    /*
+     * Who is invited (the owner, 2026-12-02), by what Telegram shows of when
+     * they were online:
+     *  - active: "online", a time within ACTIVE_HOURS, or the hidden
+     *    "recently" - not taken while the inactive are asked for;
+     *  - slightly active: a time ACTIVE_HOURS to LOW_HOURS ago;
+     *  - inactive: a time more than LOW_HOURS ago, or the hidden "this
+     *    week", "this month", "long ago".
+     * Besides: those who wrote in one of our groups, every green one, or
+     * everybody (nothing known too). Whoever left our groups never.
+     */
+    public const WHO_INACTIVE = 'inactive';
+
+    public const WHO_LOW = 'low_active';
+
+    public const WHO_ACTIVE = 'active';
+
+    public const WHO_WROTE = 'wrote_ours';
+
+    public const WHO_GREEN = 'green';
+
+    public const WHO_ALL = 'all';
+
+    public const WHO = [self::WHO_INACTIVE, self::WHO_LOW, self::WHO_ACTIVE, self::WHO_WROTE, self::WHO_GREEN, self::WHO_ALL];
+
+    /** Online within this many hours: active. */
+    public const ACTIVE_HOURS = 72;
+
+    /** ACTIVE_HOURS to this: slightly active; longer: inactive. */
+    public const LOW_HOURS = 96;
+
+    /** Statuses that come with the moment itself. */
+    private const TIMED = ['online', 'offline'];
+
+    /** Hidden statuses that say a week or more. */
+    private const QUIET = ['last_week', 'last_month', 'long_ago'];
+
     /** Seen on our group's members list this long ago: the overview's "in our groups" number. */
     public const OUR_GROUP_DAYS = 7;
 
@@ -108,6 +145,201 @@ final class PeopleActivity
     public static function rule(bool $known, bool $left): ?bool
     {
         return $left ? false : ($known ? true : null);
+    }
+
+    /**
+     * Narrows a query over telegram_scraped_users to who the panel asked to
+     * invite (WHO_*). Not the ones who left - that is the caller's, always.
+     *
+     * @template T of \Illuminate\Database\Eloquent\Builder|QueryBuilder
+     *
+     * @param T $query
+     *
+     * @return T
+     */
+    public static function scopeWho($query, string $who, ?Carbon $now = null)
+    {
+        $now ??= now();
+        $t = 'telegram_scraped_users.';
+        $active = $now->copy()->subHours(self::ACTIVE_HOURS)->toDateTimeString();
+        $low = $now->copy()->subHours(self::LOW_HOURS)->toDateTimeString();
+        /* A moment told: online/offline, or an old row with the time and no kind. */
+        $timed = fn ($q) => $q
+            ->whereNotNull($t . 'last_seen_at')
+            ->where(fn ($q) => $q->whereIn($t . 'seen_status', self::TIMED)->orWhereNull($t . 'seen_status'));
+
+        if ($who === self::WHO_ALL) {
+            return $query;
+        }
+
+        $query->where($t . 'invite_ok', true);
+
+        return match ($who) {
+            self::WHO_INACTIVE => $query->where(fn ($q) => $q
+                ->whereIn($t . 'seen_status', self::QUIET)
+                ->orWhere(fn ($q) => $timed($q)->where($t . 'last_seen_at', '<', $low))),
+            self::WHO_LOW => $query->where(fn ($q) => $timed($q)
+                ->where($t . 'last_seen_at', '<', $active)
+                ->where($t . 'last_seen_at', '>=', $low)),
+            self::WHO_ACTIVE => $query->where(fn ($q) => $q
+                ->where($t . 'seen_status', 'recently')
+                ->orWhere(fn ($q) => $timed($q)->where($t . 'last_seen_at', '>=', $active))),
+            self::WHO_WROTE => $query->whereNotNull($t . 'our_posted_at'),
+            default => $query,
+        };
+    }
+
+    /**
+     * Whether this choice is told by the hours since they were online - the
+     * statuses must then be fresh.
+     */
+    public static function byTime(?string $who): bool
+    {
+        return in_array($who, [self::WHO_INACTIVE, self::WHO_LOW, self::WHO_ACTIVE], true);
+    }
+
+    /**
+     * The account's contacts' statuses read again (one request) and kept,
+     * right before it invites. A fault ends only this; a dead session is
+     * thrown for the run to tell.
+     *
+     * @return array{seen: int, error: string|null}
+     */
+    public function freshContacts(API $api): array
+    {
+        try {
+            $contacts = (array) $api->contacts->getContacts(hash: 0);
+
+            return ['seen' => $this->observe((array) ($contacts['users'] ?? []))['seen'], 'error' => null];
+        } catch (Throwable $e) {
+            if (GroupInviteService::classify($e, GroupInviteService::STEP_CHECK) === GroupInviteService::KIND_DEAD) {
+                throw $e;
+            }
+
+            return ['seen' => 0, 'error' => 'not read again: ' . self::code($e)];
+        }
+    }
+
+    /**
+     * The same, for one person: which of inactive / slightly active / active
+     * they are, null when nothing of their online time is known.
+     */
+    public static function category(?string $kind, mixed $lastSeen, ?Carbon $now = null): ?string
+    {
+        $now ??= now();
+        $at = self::time($lastSeen);
+
+        if (in_array($kind, self::QUIET, true)) {
+            return self::WHO_INACTIVE;
+        }
+
+        if ($kind === 'recently') {
+            return self::WHO_ACTIVE;
+        }
+
+        if ($at === null || ($kind !== null && ! in_array($kind, self::TIMED, true))) {
+            return null;
+        }
+
+        $hours = $at->diffInHours($now, true);
+
+        return match (true) {
+            $hours < self::ACTIVE_HOURS => self::WHO_ACTIVE,
+            $hours < self::LOW_HOURS => self::WHO_LOW,
+            default => self::WHO_INACTIVE,
+        };
+    }
+
+    /**
+     * How many of the green fall in each group, now. One pass over the
+     * green (indexed).
+     *
+     * @return array{inactive: int, low_active: int, active: int, wrote_ours: int, unknown_time: int}
+     */
+    public static function whoCounts(QueryBuilder|\Illuminate\Database\Eloquent\Builder $green, ?Carbon $now = null): array
+    {
+        $now ??= now();
+        $active = $now->copy()->subHours(self::ACTIVE_HOURS)->toDateTimeString();
+        $low = $now->copy()->subHours(self::LOW_HOURS)->toDateTimeString();
+        $quiet = "'" . implode("','", self::QUIET) . "'";
+        $timed = "last_seen_at IS NOT NULL AND (seen_status IS NULL OR seen_status IN ('online','offline'))";
+
+        $row = $green
+            ->where('invite_ok', true)
+            ->selectRaw(
+                "SUM(seen_status IN ({$quiet}) OR ({$timed} AND last_seen_at < ?)) as inactive,"
+                . " SUM({$timed} AND last_seen_at < ? AND last_seen_at >= ?) as low_active,"
+                . " SUM(seen_status = 'recently' OR ({$timed} AND last_seen_at >= ?)) as active,"
+                . ' SUM(our_posted_at IS NOT NULL) as wrote_ours,'
+                . ' COUNT(*) as green',
+                [$low, $active, $low, $active],
+            )
+            ->first();
+
+        $counts = [
+            self::WHO_INACTIVE => (int) ($row->inactive ?? 0),
+            self::WHO_LOW => (int) ($row->low_active ?? 0),
+            self::WHO_ACTIVE => (int) ($row->active ?? 0),
+            self::WHO_WROTE => (int) ($row->wrote_ours ?? 0),
+        ];
+
+        $counts['unknown_time'] = max(0, (int) ($row->green ?? 0) - $counts[self::WHO_INACTIVE] - $counts[self::WHO_LOW] - $counts[self::WHO_ACTIVE]);
+
+        return $counts;
+    }
+
+    /**
+     * The join bot saw somebody write in one of our groups: they are noted
+     * (our_posted_at) - "wrote in our groups" may be asked for. Somebody
+     * new to the base is written in, green: something is known of them.
+     *
+     * @param array<string, mixed> $from the Bot API's user
+     */
+    public static function wroteInOurs(array $from, int $date): void
+    {
+        $id = (int) ($from['id'] ?? 0);
+
+        if ($id <= 0 || ! empty($from['is_bot'])) {
+            return;
+        }
+
+        try {
+            $at = Carbon::createFromTimestamp($date > 0 ? $date : time())->setTimezone(config('app.timezone'))->toDateTimeString();
+            if (TelegramAccount::query()->where('telegram_user_id', $id)->exists()) {
+                return;
+            }
+
+            $old = DB::table('telegram_scraped_users')
+                ->where('telegram_user_id', $id)
+                ->first(['id', 'last_posted_at', 'invite_ok']);
+
+            if ($old !== null) {
+                DB::table('telegram_scraped_users')->where('id', $old->id)->update([
+                    'our_posted_at' => $at,
+                    'last_posted_at' => self::later(self::time($old->last_posted_at), self::time($at))?->toDateTimeString(),
+                    /* Something is known now: green, unless they left one of our groups (red stays). */
+                    'invite_ok' => $old->invite_ok === null ? true : (bool) $old->invite_ok,
+                    'updated_at' => now()->toDateTimeString(),
+                ]);
+
+                return;
+            }
+
+            DB::table('telegram_scraped_users')->insertOrIgnore([
+                'telegram_user_id' => $id,
+                'username' => self::cut(isset($from['username']) ? ltrim((string) $from['username'], '@') : null),
+                'first_name' => self::cut($from['first_name'] ?? null),
+                'last_name' => self::cut($from['last_name'] ?? null),
+                'is_bot' => false,
+                'last_posted_at' => $at,
+                'our_posted_at' => $at,
+                'invite_ok' => true,
+                'created_at' => now()->toDateTimeString(),
+                'updated_at' => now()->toDateTimeString(),
+            ]);
+        } catch (Throwable $e) {
+            Log::warning('People activity: a writer of our group not kept', ['message' => $e->getMessage()]);
+        }
     }
 
     /**

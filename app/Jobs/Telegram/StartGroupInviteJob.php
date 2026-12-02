@@ -2,6 +2,7 @@
 
 namespace App\Jobs\Telegram;
 
+use App\Application\Telegram\Services\PeopleActivity;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -23,16 +24,18 @@ class StartGroupInviteJob implements ShouldQueue
     use Queueable;
     use SerializesModels;
 
-    public function __construct(public bool $check = false, public bool $left = false, public bool $activity = false) {}
+    /** @param string|null $who who this run invites (PeopleActivity::WHO_*); null: the panel's choice */
+    public function __construct(public bool $check = false, public bool $left = false, public bool $activity = false, public ?string $who = null) {}
 
     public function handle(): void
     {
         $command = sprintf(
-            'cd %s && nohup %s %s telegram:group-invites --trigger=manual%s >> %s 2>&1 &',
+            'cd %s && nohup %s %s telegram:group-invites --trigger=manual%s%s >> %s 2>&1 &',
             escapeshellarg(base_path()),
             escapeshellarg(PHP_BINARY),
             escapeshellarg(base_path('artisan')),
             $this->activity ? ' --activity' : ($this->left ? ' --left' : ($this->check ? ' --check' : '')),
+            $this->who !== null && in_array($this->who, PeopleActivity::WHO, true) ? ' --who=' . escapeshellarg($this->who) : '',
             escapeshellarg(storage_path('logs/group-invite.log')),
         );
 

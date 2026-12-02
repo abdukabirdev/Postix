@@ -259,8 +259,13 @@ final class GroupInviteController extends Controller
             ->latest('id')
             ->first();
 
+        /* The green by when they were online (the owner, 2026-12-02): the panel's choice of whom to invite. */
+        $who = Cache::remember('group_invite.activity_who', 60, fn () => PeopleActivity::whoCounts($this->base->people()->toBase()));
+
         return [
             'only_active' => (bool) ($config['only_active'] ?? false),
+            'invite_who' => $config['invite_who'],
+            'who' => $who,
             'total' => $counts['total'],
             'green' => $counts['green'],
             'red' => $counts['red'],
@@ -309,6 +314,7 @@ final class GroupInviteController extends Controller
             'saved' => $this->settings->isSaved(),
             'limits' => GroupInviteSettings::LIMITS,
             'audiences' => GroupInviteSettings::AUDIENCES,
+            'who' => PeopleActivity::WHO,
             'defaults' => $this->settings->defaults(),
         ]);
     }
@@ -338,6 +344,7 @@ final class GroupInviteController extends Controller
             'usernames_per_day' => ['required', 'integer', "min:{$usernamesMin}", "max:{$usernamesMax}"],
             'audience' => ['nullable', 'in:' . implode(',', GroupInviteSettings::AUDIENCES)],
             'only_active' => ['nullable', 'boolean'],
+            'invite_who' => ['nullable', 'in:' . implode(',', PeopleActivity::WHO)],
             'posted_days' => self::bounded('posted_days'),
             'seen_days' => self::bounded('seen_days'),
             'activity_hours' => self::bounded('activity_hours'),
@@ -374,9 +381,17 @@ final class GroupInviteController extends Controller
         return ['nullable', 'integer', "min:{$min}", "max:{$max}"];
     }
 
-    public function run(): JsonResponse
+    /**
+     * Run now; `who` chooses whom this run alone invites (PeopleActivity::WHO_*),
+     * the panel's choice when left out.
+     */
+    public function run(Request $request): JsonResponse
     {
-        return $this->start(new StartGroupInviteJob, 'run_queued');
+        $data = $request->validate([
+            'who' => ['nullable', 'in:' . implode(',', PeopleActivity::WHO)],
+        ]);
+
+        return $this->start(new StartGroupInviteJob(who: $data['who'] ?? null), 'run_queued');
     }
 
     /**

@@ -44,7 +44,7 @@ final class GroupInviteSettings
     public const WARM_UP = [0.5, 0.6, 0.7, 0.85];
 
     /**
-     * @return array{enabled: bool, schedule_at: string, runs_per_day: int, batch_size: int, batches_per_day: int, warm_up: bool, delay_min: int, delay_max: int, use_usernames: bool, usernames_per_day: int, audience: string, only_active: bool, posted_days: int, seen_days: int, activity_hours: int, activity_groups: int, excluded_accounts: list<int>}
+     * @return array{enabled: bool, schedule_at: string, runs_per_day: int, batch_size: int, batches_per_day: int, warm_up: bool, delay_min: int, delay_max: int, use_usernames: bool, usernames_per_day: int, audience: string, invite_who: string, only_active: bool, posted_days: int, seen_days: int, activity_hours: int, activity_groups: int, excluded_accounts: list<int>}
      */
     public function defaults(): array
     {
@@ -91,6 +91,14 @@ final class GroupInviteSettings
              * left one of our groups. Whoever is not checked yet waits.
              */
             'only_active' => true,
+            /*
+             * Who of the green is invited (PeopleActivity::WHO_*, the owner
+             * 2026-12-02): the inactive - online 4+ days ago, "this week",
+             * "this month", "long ago" - by default; or the slightly active
+             * (72-96 h), the active, those who wrote in our groups, every
+             * green one, everybody ("all" = only_active off).
+             */
+            'invite_who' => PeopleActivity::WHO_INACTIVE,
             /* The days of messages an account reads in a group to learn who writes there. */
             'posted_days' => 3,
             /* Not used since 2026-11-18 (any online status counts); kept for the saved settings. */
@@ -104,7 +112,7 @@ final class GroupInviteSettings
     }
 
     /**
-     * @return array{enabled: bool, schedule_at: string, runs_per_day: int, batch_size: int, batches_per_day: int, warm_up: bool, delay_min: int, delay_max: int, use_usernames: bool, usernames_per_day: int, audience: string, only_active: bool, posted_days: int, seen_days: int, activity_hours: int, activity_groups: int, excluded_accounts: list<int>}
+     * @return array{enabled: bool, schedule_at: string, runs_per_day: int, batch_size: int, batches_per_day: int, warm_up: bool, delay_min: int, delay_max: int, use_usernames: bool, usernames_per_day: int, audience: string, invite_who: string, only_active: bool, posted_days: int, seen_days: int, activity_hours: int, activity_groups: int, excluded_accounts: list<int>}
      */
     public function current(): array
     {
@@ -116,7 +124,7 @@ final class GroupInviteSettings
     /**
      * @param array<string, mixed> $input
      *
-     * @return array{enabled: bool, schedule_at: string, runs_per_day: int, batch_size: int, batches_per_day: int, warm_up: bool, delay_min: int, delay_max: int, use_usernames: bool, usernames_per_day: int, audience: string, only_active: bool, posted_days: int, seen_days: int, activity_hours: int, activity_groups: int, excluded_accounts: list<int>}
+     * @return array{enabled: bool, schedule_at: string, runs_per_day: int, batch_size: int, batches_per_day: int, warm_up: bool, delay_min: int, delay_max: int, use_usernames: bool, usernames_per_day: int, audience: string, invite_who: string, only_active: bool, posted_days: int, seen_days: int, activity_hours: int, activity_groups: int, excluded_accounts: list<int>}
      */
     public function save(array $input): array
     {
@@ -128,7 +136,7 @@ final class GroupInviteSettings
     }
 
     /**
-     * @return array{enabled: bool, schedule_at: string, runs_per_day: int, batch_size: int, batches_per_day: int, warm_up: bool, delay_min: int, delay_max: int, use_usernames: bool, usernames_per_day: int, audience: string, only_active: bool, posted_days: int, seen_days: int, activity_hours: int, activity_groups: int, excluded_accounts: list<int>}
+     * @return array{enabled: bool, schedule_at: string, runs_per_day: int, batch_size: int, batches_per_day: int, warm_up: bool, delay_min: int, delay_max: int, use_usernames: bool, usernames_per_day: int, audience: string, invite_who: string, only_active: bool, posted_days: int, seen_days: int, activity_hours: int, activity_groups: int, excluded_accounts: list<int>}
      */
     public function reset(): array
     {
@@ -240,7 +248,7 @@ final class GroupInviteSettings
     /**
      * @param array<string, mixed> $input
      *
-     * @return array{enabled: bool, schedule_at: string, runs_per_day: int, batch_size: int, batches_per_day: int, warm_up: bool, delay_min: int, delay_max: int, use_usernames: bool, usernames_per_day: int, audience: string, only_active: bool, posted_days: int, seen_days: int, activity_hours: int, activity_groups: int, excluded_accounts: list<int>}
+     * @return array{enabled: bool, schedule_at: string, runs_per_day: int, batch_size: int, batches_per_day: int, warm_up: bool, delay_min: int, delay_max: int, use_usernames: bool, usernames_per_day: int, audience: string, invite_who: string, only_active: bool, posted_days: int, seen_days: int, activity_hours: int, activity_groups: int, excluded_accounts: list<int>}
      */
     private function normalise(array $input): array
     {
@@ -255,6 +263,17 @@ final class GroupInviteSettings
         $values['use_usernames'] = filter_var($values['use_usernames'], FILTER_VALIDATE_BOOLEAN);
         $values['warm_up'] = filter_var($values['warm_up'], FILTER_VALIDATE_BOOLEAN);
         $values['only_active'] = filter_var($values['only_active'], FILTER_VALIDATE_BOOLEAN);
+
+        /* Saved before the choice was there: "only active" off meant everybody. */
+        if (! array_key_exists('invite_who', $input) && ! $values['only_active']) {
+            $values['invite_who'] = PeopleActivity::WHO_ALL;
+        }
+
+        if (! in_array($values['invite_who'], PeopleActivity::WHO, true)) {
+            $values['invite_who'] = PeopleActivity::WHO_INACTIVE;
+        }
+
+        $values['only_active'] = $values['invite_who'] !== PeopleActivity::WHO_ALL;
 
         if (! in_array($values['audience'], self::AUDIENCES, true)) {
             $values['audience'] = self::AUDIENCE_ALL;

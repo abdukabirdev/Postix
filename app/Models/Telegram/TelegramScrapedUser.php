@@ -34,6 +34,7 @@ class TelegramScrapedUser extends Model
         'seen_status',
         'last_posted_at',
         'our_group_at',
+        'our_posted_at',
         'activity_checked_at',
     ];
 
@@ -48,6 +49,7 @@ class TelegramScrapedUser extends Model
             'last_seen_at' => 'datetime',
             'last_posted_at' => 'datetime',
             'our_group_at' => 'datetime',
+            'our_posted_at' => 'datetime',
             'activity_checked_at' => 'datetime',
         ];
     }

@@ -165,7 +165,7 @@ final class GroupInviteBase
      * Who is still left to try for a group, among the people an account
      * can reach: those already added somewhere, and the rest not refused.
      * With the "proven" audience the rest waits. With "only active" only
-     * the green ones count.
+     * the ones of the panel's choice (invite_who) count.
      *
      * @param array<string, mixed> $config
      *
@@ -174,7 +174,7 @@ final class GroupInviteBase
     public function queue(TelegramInviteGroup $group, array $config): array
     {
         $left = fn () => $this->whereReachable($this->people(), (bool) $config['use_usernames'])
-            ->when(! empty($config['only_active']), fn ($q) => $q->where('invite_ok', true))
+            ->tap(fn ($q) => PeopleActivity::scopeWho($q, (string) ($config['invite_who'] ?? (! empty($config['only_active']) ? PeopleActivity::WHO_GREEN : PeopleActivity::WHO_ALL))))
             ->whereNotIn('id', PeopleActivity::leftQuery())
             ->whereDoesntHave('groupInvites', fn ($q) => $q->where('invite_group_id', $group->id));
 
@@ -196,7 +196,7 @@ final class GroupInviteBase
     public function cachedQueue(TelegramInviteGroup $group, array $config): array
     {
         $key = self::CACHE_KEY . ':queue:' . (int) Cache::get(self::CACHE_KEY . ':v', 0)
-            . ':' . $group->id . ((bool) $config['use_usernames'] ? ':u' : '');
+            . ':' . $group->id . ((bool) $config['use_usernames'] ? ':u' : '') . ':' . ($config['invite_who'] ?? '');
 
         return Cache::remember($key, self::CACHE_SECONDS, fn () => $this->queue($group, $config));
     }

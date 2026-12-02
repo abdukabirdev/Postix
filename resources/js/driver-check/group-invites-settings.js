@@ -14,7 +14,7 @@
 import { requestJson } from './monitoring';
 import { inviteHelpers, notify } from './group-invites-shared';
 
-const FIELDS = ['enabled', 'schedule_at', 'runs_per_day', 'batch_size', 'batches_per_day', 'warm_up', 'delay_min', 'delay_max', 'use_usernames', 'usernames_per_day', 'audience', 'only_active', 'posted_days', 'seen_days', 'activity_hours', 'activity_groups'];
+const FIELDS = ['enabled', 'schedule_at', 'runs_per_day', 'batch_size', 'batches_per_day', 'warm_up', 'delay_min', 'delay_max', 'use_usernames', 'usernames_per_day', 'audience', 'invite_who', 'posted_days', 'seen_days', 'activity_hours', 'activity_groups'];
 const NUMBERS = ['runs_per_day', 'batch_size', 'batches_per_day', 'delay_min', 'delay_max', 'usernames_per_day', 'posted_days', 'seen_days', 'activity_hours', 'activity_groups'];
 
 export function groupInvitesSettingsPage(config) {
@@ -101,6 +101,11 @@ export function groupInvitesSettingsPage(config) {
             const runs = Math.max(1, Number(this.form?.runs_per_day ?? 1));
 
             return times > 0 ? Math.ceil(times / runs) : 0;
+        },
+
+        /* Who is invited (the owner, 2026-12-02): by when they were online, or who wrote in our groups. */
+        whoOptions() {
+            return Object.entries(t.overview.who.labels).map(([value, label]) => ({ value, label, hint: t.overview.who.hints[value] }));
         },
 
         audiences() {

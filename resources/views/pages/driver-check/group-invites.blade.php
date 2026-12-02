@@ -88,6 +88,12 @@
             </div>
 
             <div class="dc-state__acts">
+                {{-- Who this run invites: the settings' choice unless picked here --}}
+                <select x-show="!running" x-model="runWho" :title="t.overview.who.run" class="h-9 rounded-lg border border-gray-200 bg-white px-2 text-[12.5px] text-gray-700 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200">
+                    <template x-for="option in whoRunOptions()" :key="option.value">
+                        <option :value="option.value" x-text="option.label"></option>
+                    </template>
+                </select>
                 <x-driver-check.button variant="primary" icon="play" x-show="!running" x-on:click="run()" ::disabled="busy || !stages.now.loaded">
                     {{ __('driver_check.invites.run') }}
                 </x-driver-check.button>
@@ -158,6 +164,22 @@
                     {{ __('driver_check.invites.overview.activity_box.all_invited') }}
                     <a href="{{ route('driver-check.group-invites.settings') }}" class="font-medium underline">{{ __('driver_check.invites.overview.open_settings') }}</a>
                 </p>
+
+                {{-- The green by when they were online: the one chosen in the settings (or for the next run) is outlined --}}
+                <p class="mb-2 text-[13px] font-semibold text-gray-900 dark:text-white" x-text="whoNowLine()"></p>
+                <div class="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                    <template x-for="value in ['inactive', 'low_active', 'active', 'wrote_ours']" :key="value">
+                        <div
+                            class="rounded-xl border p-3"
+                            :class="(runWho || activity().invite_who) === value ? 'border-gray-900 dark:border-white' : 'border-gray-100 dark:border-gray-800'"
+                        >
+                            <span class="block text-[12.5px] font-medium text-gray-700 dark:text-gray-200" x-text="whoLabel(value)"></span>
+                            <span class="mt-1.5 block text-[22px] font-semibold leading-none tabular-nums text-gray-950 dark:text-white" x-text="whoCount(value) === null ? '—' : number(whoCount(value))"></span>
+                            <span class="mt-1 block text-[11.5px] leading-snug text-gray-400" x-text="t.overview.who.hints[value]"></span>
+                        </div>
+                    </template>
+                </div>
+                <p x-show="(activity().who?.unknown_time ?? 0) > 0" x-cloak class="-mt-2 mb-4 text-[12px] text-gray-400" x-text="t.overview.who.unknown_time.replace(':n', number(activity().who?.unknown_time ?? 0))"></p>
 
                 <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
                     <a :href="peopleLink({ activity: 'green' })" class="block rounded-xl border border-success-200 bg-success-50/60 p-3 transition hover:border-success-400 dark:border-success-500/30 dark:bg-success-500/10">

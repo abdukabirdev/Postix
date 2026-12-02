@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\Telegram\SenderBotReportController;
 use App\Http\Controllers\Api\Telegram\SenderBotWebhookController;
 use App\Http\Controllers\Api\Telegram\SilentPeopleReportController;
 use App\Http\Controllers\Api\Telegram\SpamBotReportController;
+use App\Http\Controllers\Api\Telegram\InvitePeopleReportController;
 use App\Http\Controllers\Api\Telegram\TelegramAccountController;
 use App\Http\Controllers\Api\Telegram\TelegramBotWebhookController;
 use App\Http\Controllers\Api\Telegram\TelegramDriverCheckController;
@@ -60,6 +61,11 @@ Route::get('/telegram/report/silent-people', SilentPeopleReportController::class
 Route::get('/telegram/report/voices', VoicesReportController::class)
     ->middleware('throttle:30,1')
     ->name('telegram.report.voices');
+
+// Who of the base the invite takes (inactive / active / wrote in our groups), the same token.
+Route::get('/telegram/report/invite-people', InvitePeopleReportController::class)
+    ->middleware('throttle:30,1')
+    ->name('telegram.report.invite-people');
 
 // @SpamBot's answers about our accounts (panel, before / after each invite session), the same token.
 Route::get('/telegram/report/spambot', SpamBotReportController::class)

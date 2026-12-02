@@ -24,7 +24,8 @@ final class TelegramGroupInviteCommand extends Command
         {--trigger=manual : Who started it: manual or schedule}
         {--check : Only look up the people already sent in their groups, invite nobody}
         {--left : Who left: read the groups\' members lists, look up one by one whoever they do not settle, invite nobody}
-        {--activity : Every account looks at who of its people is active (contacts\' statuses, who wrote in its groups), invite nobody}';
+        {--activity : Every account looks at who of its people is active (contacts\' statuses, who wrote in its groups), invite nobody}
+        {--who= : Who is invited in this run: inactive, low_active, active, wrote_ours, green, all (the panel\'s choice when left out)}';
 
     protected $description = 'Invite the accounts\' contacts into the chosen groups';
 
@@ -57,6 +58,7 @@ final class TelegramGroupInviteCommand extends Command
                 (bool) $this->option('check'),
                 (bool) $this->option('left'),
                 (bool) $this->option('activity'),
+                $this->option('who') !== null ? (string) $this->option('who') : null,
             );
         } catch (Throwable $e) {
             $this->error($e->getMessage());
