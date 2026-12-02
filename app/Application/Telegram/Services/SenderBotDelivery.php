@@ -32,8 +32,8 @@ use Throwable;
  */
 final class SenderBotDelivery
 {
-    /** Between two groups, microseconds: well under Telegram's 30 a second. */
-    private const PAUSE = 120000;
+    /** Between two groups, seconds (the owner, 12-02: 1 s each). */
+    private const PAUSE = 1.0;
 
     /**
      * Between two copies into the same group, seconds: Telegram lets a bot
@@ -62,6 +62,8 @@ final class SenderBotDelivery
 
     private float $groupGap;
 
+    private float $pause;
+
     public function __construct(
         private readonly SenderBotDialog $dialog,
         private readonly SenderBotSettings $settings,
@@ -71,6 +73,7 @@ final class SenderBotDelivery
         private readonly SenderBotCargo $cargo,
     ) {
         $this->groupGap = (float) config('services.telegram.sender_bot_group_gap', self::GROUP_GAP);
+        $this->pause = (float) config('services.telegram.sender_bot_pause', self::PAUSE);
     }
 
     /**
@@ -187,7 +190,7 @@ final class SenderBotDelivery
 
         foreach ($groups as $i => $group) {
             if ($i > 0) {
-                usleep(self::PAUSE);
+                usleep((int) ($this->pause * 1_000_000));
             }
 
             $error = $this->copy($api, $post, $group, $round);
@@ -468,7 +471,7 @@ final class SenderBotDelivery
 
             foreach ($post->deletableCopies()->with('group')->orderBy('id')->get() as $i => $send) {
                 if ($i > 0) {
-                    usleep(self::PAUSE);
+                    usleep((int) ($this->pause * 1_000_000));
                 }
 
                 try {

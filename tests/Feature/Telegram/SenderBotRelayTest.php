@@ -131,7 +131,7 @@ final class SenderBotRelayTest extends TestCase
             $table->timestamps();
         });
 
-        config(['services.telegram.sender_bot_group_gap' => 0]);
+        config(['services.telegram.sender_bot_group_gap' => 0, 'services.telegram.sender_bot_pause' => 0]);
 
         $this->app->make(SenderBotSettings::class)->saveToken(self::TOKEN, ['id' => 900, 'username' => 'our_sender_bot', 'name' => 'Sender']);
 
