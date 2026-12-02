@@ -577,7 +577,7 @@ final class SenderBotTest extends TestCase
 
     public function test_a_copy_carries_the_authors_profile_our_channel_and_the_coloured_buttons(): void
     {
-        $this->group(-1001, true);
+        $group = $this->group(-1001, true);
         $operator = $this->approved();
         $operator->forceFill(['username' => 'ali_uz'])->save();
         $post = $this->makePost($operator, times: 1);
@@ -595,21 +595,23 @@ final class SenderBotTest extends TestCase
         $this->assertNull($entities->firstWhere('url', 'https://t.me/ali_uz'));
 
         /* The channel line opens our site too (the owner, 12-02). */
-        $channel = $entities->firstWhere('url', 'https://postixai.uz/t/egsgrouplogisticsrequest?k=c');
+        /* Each link says which post and group it was in: the panel counts the visits (the owner, 12-02). */
+        $tag = '&p=' . $post->id . '&g=' . $group->id;
+        $channel = $entities->firstWhere('url', 'https://postixai.uz/t/egsgrouplogisticsrequest?k=c' . $tag);
         $this->assertSame(SenderBotSettings::DEFAULT_OPTIONS['channel_text'], $this->cut($sent['text'], $channel['offset'], $channel['length']));
 
         $rows = $sent['reply_markup']['inline_keyboard'];
         $this->assertSame([['success'], ['primary', 'danger']], array_map(fn ($row) => array_column($row, 'style'), $rows));
         /* Every button opens our site, not Telegram straight (the owner, 12-02). */
-        $this->assertSame('https://postixai.uz/t/ali_uz?k=a', $rows[0][0]['url']);
-        $this->assertSame('https://postixai.uz/t/egsgrouplogisticsrequest?k=c', $rows[1][0]['url']);
-        $this->assertSame('https://postixai.uz/t/our_sender_bot?k=b&start=', $rows[1][1]['url']);
+        $this->assertSame('https://postixai.uz/t/ali_uz?k=a' . $tag, $rows[0][0]['url']);
+        $this->assertSame('https://postixai.uz/t/egsgrouplogisticsrequest?k=c' . $tag, $rows[1][0]['url']);
+        $this->assertSame('https://postixai.uz/t/our_sender_bot?k=b&start=' . $tag, $rows[1][1]['url']);
         $this->assertSame(1, TelegramSenderBotSend::query()->whereNull('error')->count());
     }
 
     public function test_an_author_without_a_username_gets_a_button_that_opens_the_bot(): void
     {
-        $this->group(-1001, true);
+        $group = $this->group(-1001, true);
         $post = $this->makePost($this->approved(), times: 1);
         $post->forceFill(['payload' => ['kind' => 'photo', 'file_id' => 'AgAD', 'caption' => 'Фура на Москву']])->save();
 
@@ -619,7 +621,7 @@ final class SenderBotTest extends TestCase
         $this->assertSame(-1001, $sent['chat_id']);
         $this->assertStringStartsWith("Фура на Москву\n\n" . SenderBotWatermark::LINE, $sent['caption']);
         $this->assertNull(collect($sent['caption_entities'])->firstWhere('type', 'text_mention'));
-        $this->assertSame('https://postixai.uz/t/our_sender_bot?k=p&start=p' . $post->id, $sent['reply_markup']['inline_keyboard'][0][0]['url']);
+        $this->assertSame('https://postixai.uz/t/our_sender_bot?k=p&start=p' . $post->id . '&p=' . $post->id . '&g=' . $group->id, $sent['reply_markup']['inline_keyboard'][0][0]['url']);
     }
 
     public function test_a_copy_telegram_refuses_with_the_watermark_goes_plain(): void

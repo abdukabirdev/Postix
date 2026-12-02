@@ -41,6 +41,7 @@
             relay: @js(route('api.telegram.sender-bot.relay')),
             history: @js(route('api.telegram.sender-bot.history')),
             leads: @js(route('api.telegram.sender-bot.leads')),
+            links: @js(route('api.telegram.sender-bot.links')),
         },
         translations: @js(__('driver_check.sender_bot')),
     })"
@@ -693,6 +694,199 @@
                         </x-driver-check.table>
                     </div>
                 </x-driver-check.block>
+                @endif
+
+                @if ($part === 'links')
+                {{-- ===================== Link visits ===================== --}}
+                <div class="flex flex-wrap items-center gap-2">
+                    <template x-for="chip in linkPeriods()" :key="chip.value">
+                        <button
+                            type="button"
+                            class="rounded-full border px-3.5 py-1.5 text-[12.5px] font-medium transition"
+                            :class="filter === chip.value
+                                ? 'border-brand-500 bg-brand-500 text-white'
+                                : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 dark:border-gray-800 dark:bg-white/[0.03] dark:text-gray-200'"
+                            x-on:click="setFilter(chip.value)"
+                            x-text="chip.label"
+                        ></button>
+                    </template>
+                    <p class="w-full text-[12px] leading-snug text-gray-500">{{ __('driver_check.sender_bot.links.hint') }}</p>
+                </div>
+
+                <div x-show="!rowsLoaded" class="dc-skeleton h-24 rounded-xl bg-gray-100 dark:bg-white/[0.06]"></div>
+
+                <template x-if="rowsLoaded && extra.totals">
+                    <div class="flex flex-col gap-5">
+                        <div class="dc-stats">
+                            <template x-for="key in ['opens', 'goes', 'people', 'posts']" :key="key">
+                                <div class="dc-stat">
+                                    <p class="dc-stat__label" x-text="t.links.tiles[key]"></p>
+                                    <p class="dc-stat__value" x-text="number(extra.totals[key] ?? 0)"></p>
+                                    <p x-show="key === 'goes'" class="mt-0.5 text-[11.5px] text-gray-500" x-text="linkShare(extra.totals)"></p>
+                                </div>
+                            </template>
+                        </div>
+
+                        <p x-show="extra.totals.opens === 0 && extra.totals.goes === 0" class="dc-none">{{ __('driver_check.sender_bot.links.empty') }}</p>
+
+                        <div x-show="extra.totals.opens > 0 || extra.totals.goes > 0" class="flex flex-col gap-5">
+                            <div class="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+                                {{-- A line a day --}}
+                                <x-driver-check.block :title="__('driver_check.sender_bot.links.days')">
+                                    <x-driver-check.table min="420px">
+                                        <thead>
+                                            <tr>
+                                                <th>{{ __('driver_check.sender_bot.links.cols.day') }}</th>
+                                                <th>{{ __('driver_check.sender_bot.links.cols.opens') }}</th>
+                                                <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.goes') }}</th>
+                                                <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.people') }}</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <template x-for="day in extra.days" :key="day.day">
+                                                <tr :data-off="(day.opens === 0 && day.goes === 0) || null">
+                                                    <td class="whitespace-nowrap tabular-nums text-gray-700 dark:text-gray-200" x-text="dayLabel(day.day)"></td>
+                                                    <td class="min-w-[120px]">
+                                                        <div class="flex items-center gap-2">
+                                                            <div class="h-1.5 flex-1 overflow-hidden rounded-full bg-gray-100 dark:bg-white/[0.07]">
+                                                                <div class="h-full rounded-full bg-brand-500" :style="`width: ${bar(day.opens, most(extra.days, 'opens'))}`"></div>
+                                                            </div>
+                                                            <span class="w-10 text-right text-[12px] tabular-nums text-gray-700 dark:text-gray-200" x-text="number(day.opens)"></span>
+                                                        </div>
+                                                    </td>
+                                                    <td class="dc-num" x-text="day.goes ? number(day.goes) : '—'"></td>
+                                                    <td class="dc-num" x-text="day.people ? number(day.people) : '—'"></td>
+                                                </tr>
+                                            </template>
+                                        </tbody>
+                                    </x-driver-check.table>
+                                </x-driver-check.block>
+
+                                {{-- Each link: whose, what kind --}}
+                                <x-driver-check.block :title="__('driver_check.sender_bot.links.by_link')" count="number(extra.links.length)">
+                                    <x-driver-check.table min="560px">
+                                        <thead>
+                                            <tr>
+                                                <th>{{ __('driver_check.sender_bot.links.cols.link') }}</th>
+                                                <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.opens') }}</th>
+                                                <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.goes') }}</th>
+                                                <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.people') }}</th>
+                                                <th>{{ __('driver_check.sender_bot.links.cols.last') }}</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <template x-for="link in extra.links" :key="link.name + link.kind">
+                                                <tr>
+                                                    <td>
+                                                        <a :href="'https://t.me/' + link.name" target="_blank" rel="noopener" class="block max-w-[220px] truncate font-medium text-gray-900 hover:underline dark:text-gray-100" x-text="'@' + link.name"></a>
+                                                        <span class="dc-sub2" x-text="linkKind(link.kind)"></span>
+                                                    </td>
+                                                    <td class="dc-num" x-text="number(link.opens)"></td>
+                                                    <td class="dc-num"><span x-text="number(link.goes)"></span> <span class="text-[11px] text-gray-400" x-text="linkShare(link)"></span></td>
+                                                    <td class="dc-num" x-text="number(link.people)"></td>
+                                                    <td class="whitespace-nowrap tabular-nums text-gray-600 dark:text-gray-300" x-text="link.last_at ? time(link.last_at) : '—'"></td>
+                                                </tr>
+                                            </template>
+                                        </tbody>
+                                    </x-driver-check.table>
+                                </x-driver-check.block>
+                            </div>
+
+                            <div class="grid gap-5 xl:grid-cols-2">
+                                {{-- Each post --}}
+                                <x-driver-check.block :title="__('driver_check.sender_bot.links.by_post')" :hint="__('driver_check.sender_bot.links.by_post_hint')" count="number(extra.posts.length)">
+                                    <p x-show="extra.posts.length === 0" class="dc-none">—</p>
+                                    <div x-show="extra.posts.length > 0">
+                                        <x-driver-check.table min="480px">
+                                            <thead>
+                                                <tr>
+                                                    <th>{{ __('driver_check.sender_bot.links.cols.post') }}</th>
+                                                    <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.opens') }}</th>
+                                                    <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.goes') }}</th>
+                                                    <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.people') }}</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <template x-for="row in extra.posts" :key="row.post.id">
+                                                    <tr>
+                                                        <td class="!whitespace-normal">
+                                                            <span class="block font-medium text-gray-900 dark:text-gray-100" x-text="'#' + row.post.id + (row.post.ref ? ' · ' + row.post.ref : '') + (row.post.author ? ' · ' + row.post.author : '')"></span>
+                                                            <span class="dc-sub2 max-w-[320px] truncate" x-text="row.post.text"></span>
+                                                        </td>
+                                                        <td class="dc-num" x-text="number(row.opens)"></td>
+                                                        <td class="dc-num" x-text="number(row.goes)"></td>
+                                                        <td class="dc-num" x-text="number(row.people)"></td>
+                                                    </tr>
+                                                </template>
+                                            </tbody>
+                                        </x-driver-check.table>
+                                    </div>
+                                </x-driver-check.block>
+
+                                {{-- Each group the link was in --}}
+                                <x-driver-check.block :title="__('driver_check.sender_bot.links.by_group')" count="number(extra.groups.length)">
+                                    <p x-show="extra.groups.length === 0" class="dc-none">—</p>
+                                    <div x-show="extra.groups.length > 0">
+                                        <x-driver-check.table min="420px">
+                                            <thead>
+                                                <tr>
+                                                    <th>{{ __('driver_check.sender_bot.links.cols.group') }}</th>
+                                                    <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.opens') }}</th>
+                                                    <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.goes') }}</th>
+                                                    <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.people') }}</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <template x-for="row in extra.groups" :key="row.group.id">
+                                                    <tr>
+                                                        <td><span class="block max-w-[240px] truncate" x-text="row.group.title"></span></td>
+                                                        <td class="dc-num" x-text="number(row.opens)"></td>
+                                                        <td class="dc-num" x-text="number(row.goes)"></td>
+                                                        <td class="dc-num" x-text="number(row.people)"></td>
+                                                    </tr>
+                                                </template>
+                                            </tbody>
+                                        </x-driver-check.table>
+                                    </div>
+                                </x-driver-check.block>
+                            </div>
+
+                            {{-- Every visit, the newest first --}}
+                            <x-driver-check.block :title="__('driver_check.sender_bot.links.recent')" :hint="__('driver_check.sender_bot.links.recent_hint', ['n' => \App\Application\Telegram\Services\SenderBotLinkClicks::LIST_SIZE])" count="number(rows.length)">
+                                <x-driver-check.table min="820px">
+                                    <thead>
+                                        <tr>
+                                            <th>{{ __('driver_check.sender_bot.links.cols.time') }}</th>
+                                            <th>{{ __('driver_check.sender_bot.links.cols.link') }}</th>
+                                            <th>{{ __('driver_check.sender_bot.links.cols.step') }}</th>
+                                            <th>{{ __('driver_check.sender_bot.links.cols.post') }}</th>
+                                            <th>{{ __('driver_check.sender_bot.links.cols.group') }}</th>
+                                            <th>{{ __('driver_check.sender_bot.links.cols.device') }}</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <template x-for="click in rows" :key="click.id">
+                                            <tr>
+                                                <td class="whitespace-nowrap tabular-nums text-gray-600 dark:text-gray-300" x-text="time(click.at)"></td>
+                                                <td>
+                                                    <span class="block max-w-[180px] truncate text-gray-900 dark:text-gray-100" x-text="'@' + click.name"></span>
+                                                    <span class="dc-sub2" x-text="linkKind(click.kind)"></span>
+                                                </td>
+                                                <td><span class="dc-tag" :data-tone="click.step === 'go' ? 'ok' : undefined" x-text="t.links.steps[click.step] ?? click.step"></span></td>
+                                                <td class="!whitespace-normal">
+                                                    <span x-show="click.post" class="block max-w-[260px] truncate" x-text="click.post ? '#' + click.post.id + (click.post.ref ? ' · ' + click.post.ref : '') + (click.post.author ? ' · ' + click.post.author : '') : ''"></span>
+                                                    <span x-show="!click.post" class="text-gray-400">—</span>
+                                                </td>
+                                                <td><span class="block max-w-[180px] truncate" x-text="click.group ?? '—'"></span></td>
+                                                <td class="whitespace-nowrap text-gray-600 dark:text-gray-300" x-text="click.device"></td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </x-driver-check.table>
+                            </x-driver-check.block>
+                        </div>
+                    </div>
+                </template>
                 @endif
 
                 @if ($part === 'history')

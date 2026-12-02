@@ -8,6 +8,7 @@ use App\Application\Telegram\Services\JoinBotSettings;
 use App\Application\Telegram\Services\SenderBotDialog;
 use App\Application\Telegram\Services\SenderBotCards;
 use App\Application\Telegram\Services\SenderBotHistory;
+use App\Application\Telegram\Services\SenderBotLinkClicks;
 use App\Application\Telegram\Services\SenderBotNotices;
 use App\Application\Telegram\Services\SenderBotPosts;
 use App\Application\Telegram\Services\SenderBotRelay;
@@ -768,6 +769,16 @@ final class SenderBotController extends Controller
         $this->dialog->stoppedByAdmin($senderBotPost->fresh('user'));
 
         return response()->json(['message' => __('driver_check.sender_bot.messages.post_stopped', ['id' => $senderBotPost->id])]);
+    }
+
+    /** The link visits: how many and when people opened the posts' links, by link / post / group. */
+    public function links(Request $request, SenderBotLinkClicks $clicks): JsonResponse
+    {
+        $period = $request->validate([
+            'period' => ['nullable', 'in:' . implode(',', SenderBotLinkClicks::PERIODS)],
+        ])['period'] ?? 'all';
+
+        return response()->json($clicks->report($period));
     }
 
     /**

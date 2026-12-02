@@ -65,6 +65,7 @@ require __DIR__.'/methods/web.php';
 
 // The sender bot's buttons open this page, not Telegram straight (public, no login).
 Route::get('/t/{name}', TelegramGoController::class)->where('name', '[A-Za-z][A-Za-z0-9_]{3,31}')->name('telegram.go');
+Route::get('/t/{name}/go', [TelegramGoController::class, 'on'])->where('name', '[A-Za-z][A-Za-z0-9_]{3,31}')->name('telegram.go.on');
 
 Route::get('/login', [AuthController::class, 'login'])->name('login');
 Route::post('/login', [AuthController::class, 'authenticate']);
@@ -478,7 +479,7 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
             [DriverCheckController::class, 'senderBot']
         )->name('driver-check.sender-bot');
 
-        foreach (['overview', 'posts', 'groups', 'settings', 'leads', 'history'] as $senderPage) {
+        foreach (['overview', 'posts', 'groups', 'settings', 'leads', 'links', 'history'] as $senderPage) {
             Route::get(
                 "/sender-bot/{$senderPage}",
                 [DriverCheckController::class, 'senderBot' . ucfirst($senderPage)]
@@ -1086,6 +1087,7 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::patch('/relay', 'relay')->name('api.telegram.sender-bot.relay');
                 Route::get('/history', 'history')->name('api.telegram.sender-bot.history');
                 Route::get('/leads', 'leads')->name('api.telegram.sender-bot.leads');
+                Route::get('/links', 'links')->name('api.telegram.sender-bot.links');
 
                 Route::get('/stats', 'stats')->name('api.telegram.sender-bot.stats');
 

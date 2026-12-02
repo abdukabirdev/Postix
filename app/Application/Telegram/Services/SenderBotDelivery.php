@@ -352,8 +352,11 @@ final class SenderBotDelivery
      */
     private function send(BotApi $api, TelegramSenderBotPost $post, TelegramSenderBotGroup $group): array
     {
-        $button = $this->watermark->markup($post);
-        $marked = $this->watermark->payload($post);
+        /* Every link to our site says which post and which group it was opened from: the panel counts the visits. */
+        $tag = static fn (?array $value): ?array => SenderBotLinks::tag($value, $post->id, $group->id);
+        $button = $tag($this->watermark->markup($post));
+        $marked = $tag($this->watermark->payload($post));
+        $plain = is_array($post->payload) ? $tag($post->payload) : null;
         $messageId = null;
         $error = null;
 
@@ -366,14 +369,14 @@ final class SenderBotDelivery
              */
             if ($error !== null && $error->getCode() === 400 && preg_match(self::GROUP_REFUSES, $error->getMessage()) !== 1) {
                 Log::info('Sender bot: a copy with the watermark was refused, sent plain', ['post' => $post->id, 'error' => $error->getMessage()]);
-                $button = $this->watermark->contactButton($post);
+                $button = $tag($this->watermark->contactButton($post));
                 $marked = null;
             }
         }
 
         /* A request from the channel: the bot is not in the channel, it can only send the kept text. */
-        if ($marked === null && $post->isRelay() && is_array($post->payload)) {
-            return $this->attempt(fn () => self::sendPayload($api, $group->chat_id, $post->payload, $button));
+        if ($marked === null && $post->isRelay() && $plain !== null) {
+            return $this->attempt(fn () => self::sendPayload($api, $group->chat_id, $plain, $button));
         }
 
         if ($marked === null) {
@@ -385,8 +388,8 @@ final class SenderBotDelivery
             ], static fn ($v) => $v !== null)));
 
             /* The person's own message would not copy: sent anew from what was kept of it. */
-            if ($error !== null && is_array($post->payload) && preg_match(self::NOT_COPYABLE, $error->getMessage()) === 1) {
-                [$messageId, $retry] = $this->attempt(fn () => self::sendPayload($api, $group->chat_id, $post->payload, $button));
+            if ($error !== null && $plain !== null && preg_match(self::NOT_COPYABLE, $error->getMessage()) === 1) {
+                [$messageId, $retry] = $this->attempt(fn () => self::sendPayload($api, $group->chat_id, $plain, $button));
                 $error = $retry;
             }
         }

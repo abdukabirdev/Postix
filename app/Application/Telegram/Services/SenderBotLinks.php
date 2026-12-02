@@ -13,6 +13,9 @@ namespace App\Application\Telegram\Services;
  *   https://t.me/our_bot?start=p12         ->  https://postixai.uz/t/our_bot?k=p&start=p12
  *
  * Anything that is not a plain t.me/<name> link (tg://user?id=...) stays as it is.
+ *
+ * Each copy's links also carry the post and the group (&p=12&g=3, see tag()):
+ * the page counts who opened it and who went on to Telegram (TelegramLinkClick).
  */
 final class SenderBotLinks
 {
@@ -43,6 +46,38 @@ final class SenderBotLinks
         }
 
         return $site . '/t/' . $m[1] . '?' . http_build_query($query);
+    }
+
+    /**
+     * Every link to our page in a payload or a keyboard (any "url" value,
+     * at any depth) with the post and the group added: &p={post}&g={group}.
+     * Other links, and null, as they are.
+     *
+     * @template T of array|null
+     *
+     * @param T $value
+     *
+     * @return T
+     */
+    public static function tag(?array $value, int $postId, ?int $groupId): ?array
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        $site = rtrim((string) config('services.telegram.sender_bot_site', self::SITE), '/');
+
+        if ($site === '') {
+            return $value;
+        }
+
+        array_walk_recursive($value, static function (mixed &$item, int|string $key) use ($site, $postId, $groupId): void {
+            if ($key === 'url' && is_string($item) && str_starts_with($item, $site . '/t/') && ! preg_match('/[?&]p=/', $item)) {
+                $item .= (str_contains($item, '?') ? '&' : '?') . http_build_query(array_filter(['p' => $postId, 'g' => $groupId]));
+            }
+        });
+
+        return $value;
     }
 
     /** The Telegram link the page's button opens. */

@@ -6,7 +6,7 @@
 | Our people press Start in the bot, choose a language and ask the admin;
 | once let in they send a message, say how many times and how often, and
 | the bot posts it into every group the admin turned on. One component for
-| the seven pages (overview, users, posts, leads, history, groups,
+| the eight pages (overview, users, posts, leads, links, history, groups,
 | settings): each loads what its part shows, plus the bot itself for the
 | header. The posts and the history may be of one person (?user=ID in the
 | address); the users and the posts are searched as you type.
@@ -37,7 +37,7 @@ const EVENT_TONES = {
     admin_message: 'run', broadcast: 'run', user_stopped_all: 'warn', user_updated: undefined,
 };
 
-const FIRST_FILTER = { requests: 'pending' };
+const FIRST_FILTER = { requests: 'pending', links: '7d' };
 
 export function senderBotPage(config) {
     const t = config.translations;
@@ -162,6 +162,7 @@ export function senderBotPage(config) {
                 groups: ['groups', 'groups', null],
                 leads: ['leads', 'leads', 'status'],
                 history: ['history', 'events', 'type'],
+                links: ['links', 'clicks', 'period'],
             };
             const list = lists[this.part];
 
@@ -396,6 +397,22 @@ export function senderBotPage(config) {
             const text = String(post.text || '').replace(/\s+/g, ' ').trim();
 
             return text || t.posts.media;
+        },
+
+        /* ---------- The link visits ---------- */
+
+        /* The period chips: today, 7 days, 30 days, all. */
+        linkPeriods() {
+            return ['today', '7d', '30d', 'all'].map((value) => ({ value, label: t.links.periods[value] }));
+        },
+
+        linkKind(kind) {
+            return t.links.kinds[kind] ?? kind;
+        },
+
+        /* Of those who opened, the share that went on to Telegram: "30%". */
+        linkShare(row) {
+            return row.opens > 0 ? `${Math.round((row.goes / row.opens) * 100)}%` : '—';
         },
 
         /* The history filter chips. */
