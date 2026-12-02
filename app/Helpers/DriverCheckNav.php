@@ -149,6 +149,7 @@ final class DriverCheckNav
             'work' => [
                 ['sender_overview', 'sender-bot/overview', 'pulse'],
                 ['sender_requests', 'sender-bot', 'users'],
+                ['sender_chats', 'sender-bot/chats', 'message'],
                 ['sender_posts', 'sender-bot/posts', 'send'],
                 ['sender_leads', 'sender-bot/leads', 'truck'],
                 ['sender_links', 'sender-bot/links', 'link'],

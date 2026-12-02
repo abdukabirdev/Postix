@@ -34,7 +34,7 @@ const EVENT_TONES = {
     rejected: 'bad', blocked: 'bad', post_failed: 'bad', lead_not_found: 'bad', group_left: 'bad',
     requested: 'warn', post_paused: 'warn', post_day_full: 'warn', lead_asked: 'warn', cargo_off: 'warn', cargo_stopped_all: 'warn',
     post_created: 'run', post_now: 'run', round: 'run', relay_post: 'run', cargo_quick: 'run',
-    admin_message: 'run', broadcast: 'run', user_stopped_all: 'warn', user_updated: undefined,
+    admin_message: 'run', chat_in: 'warn', broadcast: 'run', user_stopped_all: 'warn', user_updated: undefined,
 };
 
 const FIRST_FILTER = { requests: 'pending', links: '7d' };
@@ -77,6 +77,11 @@ export function senderBotPage(config) {
         more: false,
         open: null,
         details: {},
+
+        /* The conversations page: the one open (a person's id), what it holds, the answer typed. */
+        chatOpen: null,
+        thread: null,
+        chatText: '',
 
         token: '',
         replacing: false,
@@ -139,13 +144,20 @@ export function senderBotPage(config) {
                     this.loadDetails(this.open, true);
                 }
 
+                /* The conversations: the one in the address opens first, the open one follows the refreshes. */
+                if (this.part === 'chats' && this.chatOpen === null && this.person) {
+                    this.openChat(Number(this.person));
+                } else if (this.part === 'chats' && this.chatOpen !== null && quiet) {
+                    this.openChat(this.chatOpen, true);
+                }
+
                 this.loaded = true;
 
                 if (!this.formFilled) {
                     this.fillForm();
                 }
 
-                this.$store.dcSenderBadge?.set(data.counts.pending);
+                this.$store.dcSenderBadge?.set(data.counts.pending + (data.counts.unread ?? 0));
             } catch (error) {
                 if (!quiet) {
                     this.error = error?.message || t.load_failed;
@@ -163,6 +175,7 @@ export function senderBotPage(config) {
                 leads: ['leads', 'leads', 'status'],
                 history: ['history', 'events', 'type'],
                 links: ['links', 'clicks', 'period'],
+                chats: ['chats', 'chats', null],
             };
             const list = lists[this.part];
 
@@ -180,7 +193,7 @@ export function senderBotPage(config) {
                 query.set('user', this.person);
             }
 
-            if (this.search.trim() !== '' && (this.part === 'requests' || this.part === 'posts')) {
+            if (this.search.trim() !== '' && (this.part === 'requests' || this.part === 'posts' || this.part === 'chats')) {
                 query.set('q', this.search.trim());
             }
 
@@ -398,6 +411,99 @@ export function senderBotPage(config) {
             const text = String(post.text || '').replace(/\s+/g, ' ').trim();
 
             return text || t.posts.media;
+        },
+
+        /* ---------- The conversations ---------- */
+
+        async openChat(id, quiet = false) {
+            const first = this.chatOpen !== id;
+
+            if (first) {
+                this.chatOpen = id;
+                this.thread = null;
+                this.chatText = '';
+            }
+
+            try {
+                const json = await requestJson(this.url('chat', id));
+
+                if (this.chatOpen !== id) {
+                    return;
+                }
+
+                const grew = !this.thread || json.messages.length !== this.thread.messages.length;
+                this.thread = json;
+
+                const row = this.rows.find((c) => c.user?.id === id);
+
+                if (row) {
+                    row.unread = 0;
+                }
+
+                this.$store.dcSenderBadge?.set((this.data?.counts?.pending ?? 0) + (json.unread ?? 0));
+
+                if (first || grew) {
+                    this.$nextTick(() => {
+                        const box = this.$refs.chatScroll;
+
+                        if (box) {
+                            box.scrollTop = box.scrollHeight;
+                        }
+                    });
+                }
+
+                if (first) {
+                    const url = new URL(window.location.href);
+                    url.searchParams.set('user', id);
+                    window.history.replaceState({}, '', url);
+                }
+            } catch (error) {
+                if (!quiet) {
+                    notify(error?.message || t.load_failed, false);
+                }
+            }
+        },
+
+        async sendChat() {
+            const text = this.chatText.trim();
+
+            if (this.busy || !this.thread || text === '') {
+                return;
+            }
+
+            this.busy = true;
+
+            try {
+                const json = await requestJson(this.url('chatSend', this.thread.user.id), 'POST', { text });
+
+                this.chatText = '';
+                notify(json.message, true);
+            } catch (error) {
+                notify(error?.message || t.load_failed, false);
+            } finally {
+                this.busy = false;
+                await this.openChat(this.thread.user.id, true);
+                this.load(true);
+            }
+        },
+
+        /* One line of a conversation in the list: "Вы: ..." for the admin's. */
+        chatPreview(message) {
+            if (!message) {
+                return '';
+            }
+
+            const body = message.text || t.chats.kinds[message.kind] || message.kind;
+
+            return message.direction === 'out' ? `${t.chats.you}: ${body}` : body;
+        },
+
+        chatKind(kind) {
+            return kind === 'text' ? '' : (t.chats.kinds[kind] ?? kind);
+        },
+
+        chatMeta(message) {
+            return [this.time(message.at), message.via ? t.chats.via[message.via] : null].filter(Boolean).join(' · ');
         },
 
         /* ---------- The link visits ---------- */

@@ -208,4 +208,28 @@ return [
     'admin_rejected' => '❌ Отклонено',
     'admin_already' => 'Уже решено',
     'admin_only' => 'Это может только администратор.',
+
+    /* The conversation with the admin (SenderBotChat). */
+    'btn_chat' => '💬 Написать администратору',
+    'chat_ask' => 'Напишите сообщение для администратора — текст, фото, голосовое. Я передам его как есть.',
+    'chat_sent' => '✅ Передал администратору. Ответ придёт сюда.',
+    'chat_sent_pending' => "✅ Передал ваше сообщение администратору.\n⏳ Запрос на доступ ещё у него — как ответит, я напишу.",
+    'chat_header' => "💬 Пишет :name\n:who\n\nОтветьте на его сообщение (Reply) или нажмите «↩️ Ответить» — ответ уйдёт ему.",
+    'chat_statuses' => [
+        'new' => 'не выбрал язык',
+        'pending' => 'ждёт допуска',
+        'approved' => 'допущен',
+        'rejected' => 'отклонён',
+        'blocked' => 'заблокирован',
+    ],
+    'btn_chat_answer' => '↩️ Ответить',
+    'btn_chat_block' => '⛔️ Заблокировать',
+    'chat_prompt' => 'Ответ для :name — напишите сообщение (или /cancel):',
+    'chat_placeholder' => 'Ответ для :name',
+    'chat_delivered' => '✅ Отправлено: :name',
+    'chat_failed' => '❌ :name не получил: :reason',
+    'chat_cancelled' => 'Отменено.',
+    'chat_gone' => 'Этого человека уже нет.',
+    'chat_already_blocked' => 'Уже заблокирован.',
+    'chat_blocked' => ':name заблокирован.',
 ];

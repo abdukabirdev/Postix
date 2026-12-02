@@ -8,6 +8,7 @@ use App\Console\Commands\Telegram\TelegramSenderBotCommand;
 use App\Models\Telegram\TelegramSenderBotEvent;
 use App\Models\Telegram\TelegramSenderBotGroup;
 use App\Models\Telegram\TelegramSenderBotLead;
+use App\Models\Telegram\TelegramSenderBotMessage;
 use App\Models\Telegram\TelegramSenderBotPost;
 use App\Models\Telegram\TelegramSenderBotRelayAuthor;
 use App\Models\Telegram\TelegramSenderBotSend;
@@ -176,6 +177,29 @@ final class SenderBotReport
                     'error' => $l->error,
                     'at' => $l->created_at?->toIso8601String(),
                 ]), [], false),
+            /* The conversations (page "Переписка"): unread, and the latest messages both ways. */
+            'chats' => rescue(fn () => [
+                'unread' => SenderBotChat::unreadCount(),
+                'latest' => TelegramSenderBotMessage::query()
+                    ->with('user:id,telegram_user_id,username,first_name,last_name,status')
+                    ->latest('id')
+                    ->limit(30)
+                    ->get()
+                    ->map(fn (TelegramSenderBotMessage $m) => [
+                        'id' => $m->id,
+                        'user' => $m->user?->name(),
+                        'username' => $m->user?->username,
+                        'status' => $m->user?->status,
+                        'direction' => $m->direction,
+                        'kind' => $m->kind,
+                        'text' => $m->text !== null ? mb_substr($m->text, 0, 300) : null,
+                        'via' => $m->via,
+                        'relayed' => $m->admin_message_id !== null,
+                        'read' => $m->read_at !== null,
+                        'error' => $m->error,
+                        'at' => $m->created_at?->toIso8601String(),
+                    ]),
+            ], null, false),
             'events' => rescue(fn () => TelegramSenderBotEvent::query()
                 ->latest('id')
                 ->limit(40)

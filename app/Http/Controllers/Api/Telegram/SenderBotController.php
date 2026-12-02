@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Api\Telegram;
 use App\Application\Telegram\Services\JoinBotSettings;
 use App\Application\Telegram\Services\SenderBotDialog;
 use App\Application\Telegram\Services\SenderBotCards;
+use App\Application\Telegram\Services\SenderBotChat;
 use App\Application\Telegram\Services\SenderBotHistory;
 use App\Application\Telegram\Services\SenderBotLinkClicks;
 use App\Application\Telegram\Services\SenderBotNotices;
@@ -121,6 +122,7 @@ final class SenderBotController extends Controller
             ],
             'counts' => [
                 'pending' => (int) ($users[TelegramSenderBotUser::STATUS_PENDING] ?? 0),
+                'unread' => SenderBotChat::unreadCount(),
                 'approved' => (int) ($users[TelegramSenderBotUser::STATUS_APPROVED] ?? 0),
                 'rejected' => (int) ($users[TelegramSenderBotUser::STATUS_REJECTED] ?? 0),
                 'blocked' => (int) ($users[TelegramSenderBotUser::STATUS_BLOCKED] ?? 0),
@@ -148,10 +150,12 @@ final class SenderBotController extends Controller
         return response()->json(['pending' => self::pendingCount()]);
     }
 
+    /** The nav badge: the requests waiting and the people's messages not seen yet. */
     public static function pendingCount(): int
     {
         try {
-            return TelegramSenderBotUser::query()->where('status', TelegramSenderBotUser::STATUS_PENDING)->count();
+            return TelegramSenderBotUser::query()->where('status', TelegramSenderBotUser::STATUS_PENDING)->count()
+                + SenderBotChat::unreadCount();
         } catch (\Throwable) {
             return 0;
         }
@@ -441,12 +445,9 @@ final class SenderBotController extends Controller
     public function messageUser(Request $request, TelegramSenderBotUser $senderBotUser): JsonResponse
     {
         $text = trim($request->validate(['text' => ['required', 'string', 'max:3500']])['text']);
-        $error = $this->dialog->adminMessage($senderBotUser, $text);
 
-        SenderBotHistory::add('admin_message', TelegramSenderBotEvent::ACTOR_ADMIN, $senderBotUser, data: array_filter([
-            'text' => mb_substr($text, 0, 200),
-            'error' => $error,
-        ]));
+        /* Kept in the conversation with the person (page "Переписка"). */
+        $error = app(SenderBotChat::class)->send($senderBotUser, $text)->error;
 
         return $error === null
             ? response()->json(['message' => __('driver_check.sender_bot.messages.message_sent', ['name' => $senderBotUser->name()])])

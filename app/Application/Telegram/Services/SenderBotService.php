@@ -27,6 +27,7 @@ final class SenderBotService
         private readonly SenderBotDelivery $delivery,
         private readonly SenderBotAdminDialog $admin,
         private readonly SenderBotDrivers $drivers,
+        private readonly SenderBotChat $chat,
     ) {}
 
     /**
@@ -198,6 +199,12 @@ final class SenderBotService
             $query = (array) $update['callback_query'];
             $data = (string) ($query['data'] ?? '');
 
+            if (str_starts_with($data, 'chat:')) {
+                $this->chatButton($api, $query);
+
+                return;
+            }
+
             str_starts_with($data, 'am:') || str_starts_with($data, 'a:')
                 ? $this->admin->callback($api, $query)
                 : $this->dialog->callback($api, $query);
@@ -210,6 +217,8 @@ final class SenderBotService
 
         if (($chat['type'] ?? '') === 'private') {
             match (true) {
+                /* The admin's "Reply" to a person's message: the answer goes to them. */
+                $this->chat->fromAdmin($api, $message) => null,
                 $this->admin->wants($message) => $this->admin->message($api, $message),
                 $this->drivers->wants($message) && ! $this->writingPost($message) => $this->drivers->handle($api, $message),
                 default => $this->dialog->message($api, $message),
@@ -223,6 +232,26 @@ final class SenderBotService
             TelegramSenderBotGroup::query()
                 ->where('chat_id', (int) $chat['id'])
                 ->update(['chat_id' => (int) $message['migrate_to_chat_id'], 'type' => 'supergroup']);
+        }
+    }
+
+    /** "↩️ Ответить" / "⛔️ Заблокировать" under a person's message in the admin's chat. */
+    private function chatButton(BotApi $api, array $query): void
+    {
+        $alert = null;
+
+        try {
+            $alert = $this->chat->callback($api, $query);
+        } finally {
+            try {
+                $api->call('answerCallbackQuery', array_filter([
+                    'callback_query_id' => (string) ($query['id'] ?? ''),
+                    'text' => $alert,
+                    'show_alert' => $alert !== null ? true : null,
+                ], static fn ($v) => $v !== null));
+            } catch (BotApiError) {
+                /* An old button. */
+            }
         }
     }
 

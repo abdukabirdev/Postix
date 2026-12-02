@@ -27,7 +27,7 @@ class TelegramSenderBotEvent extends Model
         'posts' => ['post_created', 'post_paused', 'post_resumed', 'post_now', 'post_stopped', 'post_done', 'post_failed', 'round', 'copies_deleted'],
         'drivers' => ['lead_link', 'lead_asked', 'lead_contact', 'lead_not_found'],
         'groups' => ['group_joined', 'group_left', 'group_added', 'group_on', 'group_off', 'group_removed'],
-        'admin' => ['admin_message', 'broadcast', 'user_stopped_all', 'user_updated'],
+        'admin' => ['admin_message', 'chat_in', 'broadcast', 'user_stopped_all', 'user_updated'],
     ];
 
     protected $table = 'telegram_sender_bot_events';

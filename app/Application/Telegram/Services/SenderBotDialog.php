@@ -38,6 +38,9 @@ final class SenderBotDialog
 
     public const STEP_START_AT = 'start_at';
 
+    /** "💬 Написать администратору": the next message goes to the admin (SenderBotChat). */
+    public const STEP_CHAT = 'chat';
+
     /** What the bot can copy into a group. */
     private const KINDS = ['text', 'photo', 'video', 'document', 'animation', 'audio', 'voice'];
 
@@ -55,6 +58,7 @@ final class SenderBotDialog
         private readonly SenderBotPosts $posts,
         private readonly SenderBotCards $cards,
         private readonly SenderBotCargo $cargo,
+        private readonly SenderBotChat $chat,
     ) {}
 
     /**
@@ -87,10 +91,15 @@ final class SenderBotDialog
             return;
         }
 
+        /* Not let in (yet): what they write goes to the admin, then the bot answers as before. */
+        $heard = $user->status !== TelegramSenderBotUser::STATUS_APPROVED
+            && ! str_starts_with($text, '/')
+            && $this->chat->incoming($api, $user, $message) !== null;
+
         match ($user->status) {
             TelegramSenderBotUser::STATUS_NEW => $this->askLanguage($api, $user),
-            TelegramSenderBotUser::STATUS_PENDING => $this->say($api, $user, 'still_pending'),
-            TelegramSenderBotUser::STATUS_REJECTED => $this->say($api, $user, 'rejected'),
+            TelegramSenderBotUser::STATUS_PENDING => $this->say($api, $user, $heard ? 'chat_sent_pending' : 'still_pending'),
+            TelegramSenderBotUser::STATUS_REJECTED => $this->say($api, $user, $heard ? 'chat_sent' : 'rejected'),
             TelegramSenderBotUser::STATUS_BLOCKED => $this->say($api, $user, 'blocked', keyboard: ['remove_keyboard' => true]),
             default => $this->approved($api, $user, $message, $text),
         };
@@ -436,6 +445,8 @@ final class SenderBotDialog
 
         if ($this->settings->isAdmin($user->telegram_user_id)) {
             $last[] = ['text' => __('sender_bot.btn_admin', [], $l)];
+        } else {
+            $last[] = ['text' => __('sender_bot.btn_chat', [], $l)];
         }
 
         $rows = [[['text' => __('sender_bot.btn_send', [], $l)]]];
@@ -668,6 +679,10 @@ final class SenderBotDialog
             'btn_groups' => fn () => $this->groups($api, $user),
             'btn_help' => fn () => $this->say($api, $user, 'help', keyboard: $this->menuKeyboard($user)),
             'btn_language' => fn () => $this->askLanguage($api, $user),
+            'btn_chat' => function () use ($api, $user) {
+                $user->forceFill(['step' => self::STEP_CHAT, 'draft' => null])->save();
+                $this->say($api, $user, 'chat_ask', keyboard: $this->cancelKeyboard($user));
+            },
         ];
 
         foreach ($buttons as $button => $run) {
@@ -683,6 +698,7 @@ final class SenderBotDialog
         }
 
         match ($user->step) {
+            self::STEP_CHAT => $this->takeChat($api, $user, $message),
             self::STEP_TEXT => $this->takeText($api, $user, $message),
             self::STEP_GROUPS => $this->askTimes($api, $user, [...(array) $user->draft, 'groups' => null]),
             self::STEP_TIMES => $this->takeTimes($api, $user, $text),
@@ -697,6 +713,19 @@ final class SenderBotDialog
                 ? $this->takeText($api, $user, $message)
                 : $this->menu($api, $user),
         };
+    }
+
+    /** The message for the admin ("💬 Написать администратору"). */
+    private function takeChat(BotApi $api, TelegramSenderBotUser $user, array $message): void
+    {
+        if ($this->chat->incoming($api, $user, $message) === null) {
+            $this->say($api, $user, 'chat_ask', keyboard: $this->cancelKeyboard($user));
+
+            return;
+        }
+
+        $this->reset($user);
+        $this->say($api, $user, 'chat_sent', keyboard: $this->menuKeyboard($user));
     }
 
     private function askText(BotApi $api, TelegramSenderBotUser $user): void

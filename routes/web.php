@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\Telegram\GroupInviteAnalysisController;
 use App\Http\Controllers\Api\Telegram\GroupInviteRankingController;
 use App\Http\Controllers\Api\Telegram\DriverGroupController;
 use App\Http\Controllers\Api\Telegram\GroupInviteBotController;
+use App\Http\Controllers\Api\Telegram\SenderBotChatController;
 use App\Http\Controllers\Api\Telegram\SenderBotController;
 use App\Http\Controllers\Api\Telegram\GroupInviteMemberController;
 use App\Http\Controllers\Api\Telegram\GroupInviteSpamAdminController;
@@ -479,7 +480,7 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
             [DriverCheckController::class, 'senderBot']
         )->name('driver-check.sender-bot');
 
-        foreach (['overview', 'posts', 'groups', 'settings', 'leads', 'links', 'history'] as $senderPage) {
+        foreach (['overview', 'posts', 'chats', 'groups', 'settings', 'leads', 'links', 'history'] as $senderPage) {
             Route::get(
                 "/sender-bot/{$senderPage}",
                 [DriverCheckController::class, 'senderBot' . ucfirst($senderPage)]
@@ -1067,6 +1068,15 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::patch('/{message}', 'update')->name('api.telegram.ai.owner-messages.update');
                 Route::delete('/{message}', 'destroy')->name('api.telegram.ai.owner-messages.destroy');
                 Route::get('/{message}/file', 'file')->name('api.telegram.ai.owner-messages.file');
+            });
+
+        /* The sender bot's conversations with people: the list, one, an answer. */
+        Route::prefix('/sender-bot/chats')
+            ->controller(SenderBotChatController::class)
+            ->group(function () {
+                Route::get('/', 'index')->name('api.telegram.sender-bot.chats');
+                Route::get('/{senderBotUser}', 'show')->name('api.telegram.sender-bot.chats.show');
+                Route::post('/{senderBotUser}', 'store')->name('api.telegram.sender-bot.chats.store');
             });
 
         /*

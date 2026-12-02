@@ -42,6 +42,9 @@
             history: @js(route('api.telegram.sender-bot.history')),
             leads: @js(route('api.telegram.sender-bot.leads')),
             links: @js(route('api.telegram.sender-bot.links')),
+            chats: @js(route('api.telegram.sender-bot.chats')),
+            chat: @js(route('api.telegram.sender-bot.chats.show', '__ID__')),
+            chatSend: @js(route('api.telegram.sender-bot.chats.store', '__ID__')),
         },
         translations: @js(__('driver_check.sender_bot')),
     })"
@@ -434,6 +437,7 @@
                                                 <div class="flex flex-col items-start gap-2.5 text-[12.5px]">
                                                     <a :href="personUrl(@js(route('driver-check.sender-bot.posts')), user)" class="font-medium text-brand-600 hover:underline dark:text-brand-400" x-text="t.users.show_posts + ' →'"></a>
                                                     <a :href="personUrl(@js(route('driver-check.sender-bot.history')), user)" class="font-medium text-brand-600 hover:underline dark:text-brand-400" x-text="t.users.show_history + ' →'"></a>
+                                                    <a :href="personUrl(@js(route('driver-check.sender-bot.chats')), user)" class="font-medium text-brand-600 hover:underline dark:text-brand-400" x-text="t.users.show_chat + ' →'"></a>
                                                     <template x-if="user.username">
                                                         <a :href="'https://t.me/' + user.username" target="_blank" rel="noopener" class="font-medium text-brand-600 hover:underline dark:text-brand-400" x-text="'@' + user.username + ' ↗'"></a>
                                                     </template>
@@ -694,6 +698,103 @@
                         </x-driver-check.table>
                     </div>
                 </x-driver-check.block>
+                @endif
+
+                @if ($part === 'chats')
+                {{-- ===================== Conversations ===================== --}}
+                <div class="grid items-start gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
+                    {{-- Everyone who wrote or was written to, the latest first --}}
+                    <x-driver-check.surface class="overflow-hidden">
+                        <div class="border-b border-gray-100 p-3 dark:border-gray-800">
+                            <x-driver-check.input type="search" autocomplete="off" x-model="search" x-on:input.debounce.400ms="load(true)" :placeholder="__('driver_check.sender_bot.chats.search')" />
+                        </div>
+
+                        <div x-show="!rowsLoaded" class="p-4">
+                            <div class="dc-skeleton h-3 w-3/4 rounded bg-gray-100 dark:bg-white/[0.06]"></div>
+                        </div>
+
+                        <p x-show="rowsLoaded && rows.length === 0" x-cloak class="dc-none p-4">{{ __('driver_check.sender_bot.chats.empty') }}</p>
+
+                        <ul x-show="rowsLoaded && rows.length > 0" x-cloak class="max-h-[70vh] divide-y divide-gray-100 overflow-y-auto dark:divide-gray-800">
+                            <template x-for="chat in rows" :key="chat.user.id">
+                                <li>
+                                    <button
+                                        type="button"
+                                        class="flex w-full items-start gap-3 px-4 py-3 text-left transition hover:bg-gray-50 dark:hover:bg-white/[0.03]"
+                                        :class="chatOpen === chat.user.id && 'bg-brand-25 dark:bg-brand-500/[0.08]'"
+                                        x-on:click="openChat(chat.user.id)"
+                                    >
+                                        <span class="min-w-0 flex-1">
+                                            <span class="flex items-center gap-2">
+                                                <span class="truncate text-[13px] font-semibold text-gray-900 dark:text-white" x-text="chat.user.name"></span>
+                                                <span class="dc-tag shrink-0" :data-tone="userTone(chat.user)" x-text="t.users.status[chat.user.status] ?? chat.user.status"></span>
+                                            </span>
+                                            <span class="mt-0.5 block truncate text-[12.5px] text-gray-500 dark:text-gray-400" :class="chat.unread > 0 && 'font-semibold text-gray-900 dark:text-white'" x-text="chatPreview(chat.last)"></span>
+                                        </span>
+                                        <span class="flex shrink-0 flex-col items-end gap-1">
+                                            <span class="text-[11px] tabular-nums text-gray-400" x-text="time(chat.last.at)"></span>
+                                            <span x-show="chat.unread > 0" class="dc-nav__badge" x-text="chat.unread"></span>
+                                        </span>
+                                    </button>
+                                </li>
+                            </template>
+                        </ul>
+                    </x-driver-check.surface>
+
+                    {{-- The conversation open: the messages and the answer --}}
+                    <x-driver-check.surface class="flex min-h-[420px] flex-col overflow-hidden">
+                        <p x-show="!chatOpen" class="dc-none m-auto p-6 text-center">{{ __('driver_check.sender_bot.chats.pick') }}</p>
+                        <div x-show="chatOpen && !thread" x-cloak class="p-5">
+                            <div class="dc-skeleton h-3 w-1/2 rounded bg-gray-100 dark:bg-white/[0.06]"></div>
+                        </div>
+
+                        <template x-if="thread">
+                            <div class="flex min-h-0 flex-1 flex-col">
+                                <div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-gray-100 px-5 py-3 dark:border-gray-800">
+                                    <span class="text-sm font-semibold text-gray-950 dark:text-white" x-text="thread.user.name"></span>
+                                    <span class="dc-tag" :data-tone="userTone(thread.user)" x-text="t.users.status[thread.user.status] ?? thread.user.status"></span>
+                                    <template x-if="thread.user.username">
+                                        <a :href="'https://t.me/' + thread.user.username" target="_blank" rel="noopener" class="text-[12.5px] font-medium text-brand-600 hover:underline dark:text-brand-400" x-text="'@' + thread.user.username + ' ↗'"></a>
+                                    </template>
+                                    <span class="text-[12px] tabular-nums text-gray-400" x-text="'ID ' + thread.user.telegram_user_id"></span>
+                                </div>
+
+                                <div x-ref="chatScroll" class="flex max-h-[60vh] min-h-[260px] flex-1 flex-col gap-2 overflow-y-auto bg-gray-50 px-4 py-4 dark:bg-white/[0.02]">
+                                    <p x-show="thread.messages.length === 0" class="dc-none m-auto">{{ __('driver_check.sender_bot.chats.no_messages') }}</p>
+                                    <template x-for="message in thread.messages" :key="message.id">
+                                        <div class="flex" :class="message.direction === 'out' ? 'justify-end' : 'justify-start'">
+                                            <div
+                                                class="max-w-[85%] rounded-2xl px-3.5 py-2 text-[13px] leading-snug shadow-sm sm:max-w-[70%]"
+                                                :class="message.direction === 'out'
+                                                    ? 'rounded-br-md bg-brand-500 text-white'
+                                                    : 'rounded-bl-md border border-gray-200 bg-white text-gray-900 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100'"
+                                            >
+                                                <p x-show="chatKind(message.kind)" class="text-[11.5px] font-medium opacity-80" x-text="chatKind(message.kind)"></p>
+                                                <p x-show="message.text" class="whitespace-pre-wrap break-words" x-text="message.text"></p>
+                                                <p class="mt-1 text-right text-[10.5px] tabular-nums opacity-70" x-text="chatMeta(message)"></p>
+                                                <p x-show="message.error" class="mt-0.5 text-[11px] font-semibold" x-text="'⚠ ' + t.chats.not_delivered + ': ' + message.error"></p>
+                                            </div>
+                                        </div>
+                                    </template>
+                                </div>
+
+                                <form class="flex items-end gap-2 border-t border-gray-100 p-3 dark:border-gray-800" x-on:submit.prevent="sendChat()">
+                                    <textarea
+                                        x-model="chatText"
+                                        rows="2"
+                                        maxlength="3500"
+                                        class="min-h-[44px] flex-1 resize-y rounded-xl border border-gray-300 bg-white px-3 py-2 text-[13px] text-gray-900 outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
+                                        :placeholder="t.chats.placeholder"
+                                        x-on:keydown.ctrl.enter.prevent="sendChat()"
+                                        x-on:keydown.meta.enter.prevent="sendChat()"
+                                    ></textarea>
+                                    <x-driver-check.button type="submit" icon="send" ::disabled="busy || !bot.connected || chatText.trim() === ''">{{ __('driver_check.sender_bot.chats.send') }}</x-driver-check.button>
+                                </form>
+                                <p class="px-4 pb-3 text-[11.5px] text-gray-400">{{ __('driver_check.sender_bot.chats.hint') }}</p>
+                            </div>
+                        </template>
+                    </x-driver-check.surface>
+                </div>
                 @endif
 
                 @if ($part === 'links')
