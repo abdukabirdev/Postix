@@ -31,8 +31,9 @@ use Throwable;
  * Run by the sender bot's listener (the one that tells the admin) on its
  * tick: the channel is read from the last request seen on (the first run
  * only remembers where the channel is), each new one becomes a post with
- * no person of the bot behind it. The manager's link (the green "write to
- * the author" button only, never in the text - the owner, 12-02) is looked up by the phone: in our people by the
+ * no person of the bot behind it. The manager's link (a "✍️ Telegram:
+ * @username" line under their name and the green "write to the author"
+ * button) is looked up by the phone: in our people by the
  * name, among the phones the driver check resolved, else Telegram is asked
  * by the phone. No link: the post goes without the button and the sender
  * bot itself tells the main admin, once a day per manager, to ask them for
@@ -338,8 +339,7 @@ final class SenderBotRelay
 
         $author = $this->author($telegram, $request['phone'], $request['name']);
         $url = $author->url();
-        /* No link in the text (the owner, 12-02): the manager's link is the green button only. */
-        $payload = ['kind' => 'text', 'text' => $text, 'entities' => []];
+        $payload = self::withLink($text, $request['name'], $url !== null ? (string) $author->username : null);
         $operatorId = $this->operatorId($request['name'], $author);
 
         /* A manager of it in the bot turned their cargo off: it waits for them, paused. */
@@ -402,6 +402,77 @@ final class SenderBotRelay
         }
 
         return $this->cargo->operatorOf((int) $author->telegram_user_id, $author->username)?->id;
+    }
+
+    /**
+     * What goes into the groups: the request with the manager's link put
+     * into the text itself, on its own line under the manager's name (else
+     * under the phone, else at the end):
+     *
+     *   📞💬 +998933891467
+     *   MUSAYEV ISMOIL DILSHOD O'G'LI
+     *   ✍️ Telegram: @IsmoilincoTruck
+     *
+     * The green button stays too; a copied text keeps the link. No link: the
+     * text as it is.
+     *
+     * @return array{kind: string, text: string, entities: list<array<string, mixed>>}
+     */
+    public static function withLink(string $text, ?string $name, ?string $username): array
+    {
+        $username = ltrim(trim((string) $username), '@');
+
+        if ($username === '') {
+            return ['kind' => 'text', 'text' => $text, 'entities' => []];
+        }
+
+        $lines = preg_split('/\R/u', $text) ?: [$text];
+        $collapse = static fn (string $line): string => trim(preg_replace('/\s+/u', ' ', $line) ?? $line);
+        $at = null;
+
+        if ($name !== null && $name !== '') {
+            foreach ($lines as $i => $line) {
+                if ($collapse($line) !== '' && $collapse($line) === $collapse($name)) {
+                    $at = $i;
+
+                    break;
+                }
+            }
+        }
+
+        if ($at === null) {
+            foreach ($lines as $i => $line) {
+                if (str_contains($line, '📞')) {
+                    $at = $i;
+
+                    break;
+                }
+            }
+        }
+
+        $at ??= count($lines) - 1;
+
+        $prefix = '✍️ Telegram: ';
+        $mention = '@' . $username;
+        $before = implode("\n", array_slice($lines, 0, $at + 1)) . "\n";
+        $after = array_slice($lines, $at + 1);
+
+        return [
+            'kind' => 'text',
+            'text' => $before . $prefix . $mention . ($after === [] ? '' : "\n" . implode("\n", $after)),
+            'entities' => [[
+                'type' => 'text_link',
+                'offset' => self::units($before . $prefix),
+                'length' => self::units($mention),
+                'url' => SenderBotLinks::site('https://t.me/' . $username, 'a'),
+            ]],
+        ];
+    }
+
+    /** The length in UTF-16 units, as Telegram counts entity offsets. */
+    private static function units(string $text): int
+    {
+        return intdiv(strlen((string) mb_convert_encoding($text, 'UTF-16LE', 'UTF-8')), 2);
     }
 
     /**

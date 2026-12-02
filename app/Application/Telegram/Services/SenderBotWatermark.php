@@ -34,13 +34,6 @@ final class SenderBotWatermark
      */
     private const AUTHOR_LINE = false;
 
-    /**
-     * The "➖➖➖ / <our channel line>" link under the text. Off (the owner,
-     * 12-02, after his account was blocked): no Telegram links in the text,
-     * the buttons only. true brings it back.
-     */
-    private const CHANNEL_LINE = false;
-
     private const LOCALE = 'uz';
 
     private const TEXT_LIMIT = 4096;
@@ -83,11 +76,6 @@ final class SenderBotWatermark
 
         $options = $this->settings->options();
 
-        /* Nothing to add under the text: it goes as it is, with the buttons only. */
-        if (! self::CHANNEL_LINE && ! (self::AUTHOR_LINE && $author instanceof TelegramSenderBotUser)) {
-            return $payload;
-        }
-
         $add(self::LINE . "\n");
 
         if (self::AUTHOR_LINE && $author instanceof TelegramSenderBotUser) {
@@ -100,11 +88,9 @@ final class SenderBotWatermark
             $add("\n");
         }
 
-        if (self::CHANNEL_LINE) {
-            $line = $options['channel_text'];
-            $add($line, ['type' => 'text_link', 'url' => $options['channel_url']]);
-            $entities[] = ['type' => 'bold', 'offset' => self::units($text) - self::units($line), 'length' => self::units($line)];
-        }
+        $line = $options['channel_text'];
+        $add($line, ['type' => 'text_link', 'url' => SenderBotLinks::site($options['channel_url'], 'c')]);
+        $entities[] = ['type' => 'bold', 'offset' => self::units($text) - self::units($line), 'length' => self::units($line)];
 
         if (self::units($text) > $limit) {
             return null;
