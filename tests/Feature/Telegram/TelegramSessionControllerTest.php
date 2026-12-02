@@ -90,6 +90,7 @@ class TelegramSessionControllerTest extends TestCase
         });
 
         (require base_path('database/migrations/2026_11_10_120000_create_telegram_account_spam_checks_table.php'))->up();
+        (require base_path('database/migrations/2026_12_02_100100_add_stage_to_telegram_account_spam_checks.php'))->up();
 
         Schema::create('telegram_listeners', function (Blueprint $table): void {
             $table->id();

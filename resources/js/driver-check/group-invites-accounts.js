@@ -495,9 +495,13 @@ export function groupInvitesAccountsPage(config) {
                 return '';
             }
 
-            return check.status === 'limited' && check.until
-                ? t.accounts.table.until.replace(':time', this.time(check.until))
-                : t.accounts.spam_asked_at.replace(':time', this.time(check.at));
+            /* Limited: why and until when, as the bot said; then when and at which step it was asked. */
+            const why = check.status === 'limited'
+                ? [t.accounts.table.spam_reasons?.[check.reason], check.until ? t.accounts.table.until.replace(':time', this.time(check.until)) : t.accounts.table.spam_forever].filter(Boolean).join(', ')
+                : '';
+            const asked = [t.accounts.spam_asked_at.replace(':time', this.time(check.at)), t.accounts.table.spam_stages?.[check.stage]].filter(Boolean).join(', ');
+
+            return [why, asked].filter(Boolean).join(' · ');
         },
 
         spamShort(account) {

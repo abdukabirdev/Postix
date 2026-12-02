@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\Telegram\OutreachController;
 use App\Http\Controllers\Api\Telegram\SenderBotReportController;
 use App\Http\Controllers\Api\Telegram\SenderBotWebhookController;
 use App\Http\Controllers\Api\Telegram\SilentPeopleReportController;
+use App\Http\Controllers\Api\Telegram\SpamBotReportController;
 use App\Http\Controllers\Api\Telegram\TelegramAccountController;
 use App\Http\Controllers\Api\Telegram\TelegramBotWebhookController;
 use App\Http\Controllers\Api\Telegram\TelegramDriverCheckController;
@@ -59,6 +60,11 @@ Route::get('/telegram/report/silent-people', SilentPeopleReportController::class
 Route::get('/telegram/report/voices', VoicesReportController::class)
     ->middleware('throttle:30,1')
     ->name('telegram.report.voices');
+
+// @SpamBot's answers about our accounts (panel, before / after each invite session), the same token.
+Route::get('/telegram/report/spambot', SpamBotReportController::class)
+    ->middleware('throttle:30,1')
+    ->name('telegram.report.spambot');
 
 // The contact sync's report for the developer, the same token.
 Route::get('/telegram/report/contact-sync', ContactSyncDevReportController::class)

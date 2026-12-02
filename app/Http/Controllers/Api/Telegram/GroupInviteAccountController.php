@@ -353,6 +353,8 @@ final class GroupInviteAccountController extends Controller
 
         return [
             'status' => $check->status,
+            'reason' => $check->reason,
+            'stage' => $check->stage,
             'until' => $check->limited_until,
             'text' => $check->text !== null ? mb_substr($check->text, 0, 400) : null,
             'error' => $check->error,

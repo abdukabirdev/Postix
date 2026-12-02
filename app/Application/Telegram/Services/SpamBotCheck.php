@@ -6,9 +6,11 @@ namespace App\Application\Telegram\Services;
 
 use App\Models\Telegram\TelegramAccount;
 use App\Models\Telegram\TelegramAccountSpamCheck;
+use danog\MadelineProto\API;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 use Throwable;
@@ -30,6 +32,9 @@ final class SpamBotCheck
 
     /** The child's last line: its answer, as JSON. */
     public const MARK = '@@spambot ';
+
+    /** Telegram's bot that tells an account about its limits. */
+    public const BOT = '@SpamBot';
 
     /** The bot's words kept, characters. */
     private const TEXT_LIMIT = 2000;
@@ -69,20 +74,27 @@ final class SpamBotCheck
 
         $verdict = self::verdict($said['text']);
 
-        return $this->keep($account, $verdict['status'], $verdict['until'], $said['text']);
+        return $this->keep($account, $verdict['status'], $verdict['until'], $said['text'], reason: $verdict['reason']);
     }
 
     /**
      * An answer read somewhere else (a listener asks for the account it
      * holds): kept the same way.
      */
-    public static function keepAnswer(int $accountId, ?string $text, ?string $error = null): TelegramAccountSpamCheck
-    {
+    public static function keepAnswer(
+        int $accountId,
+        ?string $text,
+        ?string $error = null,
+        string $stage = TelegramAccountSpamCheck::STAGE_LISTENER,
+        ?string $runId = null,
+    ): TelegramAccountSpamCheck {
         if ($text === null) {
             return TelegramAccountSpamCheck::query()->create([
                 'telegram_account_id' => $accountId,
                 'status' => TelegramAccountSpamCheck::FAILED,
-                'error' => $error ?? 'Failed to ask',
+                'stage' => $stage,
+                'run_id' => $runId,
+                'error' => mb_substr($error ?? 'Failed to ask', 0, 500),
             ]);
         }
 
@@ -91,6 +103,9 @@ final class SpamBotCheck
         return TelegramAccountSpamCheck::query()->create([
             'telegram_account_id' => $accountId,
             'status' => $verdict['status'],
+            'stage' => $stage,
+            'reason' => $verdict['reason'],
+            'run_id' => $runId,
             'limited_until' => $verdict['until'],
             'text' => mb_substr($text, 0, self::TEXT_LIMIT),
         ]);
@@ -110,24 +125,113 @@ final class SpamBotCheck
     }
 
     /**
-     * What the bot's words mean: free, limited (until when, if it said),
-     * or not understood.
+     * What the bot's words mean: free, limited (until when, if it said, and
+     * why), or not understood. The bot's known answers (2026-12-02):
+     *  - "no limits are currently applied" / "не наложено никаких
+     *    ограничений" / "свободен от ограничений" - free;
+     *  - "users found your messages annoying ... limited until" / "пожаловались
+     *    ... ограничен до" - complaints, for a while;
+     *  - "some phone numbers may trigger a harsh response" / "некоторые номера
+     *    телефонов" - the number itself, no end;
+     *  - "some actions can trigger a harsh response from our anti-spam" /
+     *    "антиспам-система излишне сурово" - anti-spam, no end;
+     *  - "already submitted a complaint" / "уже отправили жалобу" - limited,
+     *    the appeal waits;
+     *  - "frozen" / "заморожен" / "заблокирован" - the account is frozen.
      *
-     * @return array{status: string, until: Carbon|null}
+     * @return array{status: string, until: Carbon|null, reason: string|null}
      */
     public static function verdict(string $text): array
     {
         $flat = preg_replace('/\s+/u', ' ', $text) ?? $text;
+        $q = "['ʻ’`ʼ]";
 
-        if (preg_match('/no limits|free as a bird|не наложено|никаких ограничений|нет ограничений|cheklov(?:lar)? (?:yo\'q|qo\'yilmagan)|cheklanmagan/iu', $flat)) {
-            return ['status' => TelegramAccountSpamCheck::FREE, 'until' => null];
+        if (preg_match("/no limits|free as a bird|не наложено|никаких ограничений|нет ограничений|свободен от|свободны,? как птица|hech qanday cheklov|cheklov(?:lar)? (?:yo{$q}q|qo{$q}yilmagan)|cheklanmagan/iu", $flat)) {
+            return ['status' => TelegramAccountSpamCheck::FREE, 'until' => null, 'reason' => null];
         }
 
-        if (preg_match('/limited|limitations|restrict|ограничен|cheklan|cheklov/iu', $flat)) {
-            return ['status' => TelegramAccountSpamCheck::LIMITED, 'until' => self::until($flat)];
+        $reason = match (true) {
+            (bool) preg_match('/frozen|заморож|заблокирован|muzlatil|bloklangan/iu', $flat) => TelegramAccountSpamCheck::REASON_FROZEN,
+            (bool) preg_match('/phone numbers? may|номера телефонов|номер телефона может|telefon raqam/iu', $flat) => TelegramAccountSpamCheck::REASON_NUMBER,
+            (bool) preg_match('/found your messages|messages annoying|reported (?:them|your)|confirmed the report|пожаловал|жалобу на ваш|подтвердили жалоб|раздража|shikoyat qil/iu', $flat) => TelegramAccountSpamCheck::REASON_COMPLAINTS,
+            (bool) preg_match('/anti-?spam|антиспам|harsh response|сурово|already submitted|уже отправили|spamga qarshi/iu', $flat) => TelegramAccountSpamCheck::REASON_ANTISPAM,
+            default => null,
+        };
+
+        if ($reason !== null || preg_match('/limit|restrict|огранич|cheklan|cheklov|cannot send messages|не сможете отправ/iu', $flat)) {
+            return ['status' => TelegramAccountSpamCheck::LIMITED, 'until' => self::until($flat), 'reason' => $reason];
         }
 
-        return ['status' => TelegramAccountSpamCheck::UNKNOWN, 'until' => null];
+        return ['status' => TelegramAccountSpamCheck::UNKNOWN, 'until' => null, 'reason' => null];
+    }
+
+    /**
+     * Writes /start to @SpamBot through a session already open and waits for
+     * the answer: every message of the bot after the /start, joined (a long
+     * answer may come in two). Throws when the bot says nothing in $wait s.
+     */
+    public static function askThrough(API $api, int $wait = 30): string
+    {
+        $sentAt = time();
+
+        $api->messages->sendMessage(peer: self::BOT, message: '/start');
+
+        $until = time() + $wait;
+        $firstAt = null;
+        $answer = [];
+
+        while (time() < $until) {
+            sleep(2);
+
+            $history = $api->messages->getHistory(peer: self::BOT, limit: 6);
+            $answer = [];
+
+            foreach ((array) ($history['messages'] ?? []) as $message) {
+                if (! is_array($message) || ($message['_'] ?? null) !== 'message' || ! empty($message['out'])) {
+                    continue;
+                }
+
+                $text = trim((string) ($message['message'] ?? ''));
+
+                /* The bot's replies to this /start, not old ones. */
+                if ((int) ($message['date'] ?? 0) >= $sentAt - 5 && $text !== '') {
+                    $answer[(int) ($message['id'] ?? 0)] = $text;
+                }
+            }
+
+            if ($answer !== []) {
+                $firstAt ??= time();
+
+                /* A second part comes within a moment, if at all. */
+                if (time() - $firstAt >= 3) {
+                    break;
+                }
+            }
+        }
+
+        if ($answer === []) {
+            throw new RuntimeException('No answer from @SpamBot in ' . $wait . ' s');
+        }
+
+        ksort($answer);
+
+        return implode("\n\n", $answer);
+    }
+
+    /**
+     * One line for the run's log: free, limited (why, until when), not
+     * understood (the start of the words), not asked (why).
+     */
+    public static function summary(TelegramAccountSpamCheck $check): string
+    {
+        return match ($check->status) {
+            TelegramAccountSpamCheck::FREE => 'free',
+            TelegramAccountSpamCheck::LIMITED => 'limited'
+                . ($check->reason !== null ? " ({$check->reason})" : '')
+                . ($check->limited_until !== null ? ' until ' . $check->limited_until->format('d.m.Y H:i') . ' UTC' : ', no end said'),
+            TelegramAccountSpamCheck::UNKNOWN => 'answer not understood: ' . mb_substr(preg_replace('/\s+/u', ' ', (string) $check->text) ?? '', 0, 120),
+            default => 'not asked: ' . $check->error,
+        };
     }
 
     /**
@@ -198,11 +302,13 @@ final class SpamBotCheck
         return $process->getOutput();
     }
 
-    private function keep(TelegramAccount $account, string $status, ?Carbon $until = null, ?string $text = null, ?string $error = null): TelegramAccountSpamCheck
+    private function keep(TelegramAccount $account, string $status, ?Carbon $until = null, ?string $text = null, ?string $error = null, ?string $reason = null): TelegramAccountSpamCheck
     {
         return TelegramAccountSpamCheck::query()->create([
             'telegram_account_id' => $account->id,
             'status' => $status,
+            'stage' => TelegramAccountSpamCheck::STAGE_MANUAL,
+            'reason' => $reason,
             'limited_until' => $until,
             'text' => $text !== null ? mb_substr($text, 0, self::TEXT_LIMIT) : null,
             'error' => $error,

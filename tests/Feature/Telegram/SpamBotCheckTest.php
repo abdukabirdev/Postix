@@ -30,6 +30,7 @@ final class SpamBotCheckTest extends TestCase
         });
 
         (include database_path('migrations/2026_11_10_120000_create_telegram_account_spam_checks_table.php'))->up();
+        (include database_path('migrations/2026_12_02_100100_add_stage_to_telegram_account_spam_checks.php'))->up();
 
         DB::table('telegram_accounts')->insert(['id' => 1, 'phone' => '+998900000001', 'session_path' => '/sessions/1']);
     }
@@ -60,6 +61,22 @@ final class SpamBotCheckTest extends TestCase
         $this->assertNull($limited['until']);
 
         $this->assertSame(TelegramAccountSpamCheck::UNKNOWN, SpamBotCheck::verdict('Hi! Please choose a language.')['status']);
+    }
+
+    public function test_the_bot_tells_why_the_account_is_limited(): void
+    {
+        $read = fn (string $text) => [SpamBotCheck::verdict($text)['status'], SpamBotCheck::verdict($text)['reason']];
+
+        $this->assertSame(['limited', 'number'], $read('Dear Ali, I’m very sorry that you had to contact me. Unfortunately, some phone numbers may trigger a harsh response from our anti-spam systems. If you think this is the case with you, you can submit a complaint to our moderators or subscribe to Telegram Premium to get less strict limits.'));
+        $this->assertSame(['limited', 'number'], $read('К сожалению, некоторые номера телефонов могут вызывать излишне суровую реакцию нашей антиспам-системы.'));
+        $this->assertSame(['limited', 'antispam'], $read('Unfortunately, some actions can trigger a harsh response from our anti-spam systems. If you think your account was limited by mistake, you can submit a complaint.'));
+        $this->assertSame(['limited', 'antispam'], $read('К сожалению, иногда наша антиспам-система излишне сурово реагирует на некоторые действия.'));
+        $this->assertSame(['limited', 'antispam'], $read("You've already submitted a complaint recently. Our team will check it as soon as possible."));
+        $this->assertSame(['limited', 'complaints'], $read('I’m afraid some Telegram users found your messages annoying and forwarded them to our team of moderators. Your account is now limited until 5 Dec 2026, 14:23 UTC.'));
+        $this->assertSame(['limited', 'frozen'], $read('Your account was frozen for violating the Telegram Terms of Service.'));
+
+        $this->assertSame(['free', null], $read('Ваш аккаунт свободен от каких-либо ограничений.'));
+        $this->assertSame(['free', null], $read('Yaxshi xabar! Akkauntingizga hech qanday cheklovlar qoʻyilmagan.'));
     }
 
     public function test_the_answer_of_the_accounts_process_is_kept_as_it_went(): void

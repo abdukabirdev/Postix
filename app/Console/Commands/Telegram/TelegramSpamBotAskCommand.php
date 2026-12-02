@@ -19,7 +19,7 @@ use Throwable;
 final class TelegramSpamBotAskCommand extends Command
 {
     /** Telegram's bot that tells an account about its limits. */
-    public const BOT = '@SpamBot';
+    public const BOT = SpamBotCheck::BOT;
 
     /** How long the answer is waited for. Seconds. */
     private const ANSWER_WAIT = 30;
@@ -47,39 +47,9 @@ final class TelegramSpamBotAskCommand extends Command
                 throw $madeline->lastError ?? new RuntimeException('Failed to start MadelineProto.');
             }
 
-            $sentAt = time();
-
-            $api->messages->sendMessage(peer: self::BOT, message: '/start');
-
-            $answer = null;
-            $until = time() + self::ANSWER_WAIT;
-
-            while ($answer === null && time() < $until) {
-                sleep(2);
-
-                $history = $api->messages->getHistory(peer: self::BOT, limit: 5);
-
-                foreach ((array) ($history['messages'] ?? []) as $message) {
-                    if (! is_array($message) || ($message['_'] ?? null) !== 'message' || ! empty($message['out'])) {
-                        continue;
-                    }
-
-                    /* The bot's reply to this /start, not an old one. */
-                    if ((int) ($message['date'] ?? 0) >= $sentAt - 5 && trim((string) ($message['message'] ?? '')) !== '') {
-                        $answer = trim((string) $message['message']);
-
-                        break;
-                    }
-                }
-            }
+            $answer = SpamBotCheck::askThrough($api, self::ANSWER_WAIT);
         } catch (Throwable $e) {
             $this->line(SpamBotCheck::line(false, error: mb_substr(self::code($e), 0, 500)));
-
-            return self::FAILURE;
-        }
-
-        if ($answer === null) {
-            $this->line(SpamBotCheck::line(false, error: 'No answer from @SpamBot in ' . self::ANSWER_WAIT . ' s'));
 
             return self::FAILURE;
         }
