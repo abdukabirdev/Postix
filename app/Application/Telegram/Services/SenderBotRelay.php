@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Services;
 
+use App\Application\Telegram\Support\BotApi;
 use App\Application\Telegram\Support\VendorNoticeShield;
 use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramAccount;
@@ -30,11 +31,13 @@ use Throwable;
  * Run by the sender bot's listener (the one that tells the admin) on its
  * tick: the channel is read from the last request seen on (the first run
  * only remembers where the channel is), each new one becomes a post with
- * no person of the bot behind it. The manager's link (the green "write to
- * the author" button) is looked up by the phone: in our people by the
+ * no person of the bot behind it. The manager's link (a "✍️ Telegram:
+ * @username" line under their name and the green "write to the author"
+ * button) is looked up by the phone: in our people by the
  * name, among the phones the driver check resolved, else Telegram is asked
- * by the phone. No link: the post goes without the button and the admin
- * is told, once a day per manager, to ask them for a @username.
+ * by the phone. No link: the post goes without the button and the sender
+ * bot itself tells the main admin, once a day per manager, to ask them for
+ * a @username.
  *
  * A request posted again (the channel repeats some) goes once a day; one
  * found older than MAX_AGE (the listener was down) is passed by.
@@ -302,15 +305,16 @@ final class SenderBotRelay
 
         $author = $this->author($telegram, $request['phone'], $request['name']);
         $url = $author->url();
+        $payload = self::withLink($text, $request['name'], $url !== null ? (string) $author->username : null);
 
         $post = TelegramSenderBotPost::query()->create([
             'sender_bot_user_id' => null,
             'source_chat_id' => $chatId,
             'source_message_id' => (int) $message['id'],
             'kind' => 'text',
-            'text' => $text,
+            'text' => $payload['text'],
             'group_ids' => null,
-            'payload' => ['kind' => 'text', 'text' => $text, 'entities' => []],
+            'payload' => $payload,
             'times' => $options['times'],
             'interval_minutes' => $options['times'] > 1 ? max(1, $this->settings->limits()['min_interval']) : 0,
             'sent_times' => 0,
@@ -331,8 +335,79 @@ final class SenderBotRelay
         ], static fn ($v) => $v !== null));
 
         if ($url === null) {
-            $this->tellAdmin($telegram, $author, $post);
+            $this->tellAdmin($author, $post);
         }
+    }
+
+    /**
+     * What goes into the groups: the request with the manager's link put
+     * into the text itself, on its own line under the manager's name (else
+     * under the phone, else at the end):
+     *
+     *   📞💬 +998933891467
+     *   MUSAYEV ISMOIL DILSHOD O'G'LI
+     *   ✍️ Telegram: @IsmoilincoTruck
+     *
+     * The green button stays too; a copied text keeps the link. No link: the
+     * text as it is.
+     *
+     * @return array{kind: string, text: string, entities: list<array<string, mixed>>}
+     */
+    public static function withLink(string $text, ?string $name, ?string $username): array
+    {
+        $username = ltrim(trim((string) $username), '@');
+
+        if ($username === '') {
+            return ['kind' => 'text', 'text' => $text, 'entities' => []];
+        }
+
+        $lines = preg_split('/\R/u', $text) ?: [$text];
+        $collapse = static fn (string $line): string => trim(preg_replace('/\s+/u', ' ', $line) ?? $line);
+        $at = null;
+
+        if ($name !== null && $name !== '') {
+            foreach ($lines as $i => $line) {
+                if ($collapse($line) !== '' && $collapse($line) === $collapse($name)) {
+                    $at = $i;
+
+                    break;
+                }
+            }
+        }
+
+        if ($at === null) {
+            foreach ($lines as $i => $line) {
+                if (str_contains($line, '📞')) {
+                    $at = $i;
+
+                    break;
+                }
+            }
+        }
+
+        $at ??= count($lines) - 1;
+
+        $prefix = '✍️ Telegram: ';
+        $mention = '@' . $username;
+        $before = implode("\n", array_slice($lines, 0, $at + 1)) . "\n";
+        $after = array_slice($lines, $at + 1);
+
+        return [
+            'kind' => 'text',
+            'text' => $before . $prefix . $mention . ($after === [] ? '' : "\n" . implode("\n", $after)),
+            'entities' => [[
+                'type' => 'text_link',
+                'offset' => self::units($before . $prefix),
+                'length' => self::units($mention),
+                'url' => 'https://t.me/' . $username,
+            ]],
+        ];
+    }
+
+    /** The length in UTF-16 units, as Telegram counts entity offsets. */
+    private static function units(string $text): int
+    {
+        return intdiv(strlen((string) mb_convert_encoding($text, 'UTF-16LE', 'UTF-8')), 2);
     }
 
     /**
@@ -474,9 +549,10 @@ final class SenderBotRelay
 
     /**
      * The admin hears that a request went without the manager's link, so
-     * they can ask the manager for a @username. Once a day per manager.
+     * they can ask the manager for a @username. Once a day per manager,
+     * from the sender bot.
      */
-    private function tellAdmin(SimpleEventHandler $telegram, TelegramSenderBotRelayAuthor $author, TelegramSenderBotPost $post): void
+    private function tellAdmin(TelegramSenderBotRelayAuthor $author, TelegramSenderBotPost $post): void
     {
         $admin = $this->settings->adminId();
 
@@ -496,13 +572,18 @@ final class SenderBotRelay
             . '❗️ ' . $why . ".\n\n"
             . 'Попросите его поставить имя пользователя (Настройки → Имя пользователя) - следующие грузы уйдут уже со ссылкой.';
 
-        try {
-            OwnMessages::mark($admin);
+        /* From the sender bot itself, straight to the main admin - never from Shohruh's account. */
+        $token = $this->settings->token();
 
-            $telegram->messages->sendMessage([
-                'peer' => $admin,
-                'message' => $text,
-                'no_webpage' => true,
+        if ($token === null) {
+            return;
+        }
+
+        try {
+            (new BotApi($token))->call('sendMessage', [
+                'chat_id' => $admin,
+                'text' => $text,
+                'link_preview_options' => ['is_disabled' => true],
             ]);
 
             $author->forceFill(['notified_at' => now()])->save();

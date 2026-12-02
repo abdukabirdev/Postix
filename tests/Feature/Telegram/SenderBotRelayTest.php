@@ -197,6 +197,12 @@ final class SenderBotRelayTest extends TestCase
         $sent = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', -1001)['params'];
         $this->assertStringStartsWith('EGS22142', $sent['text']);
         $this->assertStringContainsString('+998933891467', $sent['text']);
+        $this->assertStringContainsString("+998933891467\nMUSAYEV ISMOIL DILSHOD O'G'LI\n✍️ Telegram: @ismoil_m", $sent['text'], 'the link is in the text, under the name');
+        $link = collect($sent['entities'])->firstWhere('type', 'text_link');
+        $this->assertSame('https://t.me/ismoil_m', $link['url']);
+        $before = mb_substr($sent['text'], 0, mb_strpos($sent['text'], '@ismoil_m'));
+        $this->assertSame(intdiv(strlen(mb_convert_encoding($before, 'UTF-16LE', 'UTF-8')), 2), $link['offset']);
+        $this->assertSame(9, $link['length']);
         $this->assertSame('https://t.me/ismoil_m', $sent['reply_markup']['inline_keyboard'][0][0]['url']);
         $this->assertSame('success', $sent['reply_markup']['inline_keyboard'][0][0]['style']);
         $this->assertSame(TelegramSenderBotPost::STATUS_DONE, $post->fresh()->status);
@@ -236,24 +242,26 @@ final class SenderBotRelayTest extends TestCase
         $this->assertNull($post->author_url);
         $this->assertSame(TelegramSenderBotRelayAuthor::STATUS_NO_USERNAME, TelegramSenderBotRelayAuthor::query()->sole()->status);
 
-        $this->assertCount(1, $this->messages->sent);
-        $this->assertSame(self::ADMIN, $this->messages->sent[0]['peer']);
-        $this->assertStringContainsString('EGS22227', $this->messages->sent[0]['message']);
-        $this->assertStringContainsString('ABDUKARIM TOSHMUQUMOV', $this->messages->sent[0]['message']);
-        $this->assertStringContainsString('+998933890039', $this->messages->sent[0]['message']);
+        $this->assertSame([], $this->messages->sent, "never from Shohruh's account");
+        $told = collect($this->sent)->where('method', 'sendMessage')->where('params.chat_id', self::ADMIN)->values();
+        $this->assertCount(1, $told, 'the sender bot itself tells the main admin');
+        $this->assertStringContainsString('EGS22227', $told[0]['params']['text']);
+        $this->assertStringContainsString('ABDUKARIM TOSHMUQUMOV', $told[0]['params']['text']);
+        $this->assertStringContainsString('+998933890039', $told[0]['params']['text']);
 
         $this->app->make(SenderBotDelivery::class)->dispatch(new BotApi(self::TOKEN), fn () => null);
 
         $sent = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', -1001)['params'];
         $rows = $sent['reply_markup']['inline_keyboard'];
         $this->assertNotContains('success', array_column($rows[0], 'style'), 'no green button without a link');
+        $this->assertStringNotContainsString('Telegram:', $sent['text'], 'no link line without a link');
 
         /* The next request of the same manager the same day: no second message to the admin. */
         $this->channelHas(12, 'EGS22228', '+998933890039', 'ABDUKARIM TOSHMUQUMOV');
         $this->poll();
 
         $this->assertSame(2, TelegramSenderBotPost::query()->count());
-        $this->assertCount(1, $this->messages->sent);
+        $this->assertCount(1, collect($this->sent)->where('method', 'sendMessage')->where('params.chat_id', self::ADMIN));
     }
 
     public function test_a_repeated_or_old_request_is_not_posted(): void
