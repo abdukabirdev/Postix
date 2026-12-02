@@ -206,12 +206,14 @@ final class SenderBotRelayTest extends TestCase
         $sent = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', -1001)['params'];
         $this->assertStringStartsWith('EGS22142', $sent['text']);
         $this->assertStringContainsString('+998933891467', $sent['text']);
-        $this->assertStringContainsString("+998933891467\nMUSAYEV ISMOIL DILSHOD O'G'LI\n✍️ Telegram: @ismoil_m", $sent['text'], 'the link is in the text, under the name');
+        /* The manager's name itself is the link (the owner, 12-02): no "✍️ Telegram" line. */
+        $this->assertStringContainsString("+998933891467\nMUSAYEV ISMOIL DILSHOD O'G'LI", $sent['text']);
+        $this->assertStringNotContainsString('Telegram:', $sent['text']);
         $link = collect($sent['entities'])->firstWhere('type', 'text_link');
-        $this->assertSame('https://postixai.uz/t/ismoil_m?k=a', $link['url'], 'the link in the text opens our site');
-        $before = mb_substr($sent['text'], 0, mb_strpos($sent['text'], '@ismoil_m'));
+        $this->assertSame('https://postixai.uz/t/ismoil_m?k=a', $link['url'], 'the name opens our site');
+        $before = mb_substr($sent['text'], 0, mb_strpos($sent['text'], 'MUSAYEV'));
         $this->assertSame(intdiv(strlen(mb_convert_encoding($before, 'UTF-16LE', 'UTF-8')), 2), $link['offset']);
-        $this->assertSame(9, $link['length']);
+        $this->assertSame(mb_strlen("MUSAYEV ISMOIL DILSHOD O'G'LI"), $link['length']);
         $this->assertStringNotContainsString('t.me', json_encode($sent['entities']), 'no t.me link anywhere in the text');
         $this->assertSame('https://postixai.uz/t/ismoil_m?k=a', $sent['reply_markup']['inline_keyboard'][0][0]['url'], 'the button opens our site');
         $this->assertSame('success', $sent['reply_markup']['inline_keyboard'][0][0]['style']);

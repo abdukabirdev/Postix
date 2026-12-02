@@ -417,16 +417,16 @@ final class SenderBotRelay
     }
 
     /**
-     * What goes into the groups: the request with the manager's link put
-     * into the text itself, on its own line under the manager's name (else
-     * under the phone, else at the end):
+     * What goes into the groups: the request with the manager's name itself
+     * made the link to them (the owner, 12-02 - it was a "✍️ Telegram:
+     * @username" line under the name):
      *
      *   📞💬 +998933891467
-     *   MUSAYEV ISMOIL DILSHOD O'G'LI
-     *   ✍️ Telegram: @IsmoilincoTruck
+     *   MUSAYEV ISMOIL DILSHOD O'G'LI      <- opens postixai.uz/t/IsmoilincoTruck
      *
-     * The green button stays too; a copied text keeps the link. No link: the
-     * text as it is.
+     * The name not found in the text: the old line, under the phone (else at
+     * the end). The green button stays too; a copied text keeps the link. No
+     * link: the text as it is.
      *
      * @return array{kind: string, text: string, entities: list<array<string, mixed>>}
      */
@@ -438,27 +438,38 @@ final class SenderBotRelay
             return ['kind' => 'text', 'text' => $text, 'entities' => []];
         }
 
+        $url = SenderBotLinks::site('https://t.me/' . $username, 'a');
         $lines = preg_split('/\R/u', $text) ?: [$text];
         $collapse = static fn (string $line): string => trim(preg_replace('/\s+/u', ' ', $line) ?? $line);
-        $at = null;
 
-        if ($name !== null && $name !== '') {
+        if ($name !== null && $collapse($name) !== '') {
             foreach ($lines as $i => $line) {
-                if ($collapse($line) !== '' && $collapse($line) === $collapse($name)) {
-                    $at = $i;
+                if ($collapse($line) === $collapse($name)) {
+                    $before = $i > 0 ? implode("\n", array_slice($lines, 0, $i)) . "\n" : '';
+                    $lead = (string) preg_replace('/^(\s*).*$/us', '$1', $line);
+                    $text = implode("\n", $lines);
 
-                    break;
+                    return [
+                        'kind' => 'text',
+                        'text' => $text,
+                        'entities' => [[
+                            'type' => 'text_link',
+                            'offset' => self::units($before . $lead),
+                            'length' => self::units(rtrim(mb_substr($line, mb_strlen($lead)))),
+                            'url' => $url,
+                        ]],
+                    ];
                 }
             }
         }
 
-        if ($at === null) {
-            foreach ($lines as $i => $line) {
-                if (str_contains($line, '📞')) {
-                    $at = $i;
+        $at = null;
 
-                    break;
-                }
+        foreach ($lines as $i => $line) {
+            if (str_contains($line, '📞')) {
+                $at = $i;
+
+                break;
             }
         }
 
@@ -476,7 +487,7 @@ final class SenderBotRelay
                 'type' => 'text_link',
                 'offset' => self::units($before . $prefix),
                 'length' => self::units($mention),
-                'url' => SenderBotLinks::site('https://t.me/' . $username, 'a'),
+                'url' => $url,
             ]],
         ];
     }
