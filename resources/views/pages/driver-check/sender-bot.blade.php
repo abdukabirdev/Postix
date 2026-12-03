@@ -1495,7 +1495,7 @@
                             </x-driver-check.field>
 
                             <x-driver-check.field :label="__('driver_check.sender_bot.relay.test_channel')" :hint="__('driver_check.sender_bot.relay.test_channel_hint')">
-                                <x-driver-check.input autocomplete="off" spellcheck="false" maxlength="255" x-model="form.relay_test_channel" placeholder="https://t.me/..." />
+                                <x-driver-check.input autocomplete="off" spellcheck="false" maxlength="255" x-model="form.relay_test_channel" placeholder="-1001234567890" />
                             </x-driver-check.field>
 
                             <x-driver-check.field :label="__('driver_check.sender_bot.relay.times')" :hint="__('driver_check.sender_bot.relay.times_hint')">

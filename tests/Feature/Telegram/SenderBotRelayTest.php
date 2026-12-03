@@ -38,6 +38,12 @@ final class FakeRelayMessages
     /** @var array<string, list<array<string, mixed>>> another channel's posts, by its peer (@name) */
     public array $byPeer = [];
 
+    /** @var list<int|string> peers Telegram answers with an error (a channel gone private loses its @name) */
+    public array $failPeers = [];
+
+    /** @var list<int|string> every peer asked, in order */
+    public array $asked = [];
+
     /** Runs once, inside the next read: a post that comes while the channel is read. */
     public ?\Closure $during = null;
 
@@ -49,6 +55,12 @@ final class FakeRelayMessages
             $during = $this->during;
             $this->during = null;
             $during();
+        }
+
+        $this->asked[] = $params['peer'] ?? '';
+
+        if (in_array($params['peer'] ?? '', $this->failPeers, true)) {
+            throw new \RuntimeException('USERNAME_NOT_OCCUPIED');
         }
 
         $history = $this->byPeer[$params['peer'] ?? ''] ?? $this->history;
@@ -176,6 +188,60 @@ final class SenderBotRelayTest extends TestCase
         $this->assertSame('egsgrouplogisticsrequest', SenderBotRelay::channelName('https://t.me/egsgrouplogisticsrequest'));
         $this->assertSame('egsgrouplogisticsrequest', SenderBotRelay::channelName('@egsgrouplogisticsrequest'));
         $this->assertSame('', SenderBotRelay::channelName('not a channel'));
+
+        /* A private channel: by its ID, its own number or a link to one of its posts. */
+        $this->assertSame('-1002345678901', SenderBotRelay::channelName('-1002345678901'));
+        $this->assertSame('-1002345678901', SenderBotRelay::channelName(' 2345678901 '));
+        $this->assertSame('-1002345678901', SenderBotRelay::channelName('https://t.me/c/2345678901/15'));
+        $this->assertSame('-1002345678901', SenderBotRelay::channelName('t.me/c/2345678901'));
+        $this->assertSame('', SenderBotRelay::channelName('https://t.me/+AbCdEfGh123'), 'an invite link says nothing of the channel');
+        $this->assertSame('', SenderBotRelay::channelName('-12'));
+    }
+
+    public function test_a_private_test_channel_is_read_by_its_id(): void
+    {
+        $this->seen(10);
+        SenderBotRelay::save(true, null, 5, ['test_channel' => 'https://t.me/c/2345678901/3']);
+        $this->assertSame('-1002345678901', SenderBotRelay::options()['test_channel']);
+        $this->messages->byPeer[-1002345678901] = [];
+
+        $this->poll();
+        $this->assertSame(['last_id' => 0, 'chat_id' => -1002345678901], array_intersect_key(SenderBotRelay::cursor(test: true), array_flip(['last_id', 'chat_id'])));
+
+        array_unshift($this->messages->byPeer[-1002345678901], [
+            '_' => 'message', 'id' => 1, 'peer_id' => -1002345678901, 'date' => now()->getTimestamp(),
+            'message' => $this->request('EGS7', '+998933891467', 'ALIYEV ALI'),
+        ]);
+
+        $this->poll();
+
+        $this->assertSame(['EGS7'], TelegramSenderBotPost::query()->pluck('relay_ref')->all());
+        $this->assertNotContains('@-1002345678901', $this->messages->asked, 'an ID is never asked as a @name');
+    }
+
+    public function test_a_channel_whose_name_went_away_is_still_read_by_the_id_it_was_found_with(): void
+    {
+        SenderBotRelay::save(true, null, 5, ['test_channel' => 'my_test_cargo']);
+        $this->seen(10);
+        TelegramSetting::set(SenderBotRelay::TEST_CURSOR_KEY, ['last_id' => 0, 'chat_id' => -1009999, 'channel' => 'my_test_cargo']);
+        $this->messages->failPeers = ['@my_test_cargo'];
+        $this->messages->byPeer[-1009999] = [[
+            '_' => 'message', 'id' => 1, 'peer_id' => -1009999, 'date' => now()->getTimestamp(),
+            'message' => $this->request('EGS8', '+998933891467', 'ALIYEV ALI'),
+        ]];
+
+        $this->poll();
+
+        $this->assertSame(['EGS8'], TelegramSenderBotPost::query()->pluck('relay_ref')->all());
+        $this->assertNull(SenderBotRelay::cursor(test: true)['error']);
+
+        /* The ID does not work (another session): the @name is asked. */
+        $this->messages->failPeers = [-1009999];
+        $this->messages->byPeer['@my_test_cargo'] = [];
+        $this->messages->asked = [];
+        $this->poll();
+        $this->assertContains('@my_test_cargo', $this->messages->asked);
+        $this->assertNull(SenderBotRelay::cursor(test: true)['error']);
     }
 
     public function test_the_first_look_only_remembers_where_the_channel_is(): void

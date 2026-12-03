@@ -169,14 +169,34 @@ final class SenderBotRelay
 
     /**
      * "https://t.me/name", "@name", "t.me/name" -> "name"; '' when it is no channel name.
+     *
+     * A private channel has no name (the owner, 12-03: the test channel went
+     * private and its link died), so its ID is taken too: "-1001234567890",
+     * "1234567890" (the channel's own number, as in its post links) or a
+     * post link "https://t.me/c/1234567890/15" -> "-1001234567890".
      */
     public static function channelName(string $value): string
     {
         $value = trim($value);
+
+        if (preg_match('~^(?:https?://)?(?:t\.me|telegram\.me)/c/(\d{5,15})(?:[/?#].*)?$~i', $value, $m) === 1) {
+            return '-100' . $m[1];
+        }
+
+        if (preg_match('/^-?\d{5,20}$/', $value) === 1) {
+            return str_starts_with($value, '-') ? $value : '-100' . $value;
+        }
+
         $value = (string) preg_replace('~^(https?://)?(t\.me|telegram\.me)/~i', '', $value);
         $value = ltrim(trim($value, "/ \t"), '@');
 
         return preg_match('/^[A-Za-z][A-Za-z0-9_]{3,31}$/', $value) === 1 ? $value : '';
+    }
+
+    /** The channel is given by its ID (a private one), not by its @username. */
+    public static function isChannelId(string $channel): bool
+    {
+        return preg_match('/^-\d+$/', $channel) === 1;
     }
 
     /**
@@ -303,23 +323,17 @@ final class SenderBotRelay
     private function read(SimpleEventHandler $telegram, array $options, bool $test = false): void
     {
         $channel = $test ? $options['test_channel'] : $options['channel'];
-        $peer = '@' . $channel;
         $cursor = self::cursor($test);
 
         if ($cursor['channel'] !== $channel) {
             $cursor = ['last_id' => null, 'chat_id' => null, 'channel' => $channel, 'checked_at' => null, 'error' => null];
         }
 
-        $page = (array) $telegram->messages->getHistory([
-            'peer' => $peer,
-            'offset_id' => 0,
-            'offset_date' => 0,
-            'add_offset' => 0,
-            'limit' => self::PAGE,
-            'max_id' => 0,
-            'min_id' => (int) ($cursor['last_id'] ?? 0),
-            'hash' => 0,
-        ]);
+        if ($cursor['chat_id'] === null && self::isChannelId($channel)) {
+            $cursor['chat_id'] = (int) $channel;
+        }
+
+        $page = $this->history($telegram, $channel, $cursor['chat_id'], (int) ($cursor['last_id'] ?? 0));
 
         $messages = array_values(array_filter((array) ($page['messages'] ?? []), static fn ($m) => is_array($m) && isset($m['id'])));
         usort($messages, static fn (array $a, array $b) => (int) $a['id'] <=> (int) $b['id']);
@@ -353,6 +367,41 @@ final class SenderBotRelay
         }
 
         $this->remember(['last_id' => $last, 'chat_id' => $cursor['chat_id'], 'channel' => $channel, 'error' => null], $test);
+    }
+
+    /**
+     * The channel's posts after $minId. By its ID when it is known - an ID
+     * never changes, and a channel made private loses its @username (the
+     * owner, 12-03) - else, or when the ID did not work, by the @username.
+     *
+     * @return array<string, mixed>
+     */
+    private function history(SimpleEventHandler $telegram, string $channel, ?int $chatId, int $minId): array
+    {
+        $query = static fn (int|string $peer): array => (array) $telegram->messages->getHistory([
+            'peer' => $peer,
+            'offset_id' => 0,
+            'offset_date' => 0,
+            'add_offset' => 0,
+            'limit' => self::PAGE,
+            'max_id' => 0,
+            'min_id' => $minId,
+            'hash' => 0,
+        ]);
+
+        if (self::isChannelId($channel)) {
+            return $query((int) $channel);
+        }
+
+        if ($chatId !== null) {
+            try {
+                return $query($chatId);
+            } catch (Throwable $e) {
+                Log::info('Sender bot relay: the channel was not read by its ID, trying its @username', ['channel' => $channel, 'chat_id' => $chatId, 'error' => $e->getMessage()]);
+            }
+        }
+
+        return $query('@' . $channel);
     }
 
     /**
