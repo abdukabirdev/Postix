@@ -140,7 +140,7 @@
                                 <span class="dc-dot mt-1.5" :class="eventDot(row)"></span>
                                 <div class="min-w-0">
                                     <p class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-gray-950 dark:text-white">
-                                        <span class="font-medium" x-text="who(row)"></span>
+                                        <span class="font-medium" x-text="memberName(row)"></span>
                                         <span x-show="whoLine(row)" class="text-[11.5px] tabular-nums text-gray-400" x-text="whoLine(row)"></span>
                                         <template x-for="tag in tags(row)" :key="tag.key">
                                             <span class="rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold" :class="tag.tone" x-text="tag.label"></span>

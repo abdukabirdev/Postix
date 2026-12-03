@@ -168,7 +168,8 @@ export function groupInvitesMembersPage(config) {
             return row.via && m.via[row.via] ? `${label} ${m.via[row.via]}` : label;
         },
 
-        who(row) {
+        /* Not who(): that name is the "whose" filter above - a method of it took its place and the list was refused. */
+        memberName(row) {
             return row.name || (row.username ? `@${row.username}` : '') || `ID ${row.user_id}`;
         },
 
