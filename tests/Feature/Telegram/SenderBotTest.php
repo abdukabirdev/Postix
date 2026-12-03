@@ -856,6 +856,9 @@ final class SenderBotTest extends TestCase
     }
 
     public function test_an_author_without_a_username_gets_a_button_that_opens_the_bot(): void
+        /* No link cards under a post (the owner, 12-02). */
+        $this->assertSame(['is_disabled' => true], $sent['link_preview_options']);
+
     {
         $group = $this->group(-1001, true);
         $post = $this->makePost($this->approved(), times: 1);

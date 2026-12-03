@@ -469,6 +469,8 @@ final class SenderBotDelivery
                 'chat_id' => $chatId,
                 'text' => (string) ($payload['text'] ?? ''),
                 'entities' => $payload['entities'] ?? null,
+                /* No link cards under a post, the text alone (the owner, 12-02). */
+                'link_preview_options' => ['is_disabled' => true],
                 'reply_markup' => $markup,
             ], static fn ($v) => $v !== null && $v !== []));
         }
