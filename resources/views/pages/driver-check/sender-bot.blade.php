@@ -1415,7 +1415,7 @@
                     </div>
 
                     <form class="flex flex-col gap-3 p-5" x-on:submit.prevent="saveOptions()">
-                        @foreach (['driver_contacts', 'contact_button', 'watermark', 'via_site'] as $option)
+                        @foreach (['driver_contacts', 'contact_button', 'watermark'] as $option)
                             <label class="flex cursor-pointer items-start gap-3 rounded-xl bg-gray-50 px-3.5 py-3 dark:bg-white/[0.03]">
                                 <span class="relative mt-0.5 inline-flex h-6 w-10 shrink-0 items-center">
                                     <input type="checkbox" class="peer sr-only" x-model="form.{{ $option }}" :disabled="busy">

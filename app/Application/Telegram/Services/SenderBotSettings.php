@@ -35,7 +35,6 @@ final class SenderBotSettings
         'watermark' => true,
         'channel_url' => 'https://t.me/egsgrouplogisticsrequest',
         'channel_text' => "🚚 Boshqa yuklarni bu yerda topishingiz mumkin 👈",
-        'via_site' => false,
     ];
 
     /** The owner is told until the panel says otherwise. */
@@ -164,12 +163,8 @@ final class SenderBotSettings
      * watermark: under every copy the author's profile and our channel line
      * (channel_text, a link to channel_url), with coloured buttons; see
      * SenderBotWatermark.
-     * via_site: the t.me links in the copies (text and buttons) go through
-     * our site, postixai.uz/t/{name} (SenderBotLinks). Off: straight t.me -
-     * the owner, 12-02, once his account was back: the block was not about
-     * the links. The site's page and counting stay for when it is on again.
      *
-     * @return array{driver_contacts: bool, contact_button: bool, watermark: bool, channel_url: string, channel_text: string, via_site: bool}
+     * @return array{driver_contacts: bool, contact_button: bool, watermark: bool, channel_url: string, channel_text: string}
      */
     public function options(): array
     {
@@ -182,22 +177,18 @@ final class SenderBotSettings
             'watermark' => filter_var($saved['watermark'] ?? self::DEFAULT_OPTIONS['watermark'], FILTER_VALIDATE_BOOLEAN),
             'channel_url' => is_string($saved['channel_url'] ?? null) && trim($saved['channel_url']) !== '' ? trim($saved['channel_url']) : self::DEFAULT_OPTIONS['channel_url'],
             'channel_text' => is_string($saved['channel_text'] ?? null) && trim($saved['channel_text']) !== '' ? trim($saved['channel_text']) : self::DEFAULT_OPTIONS['channel_text'],
-            'via_site' => filter_var($saved['via_site'] ?? self::DEFAULT_OPTIONS['via_site'], FILTER_VALIDATE_BOOLEAN),
         ];
     }
 
-    /** Empty channel link or line: the default one. No via_site: kept as it is. */
-    public function saveOptions(bool $driverContacts, bool $contactButton, bool $watermark = true, ?string $channelUrl = null, ?string $channelText = null, ?bool $viaSite = null): void
+    /** Empty channel link or line: the default one. */
+    public function saveOptions(bool $driverContacts, bool $contactButton, bool $watermark = true, ?string $channelUrl = null, ?string $channelText = null): void
     {
-        $viaSite ??= $this->options()['via_site'];
-
         TelegramSetting::set(self::OPTIONS_KEY, [
             'driver_contacts' => $driverContacts,
             'contact_button' => $contactButton,
             'watermark' => $watermark,
             'channel_url' => trim((string) $channelUrl),
             'channel_text' => trim((string) $channelText),
-            'via_site' => $viaSite,
         ]);
     }
 

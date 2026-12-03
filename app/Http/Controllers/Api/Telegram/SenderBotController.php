@@ -280,7 +280,6 @@ final class SenderBotController extends Controller
             'watermark' => ['sometimes', 'boolean'],
             'channel_url' => ['nullable', 'string', 'max:255', 'regex:/^https:\/\/t\.me\/\S+$/'],
             'channel_text' => ['nullable', 'string', 'max:200'],
-            'via_site' => ['sometimes', 'boolean'],
         ]);
 
         $this->settings->saveOptions(
@@ -289,7 +288,6 @@ final class SenderBotController extends Controller
             (bool) ($data['watermark'] ?? $this->settings->options()['watermark']),
             $data['channel_url'] ?? null,
             $data['channel_text'] ?? null,
-            isset($data['via_site']) ? (bool) $data['via_site'] : null,
         );
 
         return response()->json(['message' => __('driver_check.sender_bot.messages.saved')]);

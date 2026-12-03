@@ -84,7 +84,7 @@ final class SenderBotWatermark
             $add(__('sender_bot.wm_author', [], self::LOCALE), ['type' => 'bold']);
             $add(' ');
             $add($author->name(), $author->username
-                ? ['type' => 'text_link', 'url' => 'https://t.me/' . $author->username]
+                ? ['type' => 'text_link', 'url' => SenderBotLinks::site('https://t.me/' . $author->username, 'a')]
                 : ['type' => 'text_mention', 'user' => ['id' => (int) $author->telegram_user_id, 'is_bot' => false, 'first_name' => $author->first_name ?: $author->name()]]);
             $add("\n");
         }

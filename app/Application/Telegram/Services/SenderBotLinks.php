@@ -5,10 +5,9 @@ declare(strict_types=1);
 namespace App\Application\Telegram\Services;
 
 /**
- * With "via_site" on (SenderBotSettings::options, off by default since the
- * owner got his account back on 12-02 - straight t.me links again) the
- * links in the sender bot's copies lead to our site, not straight
- * to Telegram (the owner, 12-02, after his account was blocked): the page
+ * The links in the sender bot's copies lead to our site, never straight
+ * to Telegram (the owner, 12-02, after his account was blocked; 12-03, after
+ * a complaint about the bot: the "straight t.me" switch is gone): the page
  * /t/{name} shows the channel or the person and a button that opens Telegram.
  *
  *   https://t.me/egsgrouplogisticsrequest  ->  https://postixai.uz/t/egsgrouplogisticsrequest?k=c
@@ -32,10 +31,7 @@ final class SenderBotLinks
     /** A start parameter: up to 64 of these. */
     public const START = '[A-Za-z0-9_-]{0,64}';
 
-    /**
-     * The link through our site; the given one when it is no t.me/<name>
-     * link, no site is set or "via_site" is off.
-     */
+    /** The link through our site; the given one when it is no t.me/<name> link or no site is set. */
     public static function site(string $url, string $kind): string
     {
         $site = self::base();
@@ -85,13 +81,9 @@ final class SenderBotLinks
         return $value;
     }
 
-    /** Our site when the links go through it, else ''. */
+    /** Our site, '' when none is set. */
     public static function base(): string
     {
-        if (! app(SenderBotSettings::class)->options()['via_site']) {
-            return '';
-        }
-
         return rtrim((string) config('services.telegram.sender_bot_site', self::SITE), '/');
     }
 
