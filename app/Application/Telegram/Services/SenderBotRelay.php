@@ -417,16 +417,12 @@ final class SenderBotRelay
     }
 
     /**
-     * What goes into the groups: the request with the manager's name itself
-     * made the link to them (the owner, 12-02 - it was a "✍️ Telegram:
-     * @username" line under the name):
+     * What goes into the groups: the request as it is when the manager's
+     * name is in it - no link on the name (the owner, 12-03, it was one
+     * since 12-02); the green button under the post leads to them.
      *
-     *   📞💬 +998933891467
-     *   MUSAYEV ISMOIL DILSHOD O'G'LI      <- opens postixai.uz/t/IsmoilincoTruck
-     *
-     * The name not found in the text: the old line, under the phone (else at
-     * the end). The green button stays too; a copied text keeps the link. No
-     * link: the text as it is.
+     * The name not found in the text: a "✍️ Telegram: @username" line
+     * under the phone (else at the end). No link: the text as it is.
      *
      * @return array{kind: string, text: string, entities: list<array<string, mixed>>}
      */
@@ -443,22 +439,10 @@ final class SenderBotRelay
         $collapse = static fn (string $line): string => trim(preg_replace('/\s+/u', ' ', $line) ?? $line);
 
         if ($name !== null && $collapse($name) !== '') {
-            foreach ($lines as $i => $line) {
+            foreach ($lines as $line) {
+                /* The name stays plain text, no link on it (the owner, 12-03); the green button leads to them. */
                 if ($collapse($line) === $collapse($name)) {
-                    $before = $i > 0 ? implode("\n", array_slice($lines, 0, $i)) . "\n" : '';
-                    $lead = (string) preg_replace('/^(\s*).*$/us', '$1', $line);
-                    $text = implode("\n", $lines);
-
-                    return [
-                        'kind' => 'text',
-                        'text' => $text,
-                        'entities' => [[
-                            'type' => 'text_link',
-                            'offset' => self::units($before . $lead),
-                            'length' => self::units(rtrim(mb_substr($line, mb_strlen($lead)))),
-                            'url' => $url,
-                        ]],
-                    ];
+                    return ['kind' => 'text', 'text' => implode("\n", $lines), 'entities' => []];
                 }
             }
         }
@@ -490,6 +474,39 @@ final class SenderBotRelay
                 'url' => $url,
             ]],
         ];
+    }
+
+    /**
+     * A kept request (queued while the manager's name was a link) with the
+     * link taken off the name: the rounds still to go leave without it.
+     *
+     * @template T of array|null
+     *
+     * @param T $payload
+     *
+     * @return T
+     */
+    public static function unlinkName(?array $payload, ?string $name): ?array
+    {
+        $collapse = static fn (string $line): string => trim(preg_replace('/\s+/u', ' ', $line) ?? $line);
+
+        if ($payload === null || $name === null || $collapse($name) === '' || ! is_array($payload['entities'] ?? null)) {
+            return $payload;
+        }
+
+        $utf16 = (string) mb_convert_encoding((string) ($payload['text'] ?? ''), 'UTF-16LE', 'UTF-8');
+
+        $payload['entities'] = array_values(array_filter($payload['entities'], static function (mixed $entity) use ($utf16, $collapse, $name): bool {
+            if (! is_array($entity) || ($entity['type'] ?? null) !== 'text_link') {
+                return true;
+            }
+
+            $part = (string) mb_convert_encoding(substr($utf16, (int) ($entity['offset'] ?? 0) * 2, (int) ($entity['length'] ?? 0) * 2), 'UTF-8', 'UTF-16LE');
+
+            return $collapse($part) !== $collapse($name);
+        }));
+
+        return $payload;
     }
 
     /** The length in UTF-16 units, as Telegram counts entity offsets. */

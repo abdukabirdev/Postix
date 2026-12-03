@@ -390,7 +390,12 @@ final class SenderBotDelivery
     private function send(BotApi $api, TelegramSenderBotPost $post, TelegramSenderBotGroup $group): array
     {
         /* Every link to our site says which post and which group it was opened from: the panel counts the visits. */
-        $tag = static fn (?array $value): ?array => SenderBotLinks::tag($value, $post->id, $group->id);
+        /* A channel request queued while the manager's name was a link: the name goes plain (the owner, 12-03). */
+        $tag = static fn (?array $value): ?array => SenderBotLinks::tag(
+            $post->isRelay() ? SenderBotRelay::unlinkName($value, $post->author_name) : $value,
+            $post->id,
+            $group->id,
+        );
         $button = $tag($this->watermark->markup($post));
         $marked = $tag($this->watermark->payload($post));
         $plain = is_array($post->payload) ? $tag($post->payload) : null;

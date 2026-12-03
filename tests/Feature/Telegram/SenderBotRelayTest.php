@@ -206,17 +206,14 @@ final class SenderBotRelayTest extends TestCase
         $sent = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', -1001)['params'];
         $this->assertStringStartsWith('EGS22142', $sent['text']);
         $this->assertStringContainsString('+998933891467', $sent['text']);
-        /* The manager's name itself is the link (the owner, 12-02): no "✍️ Telegram" line. */
+        /* The manager's name is plain text, no link on it (the owner, 12-03), and no "✍️ Telegram" line. */
         $this->assertStringContainsString("+998933891467\nMUSAYEV ISMOIL DILSHOD O'G'LI", $sent['text']);
         $this->assertStringNotContainsString('Telegram:', $sent['text']);
         $group = TelegramSenderBotGroup::query()->where('chat_id', -1001)->value('id');
         $tag = '&p=' . $post->id . '&g=' . $group;
-        $link = collect($sent['entities'])->firstWhere('type', 'text_link');
-        $this->assertSame('https://postixai.uz/t/ismoil_m?k=a' . $tag, $link['url'], 'the name opens our site, with the post and the group to count the visit');
-        $before = mb_substr($sent['text'], 0, mb_strpos($sent['text'], 'MUSAYEV'));
-        $this->assertSame(intdiv(strlen(mb_convert_encoding($before, 'UTF-16LE', 'UTF-8')), 2), $link['offset']);
-        $this->assertSame(mb_strlen("MUSAYEV ISMOIL DILSHOD O'G'LI"), $link['length']);
-        $this->assertStringNotContainsString('t.me', json_encode($sent['entities']), 'no t.me link anywhere in the text');
+        $nameAt = intdiv(strlen(mb_convert_encoding(mb_substr($sent['text'], 0, mb_strpos($sent['text'], 'MUSAYEV')), 'UTF-16LE', 'UTF-8')), 2);
+        $this->assertNull(collect($sent['entities'] ?? [])->first(fn (array $e) => $e['type'] === 'text_link' && $e['offset'] === $nameAt), 'no link on the name');
+        $this->assertStringNotContainsString('t.me', json_encode($sent['entities'] ?? []), 'no t.me link anywhere in the text');
         $this->assertSame('https://postixai.uz/t/ismoil_m?k=a' . $tag, $sent['reply_markup']['inline_keyboard'][0][0]['url'], 'the button opens our site');
         $this->assertSame('success', $sent['reply_markup']['inline_keyboard'][0][0]['style']);
 

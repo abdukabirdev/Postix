@@ -56,17 +56,20 @@ final class TelegramGoPageTest extends TestCase
         $this->assertNull(SenderBotLinks::tag(null, 1, 1));
     }
 
-    public function test_the_managers_name_is_the_link(): void
+    public function test_the_managers_name_is_no_link(): void
     {
         $payload = SenderBotRelay::withLink("EGS1\n📞💬 +998933891467\nMUSAYEV ISMOIL", 'MUSAYEV ISMOIL', 'ismoil_m');
 
+        /* The owner, 12-03: no link on the name. */
         $this->assertSame("EGS1\n📞💬 +998933891467\nMUSAYEV ISMOIL", $payload['text'], 'the text as it is');
-        $this->assertSame([[
-            'type' => 'text_link',
-            'offset' => intdiv(strlen(mb_convert_encoding("EGS1\n📞💬 +998933891467\n", 'UTF-16LE', 'UTF-8')), 2),
-            'length' => 14,
-            'url' => 'https://postixai.uz/t/ismoil_m?k=a',
-        ]], $payload['entities']);
+        $this->assertSame([], $payload['entities']);
+
+        /* One queued while the name was a link: taken off, the rest stays. */
+        $kept = ['kind' => 'text', 'text' => "EGS1\n📞💬 +998933891467\nMUSAYEV ISMOIL", 'entities' => [
+            ['type' => 'bold', 'offset' => 0, 'length' => 4],
+            ['type' => 'text_link', 'offset' => intdiv(strlen(mb_convert_encoding("EGS1\n📞💬 +998933891467\n", 'UTF-16LE', 'UTF-8')), 2), 'length' => 14, 'url' => 'https://t.me/ismoil_m'],
+        ]];
+        $this->assertSame([['type' => 'bold', 'offset' => 0, 'length' => 4]], SenderBotRelay::unlinkName($kept, 'MUSAYEV  ISMOIL')['entities']);
 
         $none = SenderBotRelay::withLink("EGS1\n📞💬 +998933891467", 'NOT IN TEXT', 'ismoil_m');
         $this->assertStringEndsWith("+998933891467\n✍️ Telegram: @ismoil_m", $none['text'], 'the name not in the text: the old line under the phone');
