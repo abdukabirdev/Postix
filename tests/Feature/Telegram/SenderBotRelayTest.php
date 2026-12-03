@@ -35,6 +35,9 @@ final class FakeRelayMessages
     /** @var list<array<string, mixed>> */
     public array $sent = [];
 
+    /** @var array<string, list<array<string, mixed>>> another channel's posts, by its peer (@name) */
+    public array $byPeer = [];
+
     /** Runs once, inside the next read: a post that comes while the channel is read. */
     public ?\Closure $during = null;
 
@@ -48,7 +51,9 @@ final class FakeRelayMessages
             $during();
         }
 
-        return ['messages' => array_values(array_filter($this->history, static fn (array $m) => $m['id'] > $min))];
+        $history = $this->byPeer[$params['peer'] ?? ''] ?? $this->history;
+
+        return ['messages' => array_values(array_filter($history, static fn (array $m) => $m['id'] > $min))];
     }
 
     public function sendMessage(array $params): array
@@ -256,6 +261,37 @@ final class SenderBotRelayTest extends TestCase
         $post->forceFill(['status' => TelegramSenderBotPost::STATUS_STOPPED])->save();
         $this->app->make(SenderBotDelivery::class)->dispatch(new BotApi(self::TOKEN), fn () => null);
         $this->assertSame([], collect($this->sent)->where('params.chat_id', -1001)->all());
+    }
+
+    public function test_a_test_channel_is_read_too_and_may_repeat_a_code(): void
+    {
+        $this->seen(10);
+        SenderBotRelay::save(true, null, 5, ['test_channel' => 'https://t.me/my_test_cargo']);
+        $this->assertSame('my_test_cargo', SenderBotRelay::options()['test_channel']);
+        $this->messages->byPeer['@my_test_cargo'] = [];
+
+        /* The first look only remembers where it is, as with the real one. */
+        $this->poll();
+        $this->assertSame(0, SenderBotRelay::cursor(test: true)['last_id']);
+        $this->assertSame(10, SenderBotRelay::cursor()['last_id'], 'the real channel keeps its own place');
+
+        foreach ([1, 2] as $id) {
+            array_unshift($this->messages->byPeer['@my_test_cargo'], [
+                '_' => 'message', 'id' => $id, 'peer_id' => -1009999, 'date' => now()->getTimestamp(),
+                'message' => $this->request('EGS1', '+998933891467', 'ALIYEV ALI'),
+            ]);
+        }
+
+        $this->poll();
+
+        /* The same code twice: a test may repeat. */
+        $this->assertSame(['EGS1', 'EGS1'], TelegramSenderBotPost::query()->orderBy('id')->pluck('relay_ref')->all());
+        $this->assertSame(2, SenderBotRelay::cursor(test: true)['last_id']);
+
+        /* Emptied in the panel: off, and the real channel is untouched. */
+        SenderBotRelay::save(true, null, 5, ['test_channel' => '']);
+        $this->assertSame('', SenderBotRelay::options()['test_channel']);
+        $this->assertSame('egsgrouplogisticsrequest', SenderBotRelay::options()['channel']);
     }
 
     public function test_the_rounds_and_the_managers_button_are_set_in_the_panel(): void

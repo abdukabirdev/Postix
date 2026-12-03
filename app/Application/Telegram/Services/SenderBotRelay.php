@@ -55,9 +55,18 @@ final class SenderBotRelay
 
     public const CURSOR_KEY = 'sender_bot.relay_cursor';
 
+    /** Where the test channel was read up to (see "test_channel"). */
+    public const TEST_CURSOR_KEY = 'sender_bot.relay_test_cursor';
+
     public const DEFAULTS = [
         'enabled' => true,
         'channel' => 'egsgrouplogisticsrequest',
+        /*
+         * A second channel read the same way, for the owner's own test
+         * requests imitating the real one (12-03); '' = none. Its requests
+         * go like any other, only a code seen before is posted again.
+         */
+        'test_channel' => '',
         'times' => 5,
         'interval' => 60,
         /* "4 times in the next 4 hours": the manager's button under a request. */
@@ -102,7 +111,7 @@ final class SenderBotRelay
     ) {}
 
     /**
-     * @return array{enabled: bool, channel: string, times: int, interval: int, quick_times: int, quick_interval: int, notify_authors: bool}
+     * @return array{enabled: bool, channel: string, test_channel: string, times: int, interval: int, quick_times: int, quick_interval: int, notify_authors: bool}
      */
     public static function options(): array
     {
@@ -115,6 +124,7 @@ final class SenderBotRelay
         return [
             'enabled' => filter_var($saved['enabled'] ?? self::DEFAULTS['enabled'], FILTER_VALIDATE_BOOLEAN),
             'channel' => $channel !== '' ? $channel : self::DEFAULTS['channel'],
+            'test_channel' => self::channelName((string) ($saved['test_channel'] ?? '')),
             'times' => $number('times', self::MAX_TIMES),
             'interval' => $number('interval', self::MAX_INTERVAL),
             'quick_times' => $number('quick_times', self::MAX_TIMES),
@@ -126,12 +136,13 @@ final class SenderBotRelay
     /**
      * The panel's card. What $more does not give keeps its saved value.
      *
-     * @param array{interval?: int|null, quick_times?: int|null, quick_interval?: int|null, notify_authors?: bool|null} $more
+     * @param array{interval?: int|null, quick_times?: int|null, quick_interval?: int|null, notify_authors?: bool|null, test_channel?: string|null} $more
      */
     public static function save(bool $enabled, ?string $channel, int $times, array $more = []): void
     {
         $current = self::options();
         $before = $current['channel'];
+        $testBefore = $current['test_channel'];
         $channel = self::channelName((string) $channel);
         $more = array_filter($more, static fn ($v) => $v !== null);
 
@@ -143,11 +154,16 @@ final class SenderBotRelay
             'quick_times' => max(1, min(self::MAX_TIMES, (int) ($more['quick_times'] ?? $current['quick_times']))),
             'quick_interval' => max(1, min(self::MAX_INTERVAL, (int) ($more['quick_interval'] ?? $current['quick_interval']))),
             'notify_authors' => (bool) ($more['notify_authors'] ?? $current['notify_authors']),
+            'test_channel' => self::channelName((string) ($more['test_channel'] ?? $current['test_channel'])),
         ]);
 
         /* Another channel: read from its newest request on, not from the old one's number. */
         if (self::options()['channel'] !== $before) {
             TelegramSetting::set(self::CURSOR_KEY, null);
+        }
+
+        if (self::options()['test_channel'] !== $testBefore) {
+            TelegramSetting::set(self::TEST_CURSOR_KEY, null);
         }
     }
 
@@ -166,9 +182,9 @@ final class SenderBotRelay
     /**
      * @return array{last_id: int|null, chat_id: int|null, channel: string|null, checked_at: string|null, error: string|null}
      */
-    public static function cursor(): array
+    public static function cursor(bool $test = false): array
     {
-        $saved = TelegramSetting::get(self::CURSOR_KEY);
+        $saved = TelegramSetting::get($test ? self::TEST_CURSOR_KEY : self::CURSOR_KEY);
         $saved = is_array($saved) ? $saved : [];
 
         return [
@@ -204,11 +220,12 @@ final class SenderBotRelay
         try {
             do {
                 self::$again = false;
-                $this->read($telegram, $options);
+                $this->readSafely($telegram, $options, false);
+
+                if ($options['test_channel'] !== '' && $options['test_channel'] !== $options['channel']) {
+                    $this->readSafely($telegram, $options, true);
+                }
             } while (self::$again);
-        } catch (Throwable $e) {
-            Log::warning('Sender bot relay: the channel was not read', ['channel' => $options['channel'], 'error' => $e->getMessage()]);
-            $this->remember(['error' => mb_substr($e->getMessage(), 0, 255)]);
         } finally {
             self::$running = false;
             self::$again = false;
@@ -264,15 +281,33 @@ final class SenderBotRelay
     }
 
     /**
+     * One channel read; its failure is kept on its own cursor and the other
+     * channel is still read.
+     *
      * @param array<string, mixed> $options
      */
-    private function read(SimpleEventHandler $telegram, array $options): void
+    private function readSafely(SimpleEventHandler $telegram, array $options, bool $test): void
     {
-        $peer = '@' . $options['channel'];
-        $cursor = self::cursor();
+        try {
+            $this->read($telegram, $options, $test);
+        } catch (Throwable $e) {
+            $channel = $test ? $options['test_channel'] : $options['channel'];
+            Log::warning('Sender bot relay: the channel was not read', ['channel' => $channel, 'error' => $e->getMessage()]);
+            $this->remember(['error' => mb_substr($e->getMessage(), 0, 255)], $test);
+        }
+    }
 
-        if ($cursor['channel'] !== $options['channel']) {
-            $cursor = ['last_id' => null, 'chat_id' => null, 'channel' => $options['channel'], 'checked_at' => null, 'error' => null];
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function read(SimpleEventHandler $telegram, array $options, bool $test = false): void
+    {
+        $channel = $test ? $options['test_channel'] : $options['channel'];
+        $peer = '@' . $channel;
+        $cursor = self::cursor($test);
+
+        if ($cursor['channel'] !== $channel) {
+            $cursor = ['last_id' => null, 'chat_id' => null, 'channel' => $channel, 'checked_at' => null, 'error' => null];
         }
 
         $page = (array) $telegram->messages->getHistory([
@@ -296,7 +331,7 @@ final class SenderBotRelay
         /* The first look: only where the channel is now, nothing old is posted. */
         if ($cursor['last_id'] === null) {
             $last = $messages === [] ? 0 : (int) end($messages)['id'];
-            $this->remember(['last_id' => $last, 'chat_id' => $cursor['chat_id'], 'channel' => $options['channel'], 'error' => null]);
+            $this->remember(['last_id' => $last, 'chat_id' => $cursor['chat_id'], 'channel' => $channel, 'error' => null], $test);
 
             return;
         }
@@ -310,21 +345,21 @@ final class SenderBotRelay
                 continue;
             }
 
-            $this->take($telegram, $message, (int) ($cursor['chat_id'] ?? 0), $options);
+            $this->take($telegram, $message, (int) ($cursor['chat_id'] ?? 0), $options, $test);
             $last = $id;
 
             /* Saved after each one: a restart halfway never posts a request twice. */
-            $this->remember(['last_id' => $last, 'chat_id' => $cursor['chat_id'], 'channel' => $options['channel'], 'error' => null]);
+            $this->remember(['last_id' => $last, 'chat_id' => $cursor['chat_id'], 'channel' => $channel, 'error' => null], $test);
         }
 
-        $this->remember(['last_id' => $last, 'chat_id' => $cursor['chat_id'], 'channel' => $options['channel'], 'error' => null]);
+        $this->remember(['last_id' => $last, 'chat_id' => $cursor['chat_id'], 'channel' => $channel, 'error' => null], $test);
     }
 
     /**
      * @param array<string, mixed> $message
      * @param array<string, mixed> $options
      */
-    private function take(SimpleEventHandler $telegram, array $message, int $chatId, array $options): void
+    private function take(SimpleEventHandler $telegram, array $message, int $chatId, array $options, bool $test = false): void
     {
         if (($message['_'] ?? 'message') !== 'message') {
             return;
@@ -345,7 +380,8 @@ final class SenderBotRelay
 
         $ref = $request['ref'] ?? ('msg' . $message['id']);
 
-        if (TelegramSenderBotPost::query()->where('relay_ref', $ref)->where('created_at', '>=', now()->subHours(self::REPEAT_HOURS))->exists()) {
+        /* A test request may use a code again: the owner repeats the same test. */
+        if (! $test && TelegramSenderBotPost::query()->where('relay_ref', $ref)->where('created_at', '>=', now()->subHours(self::REPEAT_HOURS))->exists()) {
             return;
         }
 
@@ -698,12 +734,13 @@ final class SenderBotRelay
     }
 
     /** @param array<string, mixed> $values */
-    private function remember(array $values): void
+    private function remember(array $values, bool $test = false): void
     {
-        $saved = TelegramSetting::get(self::CURSOR_KEY);
+        $key = $test ? self::TEST_CURSOR_KEY : self::CURSOR_KEY;
+        $saved = TelegramSetting::get($key);
         $saved = is_array($saved) ? $saved : [];
 
-        TelegramSetting::set(self::CURSOR_KEY, [...$saved, ...$values, 'checked_at' => now()->toIso8601String()]);
+        TelegramSetting::set($key, [...$saved, ...$values, 'checked_at' => now()->toIso8601String()]);
     }
 
     /** The channel's Bot API id from a message's peer (an id already, or peerChannel). */

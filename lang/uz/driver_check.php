@@ -2494,6 +2494,8 @@ return [
             'from_channel' => 'kanaldan',
             'no_link' => 'havolasiz',
             'bad_channel' => "Kanalga o'xshamaydi: username yoki t.me/... havolasi kerak.",
+            'test_channel' => 'Test kanal',
+            'test_channel_hint' => "Sinov uchun kanalingiz: u yerga EGS kanalidagidek so'rov yozing (kod, yo'nalish, 📞 telefon, menejer ismi) - bot ularni guruhlarga xuddi shunday yuboradi. Bir xil kod takrorlanishi mumkin. Ochiq kanal, Shohruh akkaunti obuna. Bo'sh - o'chiq.",
         ],
         'options' => [
             'title' => 'Haydovchilar',

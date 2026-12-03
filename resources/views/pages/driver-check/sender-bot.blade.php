@@ -1494,6 +1494,10 @@
                                 <x-driver-check.input autocomplete="off" spellcheck="false" maxlength="255" x-model="form.relay_channel" placeholder="egsgrouplogisticsrequest" />
                             </x-driver-check.field>
 
+                            <x-driver-check.field :label="__('driver_check.sender_bot.relay.test_channel')" :hint="__('driver_check.sender_bot.relay.test_channel_hint')">
+                                <x-driver-check.input autocomplete="off" spellcheck="false" maxlength="255" x-model="form.relay_test_channel" placeholder="https://t.me/..." />
+                            </x-driver-check.field>
+
                             <x-driver-check.field :label="__('driver_check.sender_bot.relay.times')" :hint="__('driver_check.sender_bot.relay.times_hint')">
                                 <x-driver-check.input type="number" min="1" max="20" x-model="form.relay_times" />
                             </x-driver-check.field>

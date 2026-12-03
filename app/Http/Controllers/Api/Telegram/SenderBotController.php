@@ -110,6 +110,7 @@ final class SenderBotController extends Controller
             'relay' => [
                 ...SenderBotRelay::options(),
                 'cursor' => SenderBotRelay::cursor(),
+                'test_cursor' => SenderBotRelay::cursor(test: true),
                 'today' => TelegramSenderBotPost::query()->whereNotNull('relay_ref')->where('created_at', '>=', SenderBotStats::today())->count(),
                 'without_link_today' => TelegramSenderBotPost::query()->whereNotNull('relay_ref')->whereNull('author_url')->where('created_at', '>=', SenderBotStats::today())->count(),
             ],
@@ -339,6 +340,7 @@ final class SenderBotController extends Controller
         $data = $request->validate([
             'enabled' => ['required', 'boolean'],
             'channel' => ['nullable', 'string', 'max:255'],
+            'test_channel' => ['nullable', 'string', 'max:255'],
             'times' => ['required', 'integer', 'min:1', 'max:' . SenderBotRelay::MAX_TIMES],
             'interval' => ['nullable', 'integer', 'min:1', 'max:' . SenderBotRelay::MAX_INTERVAL],
             'quick_times' => ['nullable', 'integer', 'min:1', 'max:' . SenderBotRelay::MAX_TIMES],
@@ -346,8 +348,10 @@ final class SenderBotController extends Controller
             'notify_authors' => ['nullable', 'boolean'],
         ]);
 
-        if (($data['channel'] ?? '') !== '' && SenderBotRelay::channelName((string) $data['channel']) === '') {
-            return response()->json(['message' => __('driver_check.sender_bot.relay.bad_channel')], 422);
+        foreach (['channel', 'test_channel'] as $field) {
+            if (($data[$field] ?? '') !== '' && SenderBotRelay::channelName((string) $data[$field]) === '') {
+                return response()->json(['message' => __('driver_check.sender_bot.relay.bad_channel')], 422);
+            }
         }
 
         SenderBotRelay::save((bool) $data['enabled'], $data['channel'] ?? null, (int) $data['times'], [
@@ -355,6 +359,8 @@ final class SenderBotController extends Controller
             'quick_times' => isset($data['quick_times']) ? (int) $data['quick_times'] : null,
             'quick_interval' => isset($data['quick_interval']) ? (int) $data['quick_interval'] : null,
             'notify_authors' => isset($data['notify_authors']) ? (bool) $data['notify_authors'] : null,
+            /* Not sent: kept; sent empty: no test channel. */
+            'test_channel' => $request->has('test_channel') ? (string) ($data['test_channel'] ?? '') : null,
         ]);
 
         return response()->json(['message' => __('driver_check.sender_bot.messages.saved')]);

@@ -2486,6 +2486,8 @@ return [
             'from_channel' => 'from the channel',
             'no_link' => 'no link',
             'bad_channel' => 'This does not look like a channel: a username or a t.me/... link is needed.',
+            'test_channel' => 'Test channel',
+            'test_channel_hint' => 'Your channel for tests: post requests there as in the EGS channel (code, route, 📞 phone, manager name) and the bot sends them to the groups the same way. A code may repeat. Public channel, Shohruh\'s account subscribed. Empty: off.',
         ],
         'options' => [
             'title' => 'Drivers',

@@ -97,6 +97,9 @@ final class TelegramDriverCheckHandler extends SimpleEventHandler
     /** The sender bot's cargo channel, as the relay found it; re-read every RELAY_CHAT_REFRESH seconds. */
     private ?int $relayChatId = null;
 
+    /** The owner's test channel read the same way (SenderBotRelay test_channel). */
+    private ?int $relayTestChatId = null;
+
     private float $relayChatAt = 0.0;
 
     private const RELAY_CHAT_REFRESH = 60.0;
@@ -704,10 +707,11 @@ final class TelegramDriverCheckHandler extends SimpleEventHandler
 
         if (microtime(true) - $this->relayChatAt > self::RELAY_CHAT_REFRESH) {
             $this->relayChatId = SenderBotRelay::cursor()['chat_id'];
+            $this->relayTestChatId = SenderBotRelay::cursor(test: true)['chat_id'];
             $this->relayChatAt = microtime(true);
         }
 
-        if ($this->relayChatId === null || (int) $message->chatId !== $this->relayChatId) {
+        if (! in_array((int) $message->chatId, array_filter([$this->relayChatId, $this->relayTestChatId]), true)) {
             return;
         }
 

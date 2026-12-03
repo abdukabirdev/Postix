@@ -95,7 +95,7 @@ export function senderBotPage(config) {
             chat_id: '', listener_key: '', via_bot: true, new_posts: true,
             max_times: 5, min_interval: 1, max_interval: 1440, max_active: 3, per_day: 100, quiet_from: '', quiet_to: '',
             driver_contacts: true, contact_button: false, watermark: true, channel_url: '', channel_text: '',
-            relay_enabled: true, relay_channel: '', relay_times: 5, relay_interval: 60, relay_quick_times: 4, relay_quick_interval: 60, relay_notify_authors: true,
+            relay_enabled: true, relay_channel: '', relay_test_channel: '', relay_times: 5, relay_interval: 60, relay_quick_times: 4, relay_quick_interval: 60, relay_notify_authors: true,
         },
         formFilled: false,
 
@@ -263,6 +263,7 @@ export function senderBotPage(config) {
                 channel_text: o.channel_text ?? '',
                 relay_enabled: r.enabled ?? true,
                 relay_channel: r.channel ?? '',
+                relay_test_channel: r.test_channel ?? '',
                 relay_times: r.times ?? 5,
                 relay_interval: r.interval ?? 60,
                 relay_quick_times: r.quick_times ?? 4,
@@ -791,6 +792,8 @@ export function senderBotPage(config) {
             this.act(this.endpoints.relay, 'PATCH', {
                 enabled: !!this.form.relay_enabled,
                 channel: String(this.form.relay_channel || '').trim() || null,
+                /* Empty: no test channel ('' clears it, unlike null). */
+                test_channel: String(this.form.relay_test_channel || '').trim(),
                 times: Math.max(1, Math.min(20, Number(this.form.relay_times) || 1)),
                 interval: Math.max(1, Math.min(1440, Number(this.form.relay_interval) || 60)),
                 quick_times: Math.max(1, Math.min(20, Number(this.form.relay_quick_times) || 4)),
