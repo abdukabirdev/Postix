@@ -80,12 +80,15 @@
         .line { margin: 16px 0 22px; color: var(--muted); font-size: 14px; }
         .line span { display: block; font-size: 13px; opacity: .85; }
         .go {
+            position: relative; overflow: hidden;
             display: flex; align-items: center; justify-content: center; gap: 12px; padding: 15px 18px; border-radius: 16px;
             background: linear-gradient(180deg, #37b5f2, var(--tg-dark)); color: #fff; text-decoration: none; text-align: left;
             box-shadow: 0 10px 24px -8px rgba(22, 136, 207, .65); transition: transform .15s ease, box-shadow .15s ease;
         }
         .go:hover { transform: translateY(-1px); box-shadow: 0 14px 28px -8px rgba(22, 136, 207, .7); }
         .go:active { transform: translateY(1px); }
+        .go .bar { position: absolute; left: 0; bottom: 0; height: 4px; width: 100%; background: rgba(255, 255, 255, .55); transform-origin: left; transform: scaleX(0); }
+        .go.auto .bar { animation: fill var(--auto) linear forwards; }
         .go svg { flex: none; width: 26px; height: 26px; fill: #fff; }
         .go b { display: block; font-size: 17px; line-height: 1.2; }
         .go small { display: block; font-size: 13px; font-weight: 500; opacity: .85; }
@@ -99,6 +102,9 @@
             transition: opacity .2s ease, transform .2s ease;
         }
         .toast.on { opacity: 1; transform: translate(-50%, 0); }
+        .soon { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+        .soon span { display: block; font-size: 12px; opacity: .85; }
+        @keyframes fill { to { transform: scaleX(1); } }
         @keyframes rise { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }
         @media (prefers-reduced-motion: reduce) { .card { animation: none; } .go { transition: none; } }
     </style>
@@ -135,10 +141,13 @@
 
             <p class="line">{{ $texts[4] }}<span>{{ $texts[5] }}</span></p>
 
-            <a class="go" href="{{ $go }}" rel="nofollow noopener">
+            <a class="go" id="go" href="{{ $go }}" rel="nofollow noopener" style="--auto: {{ $seconds }}s">
+                <i class="bar" aria-hidden="true"></i>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.9 4.6 18.8 19.3c-.2 1-.9 1.3-1.7.8l-4.7-3.5-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.8 8.8-7.9c.4-.3-.1-.5-.6-.2L6.8 13.2 2.2 11.8c-1-.3-1-1 .2-1.5l17.9-6.9c.8-.3 1.6.2 1.6 1.2Z"/></svg>
                 <span><b>{{ $texts[2] }}</b><small>{{ $texts[3] }}</small></span>
             </a>
+
+            <p class="soon" id="soon" hidden><b id="left">{{ $seconds }}</b> soniyadan keyin o'zi ochiladi<span>Откроется само через <b id="left-ru">{{ $seconds }}</b> сек</span></p>
 
             <p class="safe">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.6-4.6 1.4 1.4-6 6Z"/></svg>
@@ -152,6 +161,36 @@
     <div class="toast" id="toast" role="status">{{ '@' . $name }} · nusxa olindi</div>
 
     <script>
+        /*
+         * Telegram opens by itself after a moment (the owner, 12-03), counted
+         * as "auto". A press before that is a press; back on this page from
+         * Telegram it does not go again.
+         */
+        (function () {
+            var go = document.getElementById('go');
+            var seconds = {{ (int) $seconds }};
+            var timers = [];
+            var stop = function () { timers.forEach(clearTimeout); timers = []; go.classList.remove('auto'); document.getElementById('soon').hidden = true; };
+
+            go.addEventListener('click', stop);
+            window.addEventListener('pageshow', function (e) { if (e.persisted) stop(); });
+
+            document.getElementById('soon').hidden = false;
+            go.classList.add('auto');
+
+            for (var i = 1; i < seconds; i++) {
+                timers.push(setTimeout(function (left) {
+                    document.getElementById('left').textContent = left;
+                    document.getElementById('left-ru').textContent = left;
+                }, i * 1000, seconds - i));
+            }
+
+            timers.push(setTimeout(function () {
+                stop();
+                window.location.replace(@js($auto));
+            }, seconds * 1000));
+        })();
+
         document.getElementById('copy').addEventListener('click', function () {
             var done = function () {
                 var toast = document.getElementById('toast');

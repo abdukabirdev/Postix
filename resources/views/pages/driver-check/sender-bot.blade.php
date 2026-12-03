@@ -821,18 +821,18 @@
                 <template x-if="rowsLoaded && extra.totals">
                     <div class="flex flex-col gap-5">
                         <div class="dc-stats">
-                            <template x-for="key in ['opens', 'goes', 'people', 'posts']" :key="key">
+                            <template x-for="key in ['opens', 'goes', 'autos', 'people', 'posts']" :key="key">
                                 <div class="dc-stat">
                                     <p class="dc-stat__label" x-text="t.links.tiles[key]"></p>
                                     <p class="dc-stat__value" x-text="number(extra.totals[key] ?? 0)"></p>
-                                    <p x-show="key === 'goes'" class="mt-0.5 text-[11.5px] text-gray-500" x-text="linkShare(extra.totals)"></p>
+                                    <p x-show="key === 'autos'" class="mt-0.5 text-[11.5px] text-gray-500" x-text="t.links.share_total.replace(':p', linkShare(extra.totals))"></p>
                                 </div>
                             </template>
                         </div>
 
-                        <p x-show="extra.totals.opens === 0 && extra.totals.goes === 0" class="dc-none">{{ __('driver_check.sender_bot.links.empty') }}</p>
+                        <p x-show="extra.totals.opens === 0 && extra.totals.goes === 0 && !extra.totals.autos" class="dc-none">{{ __('driver_check.sender_bot.links.empty') }}</p>
 
-                        <div x-show="extra.totals.opens > 0 || extra.totals.goes > 0" class="flex flex-col gap-5">
+                        <div x-show="extra.totals.opens > 0 || extra.totals.goes > 0 || extra.totals.autos > 0" class="flex flex-col gap-5">
                             <div class="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
                                 {{-- A line a day --}}
                                 <x-driver-check.block :title="__('driver_check.sender_bot.links.days')">
@@ -842,12 +842,13 @@
                                                 <th>{{ __('driver_check.sender_bot.links.cols.day') }}</th>
                                                 <th>{{ __('driver_check.sender_bot.links.cols.opens') }}</th>
                                                 <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.goes') }}</th>
+                                                <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.autos') }}</th>
                                                 <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.people') }}</th>
                                             </tr>
                                         </thead>
                                         <tbody>
                                             <template x-for="day in extra.days" :key="day.day">
-                                                <tr :data-off="(day.opens === 0 && day.goes === 0) || null">
+                                                <tr :data-off="(day.opens === 0 && day.goes === 0 && !day.autos) || null">
                                                     <td class="whitespace-nowrap tabular-nums text-gray-700 dark:text-gray-200" x-text="dayLabel(day.day)"></td>
                                                     <td class="min-w-[120px]">
                                                         <div class="flex items-center gap-2">
@@ -858,6 +859,7 @@
                                                         </div>
                                                     </td>
                                                     <td class="dc-num" x-text="day.goes ? number(day.goes) : '—'"></td>
+                                                    <td class="dc-num" x-text="day.autos ? number(day.autos) : '—'"></td>
                                                     <td class="dc-num" x-text="day.people ? number(day.people) : '—'"></td>
                                                 </tr>
                                             </template>
@@ -873,6 +875,7 @@
                                                 <th>{{ __('driver_check.sender_bot.links.cols.link') }}</th>
                                                 <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.opens') }}</th>
                                                 <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.goes') }}</th>
+                                                <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.autos') }}</th>
                                                 <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.people') }}</th>
                                                 <th>{{ __('driver_check.sender_bot.links.cols.last') }}</th>
                                             </tr>
@@ -886,6 +889,7 @@
                                                     </td>
                                                     <td class="dc-num" x-text="number(link.opens)"></td>
                                                     <td class="dc-num"><span x-text="number(link.goes)"></span> <span class="text-[11px] text-gray-400" x-text="linkShare(link)"></span></td>
+                                                    <td class="dc-num" x-text="number(link.autos ?? 0)"></td>
                                                     <td class="dc-num" x-text="number(link.people)"></td>
                                                     <td class="whitespace-nowrap tabular-nums text-gray-600 dark:text-gray-300" x-text="link.last_at ? time(link.last_at) : '—'"></td>
                                                 </tr>
@@ -906,6 +910,7 @@
                                                     <th>{{ __('driver_check.sender_bot.links.cols.post') }}</th>
                                                     <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.opens') }}</th>
                                                     <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.goes') }}</th>
+                                                    <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.autos') }}</th>
                                                     <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.people') }}</th>
                                                 </tr>
                                             </thead>
@@ -918,6 +923,7 @@
                                                         </td>
                                                         <td class="dc-num" x-text="number(row.opens)"></td>
                                                         <td class="dc-num" x-text="number(row.goes)"></td>
+                                                        <td class="dc-num" x-text="number(row.autos ?? 0)"></td>
                                                         <td class="dc-num" x-text="number(row.people)"></td>
                                                     </tr>
                                                 </template>
@@ -936,6 +942,7 @@
                                                     <th>{{ __('driver_check.sender_bot.links.cols.group') }}</th>
                                                     <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.opens') }}</th>
                                                     <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.goes') }}</th>
+                                                    <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.autos') }}</th>
                                                     <th class="dc-num">{{ __('driver_check.sender_bot.links.cols.people') }}</th>
                                                 </tr>
                                             </thead>
@@ -945,6 +952,7 @@
                                                         <td><span class="block max-w-[240px] truncate" x-text="row.group.title"></span></td>
                                                         <td class="dc-num" x-text="number(row.opens)"></td>
                                                         <td class="dc-num" x-text="number(row.goes)"></td>
+                                                        <td class="dc-num" x-text="number(row.autos ?? 0)"></td>
                                                         <td class="dc-num" x-text="number(row.people)"></td>
                                                     </tr>
                                                 </template>
@@ -975,7 +983,7 @@
                                                     <span class="block max-w-[180px] truncate text-gray-900 dark:text-gray-100" x-text="'@' + click.name"></span>
                                                     <span class="dc-sub2" x-text="linkKind(click.kind)"></span>
                                                 </td>
-                                                <td><span class="dc-tag" :data-tone="click.step === 'go' ? 'ok' : undefined" x-text="t.links.steps[click.step] ?? click.step"></span></td>
+                                                <td><span class="dc-tag" :data-tone="click.step === 'go' || click.step === 'auto' ? 'ok' : undefined" x-text="t.links.steps[click.step] ?? click.step"></span></td>
                                                 <td class="!whitespace-normal">
                                                     <span x-show="click.post" class="block max-w-[260px] truncate" x-text="click.post ? '#' + click.post.id + (click.post.ref ? ' · ' + click.post.ref : '') + (click.post.author ? ' · ' + click.post.author : '') : ''"></span>
                                                     <span x-show="!click.post" class="text-gray-400">—</span>

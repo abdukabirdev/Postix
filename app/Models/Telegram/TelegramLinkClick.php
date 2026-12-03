@@ -9,13 +9,17 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
  * One visit of our page /t/{name} (a link of the sender bot's posts), or
- * one press of its button on to Telegram. See SenderBotLinkClicks.
+ * one press of its button on to Telegram, or its going on by itself after
+ * a moment (auto). See SenderBotLinkClicks.
  */
 class TelegramLinkClick extends Model
 {
     public const STEP_OPEN = 'open';
 
     public const STEP_GO = 'go';
+
+    /** The page sent them on to Telegram by itself, no press (the owner, 12-03). */
+    public const STEP_AUTO = 'auto';
 
     public const UPDATED_AT = null;
 

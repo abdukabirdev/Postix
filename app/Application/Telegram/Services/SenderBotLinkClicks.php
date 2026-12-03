@@ -15,7 +15,8 @@ use Throwable;
 
 /**
  * Who followed the links of the sender bot's posts (the owner, 12-02):
- * every visit of /t/{name} and every press of its button on to Telegram,
+ * every visit of /t/{name}, every press of its button on to Telegram and
+ * every time the page went on to Telegram by itself (auto, 12-03),
  * with the post and the group the link was in. "People" are told apart by
  * a hash of the address and the browser - no address is kept.
  *
@@ -99,6 +100,7 @@ final class SenderBotLinkClicks
 
         $sums = 'SUM(CASE WHEN step = \'open\' THEN 1 ELSE 0 END) as opens, '
             . 'SUM(CASE WHEN step = \'go\' THEN 1 ELSE 0 END) as goes, '
+            . 'SUM(CASE WHEN step = \'auto\' THEN 1 ELSE 0 END) as autos, '
             . 'COUNT(DISTINCT visitor) as people, MAX(created_at) as last_at';
 
         $totals = $base()->selectRaw($sums . ', COUNT(DISTINCT post_id) as posts')->first();
@@ -169,7 +171,7 @@ final class SenderBotLinkClicks
     /**
      * A line a day, the newest first.
      *
-     * @return list<array{day: string, opens: int, goes: int, people: int}>
+     * @return list<array{day: string, opens: int, goes: int, autos: int, people: int}>
      */
     private function days(int $days): array
     {
@@ -178,7 +180,7 @@ final class SenderBotLinkClicks
         $rows = TelegramLinkClick::query()
             ->where('is_bot', false)
             ->where('created_at', '>=', $from)
-            ->selectRaw('DATE(created_at) as day, SUM(CASE WHEN step = \'open\' THEN 1 ELSE 0 END) as opens, SUM(CASE WHEN step = \'go\' THEN 1 ELSE 0 END) as goes, COUNT(DISTINCT visitor) as people')
+            ->selectRaw('DATE(created_at) as day, SUM(CASE WHEN step = \'open\' THEN 1 ELSE 0 END) as opens, SUM(CASE WHEN step = \'go\' THEN 1 ELSE 0 END) as goes, SUM(CASE WHEN step = \'auto\' THEN 1 ELSE 0 END) as autos, COUNT(DISTINCT visitor) as people')
             ->groupBy('day')
             ->get()
             ->keyBy(fn ($row) => (string) $row->day);
@@ -188,18 +190,19 @@ final class SenderBotLinkClicks
         for ($i = 0; $i < $days; $i++) {
             $day = SenderBotStats::today()->subDays($i)->toDateString();
             $row = $rows[$day] ?? null;
-            $out[] = ['day' => $day, 'opens' => (int) ($row->opens ?? 0), 'goes' => (int) ($row->goes ?? 0), 'people' => (int) ($row->people ?? 0)];
+            $out[] = ['day' => $day, 'opens' => (int) ($row->opens ?? 0), 'goes' => (int) ($row->goes ?? 0), 'autos' => (int) ($row->autos ?? 0), 'people' => (int) ($row->people ?? 0)];
         }
 
         return $out;
     }
 
-    /** @return array{opens: int, goes: int, people: int, last_at: string|null} */
+    /** @return array{opens: int, goes: int, autos: int, people: int, last_at: string|null} */
     private static function numbers(mixed $row): array
     {
         return [
             'opens' => (int) ($row->opens ?? 0),
             'goes' => (int) ($row->goes ?? 0),
+            'autos' => (int) ($row->autos ?? 0),
             'people' => (int) ($row->people ?? 0),
             'last_at' => $row?->last_at ? Carbon::parse($row->last_at)->toIso8601String() : null,
         ];

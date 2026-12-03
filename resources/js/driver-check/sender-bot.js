@@ -524,9 +524,9 @@ export function senderBotPage(config) {
             return t.links.kinds[kind] ?? kind;
         },
 
-        /* Of those who opened, the share that went on to Telegram: "30%". */
+        /* Of those who opened, the share that went on to Telegram, by the button or by itself: "30%". */
         linkShare(row) {
-            return row.opens > 0 ? `${Math.round((row.goes / row.opens) * 100)}%` : '—';
+            return row.opens > 0 ? `${Math.round((((row.goes ?? 0) + (row.autos ?? 0)) / row.opens) * 100)}%` : '—';
         },
 
         /* The history filter chips. */

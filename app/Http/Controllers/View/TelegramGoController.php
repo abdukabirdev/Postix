@@ -15,13 +15,18 @@ use Illuminate\Http\Response;
 /**
  * GET /t/{name}: the page the sender bot's links open - who it is (a
  * channel, the post's author, our bot) and a button that opens Telegram.
- * GET /t/{name}/go: that button - counted, then on to t.me.
+ * GET /t/{name}/go: that button - counted, then on to t.me. The page goes
+ * there by itself after AUTO_SECONDS (the owner, 12-03), with &auto=1:
+ * counted apart, as "went on by itself".
  * Public, no login. Only t.me/<name> is ever opened from it. Both visits
  * are counted (SenderBotLinkClicks) with the post and the group the link
  * was in (&p=&g=).
  */
 final class TelegramGoController extends Controller
 {
+    /** The page opens Telegram by itself after this, seconds. */
+    public const AUTO_SECONDS = 2;
+
     public function __construct(private readonly SenderBotLinkClicks $clicks) {}
 
     public function __invoke(Request $request, string $name): Response
@@ -30,6 +35,7 @@ final class TelegramGoController extends Controller
 
         $this->clicks->record($request, TelegramLinkClick::STEP_OPEN, $name, $kind, $start);
 
+        $go = route('telegram.go.on', ['name' => $name], false) . '?';
         $query = array_filter([
             'k' => $kind,
             'p' => $request->query('p'),
@@ -45,7 +51,9 @@ final class TelegramGoController extends Controller
                 'name' => $name,
                 'kind' => $kind,
                 'url' => SenderBotLinks::telegram($name, $start),
-                'go' => route('telegram.go.on', ['name' => $name], false) . '?' . http_build_query($query),
+                'go' => $go . http_build_query($query),
+                'auto' => $go . http_build_query([...$query, 'auto' => '1']),
+                'seconds' => self::AUTO_SECONDS,
             ])
             ->header('X-Robots-Tag', 'noindex');
     }
@@ -54,7 +62,8 @@ final class TelegramGoController extends Controller
     {
         [$kind, $start] = self::query($request);
 
-        $this->clicks->record($request, TelegramLinkClick::STEP_GO, $name, $kind, $start);
+        $step = $request->query('auto') === '1' ? TelegramLinkClick::STEP_AUTO : TelegramLinkClick::STEP_GO;
+        $this->clicks->record($request, $step, $name, $kind, $start);
 
         return redirect()->away(SenderBotLinks::telegram($name, $start))->header('X-Robots-Tag', 'noindex');
     }

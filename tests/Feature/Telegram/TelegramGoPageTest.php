@@ -84,8 +84,27 @@ final class TelegramGoPageTest extends TestCase
             ->assertSee('href="/t/egs_channel/go?k=c"', false);
 
         $this->get('/t/egs_channel/go?k=c')->assertRedirect('https://t.me/egs_channel');
+        $this->get('/t/egs_channel/go?k=c&auto=1')->assertRedirect('https://t.me/egs_channel');
         $this->get('/t/our_bot/go?k=p&start=p12')->assertRedirect('https://t.me/our_bot?start=p12');
         $this->get('/t/our_bot/go?k=b&start=')->assertRedirect('https://t.me/our_bot?start');
+    }
+
+    public function test_the_page_goes_on_by_itself_and_that_is_counted_apart(): void
+    {
+        $this->withHeader('User-Agent', self::PHONE)->get('/t/ali_uz?k=a&p=5&g=7')
+            ->assertOk()
+            ->assertSee(trim(json_encode('/t/ali_uz/go?k=a&p=5&g=7&auto=1', JSON_HEX_AMP), '"'), false)
+            ->assertSee('Откроется само через');
+
+        $this->withHeader('User-Agent', self::PHONE)->get('/t/ali_uz/go?k=a&auto=1')->assertRedirect('https://t.me/ali_uz');
+        $this->withHeader('User-Agent', self::PHONE)->get('/t/ali_uz/go?k=a')->assertRedirect('https://t.me/ali_uz');
+
+        $this->assertSame(['open', 'auto', 'go'], TelegramLinkClick::query()->orderBy('id')->pluck('step')->all());
+
+        $this->signIn();
+        $json = $this->getJson(route('api.telegram.sender-bot.links', ['period' => '7d']))->assertOk()->json();
+        $this->assertSame(['opens' => 1, 'goes' => 1, 'autos' => 1], array_intersect_key($json['totals'], array_flip(['opens', 'goes', 'autos'])));
+        $this->assertSame([1, 1], [$json['links'][0]['autos'], $json['days'][0]['autos']]);
     }
 
     public function test_only_telegram_names_and_safe_start_values(): void
