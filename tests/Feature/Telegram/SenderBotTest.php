@@ -267,15 +267,52 @@ final class SenderBotTest extends TestCase
         $this->assertEmpty(array_intersect($methods, ['getUpdates', 'setWebhook', 'deleteWebhook']));
     }
 
-    public function test_a_bot_with_a_webhook_is_connected_and_its_webhook_left_alone(): void
+    public function test_a_connected_bot_gets_its_webhook_to_izicrm(): void
     {
         $this->app->make(SenderBotSettings::class)->forget();
 
         $bot = $this->app->make(SenderBotService::class)->connect(self::TOKEN);
 
         $this->assertSame(self::TOKEN, $this->app->make(SenderBotSettings::class)->token());
-        $this->assertSame(['getMe', 'setMyCommands'], collect($this->sent)->pluck('method')->all());
+        $this->assertSame(['getMe', 'setWebhook', 'setMyCommands'], collect($this->sent)->pluck('method')->all());
+        $this->assertSame(['url' => 'https://izicrm.uz/api/telegram/postix-sender-webhook'], $this->last('setWebhook'));
+        $this->assertNull($bot['webhook_error']);
         $this->assertSame(555, $bot['id']);
+    }
+
+    public function test_another_bot_takes_the_webhook_and_the_old_one_lets_it_go(): void
+    {
+        $this->signIn();
+        $new = '7777777:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
+
+        $this->group(-1001, true);
+        $this->answers['getChat'] = fn () => ['ok' => false, 'error_code' => 400, 'description' => 'Bad Request: PEER_ID_INVALID'];
+
+        $message = $this->putJson(route('api.telegram.sender-bot.connect'), ['token' => $new])->assertOk()->json('message');
+
+        /* At once which groups the new bot is not in. */
+        $this->assertStringContainsString(__('driver_check.sender_bot.messages.groups_missing', ['count' => 1]), $message);
+        $this->assertSame(['getMe', 'deleteWebhook', 'setWebhook', 'getChat', 'setMyCommands'], collect($this->sent)->pluck('method')->all());
+        $urls = collect(Http::recorded())->map(fn (array $pair) => $pair[0]->url())->filter(fn (string $url) => str_contains($url, 'Webhook'))->values();
+        $this->assertStringContainsString('/bot' . self::TOKEN . '/deleteWebhook', $urls[0]);
+        $this->assertStringContainsString('/bot' . $new . '/setWebhook', $urls[1]);
+        $this->assertSame($new, $this->app->make(SenderBotSettings::class)->token());
+    }
+
+    public function test_the_panel_shows_the_webhook_and_sets_it_again(): void
+    {
+        $this->signIn();
+        $this->answers['getWebhookInfo'] = fn () => ['ok' => true, 'result' => ['url' => '', 'pending_update_count' => 3, 'last_error_message' => 'Wrong response', 'last_error_date' => 1764750000]];
+
+        $this->getJson(route('api.telegram.sender-bot.hook'))->assertOk()->assertJson(['webhook' => [
+            'url' => '', 'ours' => false, 'pending' => 3, 'error' => 'Wrong response', 'expected' => 'https://izicrm.uz/api/telegram/postix-sender-webhook',
+        ]]);
+
+        $this->postJson(route('api.telegram.sender-bot.hook.set'))->assertOk();
+        $this->assertSame(['url' => 'https://izicrm.uz/api/telegram/postix-sender-webhook'], $this->last('setWebhook'));
+
+        $this->answers['setWebhook'] = fn () => ['ok' => false, 'error_code' => 400, 'description' => 'Bad Request: bad webhook'];
+        $this->postJson(route('api.telegram.sender-bot.hook.set'))->assertStatus(422);
     }
 
     public function test_a_forwarded_update_needs_the_secret_and_is_answered_once(): void
@@ -819,6 +856,9 @@ final class SenderBotTest extends TestCase
         $channel = $entities->firstWhere('url', 'https://postixai.uz/t/egsgrouplogisticsrequest?k=c' . $tag);
         $this->assertSame(SenderBotSettings::DEFAULT_OPTIONS['channel_text'], $this->cut($sent['text'], $channel['offset'], $channel['length']));
 
+        /* No link cards under a post (the owner, 12-02). */
+        $this->assertSame(['is_disabled' => true], $sent['link_preview_options']);
+
         $rows = $sent['reply_markup']['inline_keyboard'];
         $this->assertSame([['success'], ['primary', 'danger']], array_map(fn ($row) => array_column($row, 'style'), $rows));
         /* Every button opens our site, not Telegram straight (the owner, 12-02). */
@@ -849,9 +889,6 @@ final class SenderBotTest extends TestCase
     }
 
     public function test_an_author_without_a_username_gets_a_button_that_opens_the_bot(): void
-        /* No link cards under a post (the owner, 12-02). */
-        $this->assertSame(['is_disabled' => true], $sent['link_preview_options']);
-
     {
         $group = $this->group(-1001, true);
         $post = $this->makePost($this->approved(), times: 1);

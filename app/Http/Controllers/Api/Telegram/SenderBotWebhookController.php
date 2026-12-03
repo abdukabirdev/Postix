@@ -14,11 +14,11 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * The sender bot's updates. The webhook is set in izicrm.uz (our server
+ * The sender bot's updates. The webhook points at izicrm.uz (our server
  * does not get Telegram's webhooks); its TelegramPostixSenderBotController
  * forwards every update here with X-Postix-Secret:
  * Telegram -> https://izicrm.uz/api/telegram/postix-sender-webhook -> here.
- * This project never sets or deletes that webhook; it only answers by the token.
+ * The panel sets it when a token is connected (SenderBotService::setWebhook).
  */
 final class SenderBotWebhookController extends Controller
 {

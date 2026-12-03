@@ -85,6 +85,9 @@ export function senderBotPage(config) {
 
         token: '',
         replacing: false,
+        /* The bot's webhook as Telegram has it (settings): null until asked. */
+        hook: null,
+        hookError: null,
         groupInput: '',
 
         /* The forms: filled from the first answer and after a save, not by the refreshes. */
@@ -98,6 +101,10 @@ export function senderBotPage(config) {
 
         init() {
             this.load();
+
+            if (this.part === 'settings') {
+                this.loadHook();
+            }
 
             this.timer = setInterval(() => {
                 if (document.visibilityState === 'visible' && !this.busy) {
@@ -718,6 +725,37 @@ export function senderBotPage(config) {
                 this.token = '';
                 this.replacing = false;
             });
+            this.loadHook();
+        },
+
+        async loadHook() {
+            try {
+                const json = await requestJson(this.endpoints.hook);
+                this.hook = json.webhook;
+                this.hookError = json.error ?? null;
+            } catch (error) {
+                this.hookError = error?.message || t.load_failed;
+            }
+        },
+
+        /* What the webhook line says: working / elsewhere / not set. */
+        hookState() {
+            if (!this.hook) {
+                return null;
+            }
+
+            if (this.hook.ours) {
+                return { tone: 'bg-success-500', text: t.bot.webhook_ok };
+            }
+
+            return this.hook.url
+                ? { tone: 'bg-warning-500', text: t.bot.webhook_other.replace(':url', this.hook.url) }
+                : { tone: 'bg-error-500', text: t.bot.webhook_none };
+        },
+
+        async setHook() {
+            await this.act(this.endpoints.hookSet, 'POST');
+            this.loadHook();
         },
 
         disconnect() {

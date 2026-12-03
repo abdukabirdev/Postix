@@ -1090,6 +1090,8 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::patch('/', 'update')->name('api.telegram.sender-bot.update');
                 Route::put('/token', 'connect')->name('api.telegram.sender-bot.connect');
                 Route::delete('/token', 'disconnect')->name('api.telegram.sender-bot.disconnect');
+                Route::get('/hook', 'webhook')->name('api.telegram.sender-bot.hook');
+                Route::post('/hook', 'setWebhook')->name('api.telegram.sender-bot.hook.set');
                 Route::patch('/notify', 'notify')->name('api.telegram.sender-bot.notify');
                 Route::post('/notify/test', 'testNotify')->name('api.telegram.sender-bot.notify.test');
                 Route::patch('/limits', 'limits')->name('api.telegram.sender-bot.limits');

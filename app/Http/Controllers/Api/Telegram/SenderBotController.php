@@ -181,7 +181,43 @@ final class SenderBotController extends Controller
             ], 422);
         }
 
-        return response()->json(['message' => __('driver_check.sender_bot.messages.connected', ['bot' => '@' . $bot['username']])]);
+        $message = __('driver_check.sender_bot.messages.connected', ['bot' => '@' . $bot['username']]);
+
+        if ($bot['groups_missing']) {
+            $message .= ' ' . __('driver_check.sender_bot.messages.groups_missing', ['count' => $bot['groups_missing']]);
+        }
+
+        if ($bot['webhook_error'] !== null) {
+            $message .= ' ' . __('driver_check.sender_bot.messages.webhook_failed', ['reason' => $bot['webhook_error']]);
+        }
+
+        return response()->json(['message' => $message]);
+    }
+
+    /** The bot's webhook as Telegram has it (the bot's settings page). */
+    public function webhook(): JsonResponse
+    {
+        try {
+            $info = $this->bot->webhookInfo();
+        } catch (BotApiError $e) {
+            return response()->json(['webhook' => null, 'error' => $e->reason()]);
+        }
+
+        return response()->json(['webhook' => $info === null ? null : [...$info, 'expected' => SenderBotService::webhookUrl()]]);
+    }
+
+    /** The webhook pointed at izicrm.uz again. */
+    public function setWebhook(): JsonResponse
+    {
+        if ($this->settings->token() === null) {
+            return response()->json(['message' => __('driver_check.sender_bot.errors.no_bot')], 422);
+        }
+
+        $error = $this->bot->setWebhook();
+
+        return $error === null
+            ? response()->json(['message' => __('driver_check.sender_bot.messages.webhook_set')])
+            : response()->json(['message' => __('driver_check.sender_bot.messages.webhook_failed', ['reason' => $error])], 422);
     }
 
     public function disconnect(): JsonResponse

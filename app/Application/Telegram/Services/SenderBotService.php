@@ -13,11 +13,15 @@ use DomainException;
 
 /**
  * The sender bot itself: the token from the panel, the updates (they come
- * by the webhook set in izicrm.uz and forwarded here - this project never
- * sets, deletes or polls past it), the posts that are due, the groups.
+ * by the webhook to izicrm.uz and are forwarded here; the webhook is set
+ * from the panel when a token is connected - never polled), the posts that
+ * are due, the groups.
  */
 final class SenderBotService
 {
+    /** izicrm.uz takes the bot's updates and forwards them to /api/telegram/sender-bot/webhook. */
+    public const WEBHOOK = 'https://izicrm.uz/api/telegram/postix-sender-webhook';
+
     /** The longest sleep between two looks at the posts, seconds. */
     private const NAP = 20;
 
@@ -31,10 +35,13 @@ final class SenderBotService
     ) {}
 
     /**
-     * The token typed in the panel: a bot of its own. Its webhook (set in
-     * izicrm.uz) is left as it is.
+     * The token typed in the panel: a bot of its own. Its webhook is pointed
+     * at izicrm.uz (webhook_error: why that failed, null when done); the bot
+     * before it, if another, stops getting updates, and the groups are
+     * checked for the new one (groups_missing: the switched-on groups it is
+     * not in; null for the first bot).
      *
-     * @return array{id: int, username: string, name: string}
+     * @return array{id: int, username: string, name: string, webhook_error: string|null, groups_missing: int|null}
      *
      * @throws DomainException taken
      * @throws BotApiError
@@ -54,7 +61,33 @@ final class SenderBotService
             'name' => trim((string) ($me['first_name'] ?? '')),
         ];
 
+        /*
+         * Another bot instead (the owner, 12-03: change the bot quickly): the
+         * old one stops sending its updates, or they would be answered by
+         * the new one, which those people never started.
+         */
+        $old = $this->settings->token();
+
+        if ($old !== null && $old !== $token) {
+            try {
+                (new BotApi($old))->call('deleteWebhook');
+            } catch (BotApiError) {
+                /* Blocked or revoked: it sends nothing anyway. */
+            }
+        }
+
         $this->settings->saveToken($token, $bot);
+        $bot['webhook_error'] = $this->setWebhook($api);
+        $bot['groups_missing'] = null;
+
+        /* Another bot: at once which of our groups it is not in yet (12-03: 14 of 15 were not). */
+        if ($old !== null && $old !== $token) {
+            $this->checkGroups();
+            $bot['groups_missing'] = TelegramSenderBotGroup::query()
+                ->where('is_active', true)
+                ->where(fn ($q) => $q->whereNull('bot_status')->orWhereNotIn('bot_status', ['administrator', 'creator', 'member']))
+                ->count();
+        }
 
         /* The commands in the bot's menu. */
         try {
@@ -67,6 +100,61 @@ final class SenderBotService
         }
 
         return $bot;
+    }
+
+    /** Where Telegram sends the bot's updates: izicrm.uz, which forwards them here. */
+    public static function webhookUrl(): string
+    {
+        return (string) config('services.telegram.sender_bot_webhook', self::WEBHOOK);
+    }
+
+    /**
+     * Points the bot's webhook at izicrm.uz (no more opening the setWebhook
+     * link by hand, the owner, 12-03). Null: done; else Telegram's reason.
+     */
+    public function setWebhook(?BotApi $api = null): ?string
+    {
+        $api ??= $this->settings->api();
+
+        if ($api === null) {
+            return 'no bot';
+        }
+
+        try {
+            $api->call('setWebhook', ['url' => self::webhookUrl()]);
+        } catch (BotApiError $e) {
+            return $e->reason();
+        }
+
+        return null;
+    }
+
+    /**
+     * The webhook as Telegram has it, for the panel; null without a bot.
+     *
+     * @return array{url: string, ours: bool, pending: int, error: string|null, error_at: string|null}|null
+     *
+     * @throws BotApiError
+     */
+    public function webhookInfo(): ?array
+    {
+        $api = $this->settings->api();
+
+        if ($api === null) {
+            return null;
+        }
+
+        $info = (array) $api->call('getWebhookInfo');
+        $url = (string) ($info['url'] ?? '');
+        $errorAt = (int) ($info['last_error_date'] ?? 0);
+
+        return [
+            'url' => $url,
+            'ours' => $url === self::webhookUrl(),
+            'pending' => (int) ($info['pending_update_count'] ?? 0),
+            'error' => isset($info['last_error_message']) ? (string) $info['last_error_message'] : null,
+            'error_at' => $errorAt > 0 ? date(DATE_ATOM, $errorAt) : null,
+        ];
     }
 
     /**

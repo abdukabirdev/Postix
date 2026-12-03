@@ -17,6 +17,8 @@
             update: @js(route('api.telegram.sender-bot.update')),
             connect: @js(route('api.telegram.sender-bot.connect')),
             disconnect: @js(route('api.telegram.sender-bot.disconnect')),
+            hook: @js(route('api.telegram.sender-bot.hook')),
+            hookSet: @js(route('api.telegram.sender-bot.hook.set')),
             notify: @js(route('api.telegram.sender-bot.notify')),
             notifyTest: @js(route('api.telegram.sender-bot.notify.test')),
             limits: @js(route('api.telegram.sender-bot.limits')),
@@ -1207,6 +1209,22 @@
                             <x-driver-check.button size="sm" icon="copy" x-on:click="copyLink()">{{ __('driver_check.sender_bot.bot.copy') }}</x-driver-check.button>
                             <x-driver-check.button size="sm" icon="external" x-on:click="window.open(botLink, '_blank', 'noopener')">{{ __('driver_check.sender_bot.bot.open') }}</x-driver-check.button>
                         </div>
+                    </div>
+
+                    {{-- The webhook: set by itself when a bot is connected, here to see and set again --}}
+                    <div x-show="bot.connected" x-cloak class="flex flex-col gap-2 border-t border-gray-100 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between dark:border-gray-800">
+                        <div class="min-w-0">
+                            <p class="text-[11.5px] font-medium uppercase tracking-wide text-gray-400">{{ __('driver_check.sender_bot.bot.webhook') }}</p>
+                            <p x-show="hookState()" class="mt-0.5 flex items-center gap-1.5 text-[13px] text-gray-800 dark:text-gray-200">
+                                <span class="dc-dot shrink-0" :class="hookState()?.tone"></span>
+                                <span class="truncate" x-text="hookState()?.text"></span>
+                                <span x-show="hook?.pending" class="shrink-0 text-[12px] tabular-nums text-gray-400" x-text="t.bot.webhook_pending.replace(':n', hook?.pending)"></span>
+                            </p>
+                            <p x-show="hookError" class="mt-0.5 text-[12.5px] text-error-600 dark:text-error-400" x-text="hookError"></p>
+                            <p x-show="hook?.error" class="mt-0.5 text-[12px] text-gray-500" x-text="t.bot.webhook_error.replace(':time', time(hook?.error_at)).replace(':error', hook?.error)"></p>
+                            <p class="mt-0.5 text-[11.5px] text-gray-400">{{ __('driver_check.sender_bot.bot.webhook_hint') }}</p>
+                        </div>
+                        <x-driver-check.button size="sm" icon="sync" x-on:click="setHook()" ::disabled="busy">{{ __('driver_check.sender_bot.bot.webhook_set') }}</x-driver-check.button>
                     </div>
 
                     <p x-show="bot.connected && bot.token" x-cloak class="border-t border-gray-100 px-5 py-2 text-[11.5px] tabular-nums text-gray-400 dark:border-gray-800" x-text="t.bot.token_line.replace(':token', bot.token)"></p>
