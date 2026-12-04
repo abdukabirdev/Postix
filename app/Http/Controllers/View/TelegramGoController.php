@@ -11,6 +11,7 @@ use App\Models\Telegram\TelegramLinkClick;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Symfony\Component\HttpFoundation\Cookie;
 
 /**
  * GET /t/{name}: the page the sender bot's links open - who it is (a
@@ -20,20 +21,21 @@ use Illuminate\Http\Response;
  * counted apart, as "went on by itself".
  * Public, no login. Only t.me/<name> is ever opened from it. Both visits
  * are counted (SenderBotLinkClicks) with the post and the group the link
- * was in (&p=&g=).
+ * was in (&p=&g=), by the browser's own ID kept in a cookie (12-04).
  */
 final class TelegramGoController extends Controller
 {
     /** The page opens Telegram by itself after this, seconds. */
-    public const AUTO_SECONDS = 2;
+    public const AUTO_SECONDS = 1;
 
     public function __construct(private readonly SenderBotLinkClicks $clicks) {}
 
     public function __invoke(Request $request, string $name): Response
     {
         [$kind, $start] = self::query($request);
+        $browser = SenderBotLinkClicks::browserId($request);
 
-        $this->clicks->record($request, TelegramLinkClick::STEP_OPEN, $name, $kind, $start);
+        $this->clicks->record($request, TelegramLinkClick::STEP_OPEN, $name, $kind, $start, $browser);
 
         $go = route('telegram.go.on', ['name' => $name], false) . '?';
         $query = array_filter([
@@ -55,17 +57,38 @@ final class TelegramGoController extends Controller
                 'auto' => $go . http_build_query([...$query, 'auto' => '1']),
                 'seconds' => self::AUTO_SECONDS,
             ])
-            ->header('X-Robots-Tag', 'noindex');
+            ->header('X-Robots-Tag', 'noindex')
+            ->withCookie(self::cookie($request, $browser));
     }
 
     public function on(Request $request, string $name): RedirectResponse
     {
         [$kind, $start] = self::query($request);
 
-        $step = $request->query('auto') === '1' ? TelegramLinkClick::STEP_AUTO : TelegramLinkClick::STEP_GO;
-        $this->clicks->record($request, $step, $name, $kind, $start);
+        $browser = SenderBotLinkClicks::browserId($request);
 
-        return redirect()->away(SenderBotLinks::telegram($name, $start))->header('X-Robots-Tag', 'noindex');
+        $step = $request->query('auto') === '1' ? TelegramLinkClick::STEP_AUTO : TelegramLinkClick::STEP_GO;
+        $this->clicks->record($request, $step, $name, $kind, $start, $browser);
+
+        return redirect()->away(SenderBotLinks::telegram($name, $start))
+            ->header('X-Robots-Tag', 'noindex')
+            ->withCookie(self::cookie($request, $browser));
+    }
+
+    /** The browser's ID, kept (renewed on every visit) so the next link from this phone is the same person. */
+    private static function cookie(Request $request, string $browser): Cookie
+    {
+        return cookie(
+            SenderBotLinkClicks::BROWSER_COOKIE,
+            $browser,
+            SenderBotLinkClicks::BROWSER_DAYS * 24 * 60,
+            '/',
+            null,
+            $request->isSecure(),
+            true,
+            false,
+            'lax',
+        );
     }
 
     /** @return array{0: string, 1: string|null} the kind, the start parameter (null: none) */

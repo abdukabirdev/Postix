@@ -37,7 +37,15 @@ const EVENT_TONES = {
     admin_message: 'run', chat_in: 'warn', broadcast: 'run', user_stopped_all: 'warn', user_updated: undefined,
 };
 
-const FIRST_FILTER = { requests: 'pending', links: '7d' };
+const FIRST_FILTER = { requests: 'pending' };
+
+/* The links page: what narrows it (the owner, 12-04: more days, more filters). */
+const LINK_FILTERS = { period: '7d', from: '', to: '', kind: '', name: '', post: '', group: '', device: '', visitor: '', step: '' };
+
+const LINK_PERIODS = ['today', 'yesterday', '7d', '30d', 'month', 'last_month', 'all', 'custom'];
+
+/* The tables of the links page that sort by a press on a column. */
+const LINK_SORTED_TABS = ['posts', 'groups', 'links', 'devices'];
 
 export function senderBotPage(config) {
     const t = config.translations;
@@ -77,6 +85,12 @@ export function senderBotPage(config) {
         more: false,
         open: null,
         details: {},
+
+        /* The links page: the filters, the table shown, its order. */
+        links: { ...LINK_FILTERS },
+        linkTab: 'posts',
+        reloadAfter: false,
+        linkSort: { key: 'opens', dir: -1 },
 
         /* The conversations page: the one open (a person's id), what it holds, the answer typed. */
         chatOpen: null,
@@ -142,7 +156,7 @@ export function senderBotPage(config) {
                 }
 
                 /* The history keeps what "Show more" added while the first page is unchanged. */
-                if (rows !== null && !(quiet && this.part === 'history' && this.rows.length > rows.length)) {
+                if (rows !== null && !(quiet && (this.part === 'history' || this.part === 'links') && this.rows.length > rows.length)) {
                     this.rows = rows;
                     this.rowsLoaded = true;
                 }
@@ -171,6 +185,11 @@ export function senderBotPage(config) {
                 }
             } finally {
                 this.loading = false;
+
+                if (this.reloadAfter) {
+                    this.reloadAfter = false;
+                    this.load();
+                }
             }
         },
 
@@ -181,7 +200,7 @@ export function senderBotPage(config) {
                 groups: ['groups', 'groups', null],
                 leads: ['leads', 'leads', 'status'],
                 history: ['history', 'events', 'type'],
-                links: ['links', 'clicks', 'period'],
+                links: ['links', 'clicks', null],
                 chats: ['chats', 'chats', null],
             };
             const list = lists[this.part];
@@ -204,6 +223,14 @@ export function senderBotPage(config) {
                 query.set('q', this.search.trim());
             }
 
+            if (this.part === 'links') {
+                Object.entries(this.links).forEach(([key, value]) => {
+                    if (value !== '' && value !== null && ((key !== 'from' && key !== 'to') || this.links.period === 'custom')) {
+                        query.set(key, value);
+                    }
+                });
+            }
+
             if (this.todayOnly && this.part === 'posts') {
                 query.set('today', '1');
             }
@@ -212,7 +239,13 @@ export function senderBotPage(config) {
                 query.set('before', before);
             }
 
+            const asked = JSON.stringify(this.links);
             const json = await requestJson(this.endpoints[list[0]] + (query.toString() ? `?${query}` : ''));
+
+            /* The links page: an answer to filters changed since is dropped. */
+            if (this.part === 'links' && asked !== JSON.stringify(this.links)) {
+                return null;
+            }
 
             this.extra = json;
             this.more = !!json.more;
@@ -230,7 +263,10 @@ export function senderBotPage(config) {
 
             try {
                 const rows = await this.loadRows(this.rows[this.rows.length - 1].id);
-                this.rows = [...this.rows, ...rows];
+
+                if (rows !== null) {
+                    this.rows = [...this.rows, ...rows];
+                }
             } catch (error) {
                 notify(error?.message || t.load_failed, false);
             } finally {
@@ -515,9 +551,143 @@ export function senderBotPage(config) {
 
         /* ---------- The link visits ---------- */
 
-        /* The period chips: today, 7 days, 30 days, all. */
+        /* The period chips: today, yesterday, 7 / 30 days, this / last month, all, own dates. */
         linkPeriods() {
-            return ['today', '7d', '30d', 'all'].map((value) => ({ value, label: t.links.periods[value] }));
+            return LINK_PERIODS.map((value) => ({ value, label: t.links.periods[value] }));
+        },
+
+        setLinkPeriod(value) {
+            if (value === 'custom' && !this.links.from) {
+                const day = (offset) => {
+                    const d = new Date();
+                    d.setDate(d.getDate() - offset);
+
+                    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                };
+
+                this.links.from = day(6);
+                this.links.to = day(0);
+            }
+
+            this.setLinkFilter('period', value);
+        },
+
+        /* A day of the "By day" table: that day alone. */
+        setLinkDay(day) {
+            this.links.from = day;
+            this.links.to = day;
+            this.links.period = 'custom';
+            this.applyLinks();
+        },
+
+        setLinkFilter(key, value) {
+            if (String(this.links[key] ?? '') === String(value ?? '')) {
+                return;
+            }
+
+            this.links[key] = value === null || value === undefined ? '' : String(value);
+            this.applyLinks();
+        },
+
+        setLinkStep(value) {
+            this.setLinkFilter('step', value === 'all' ? '' : value);
+        },
+
+        linkSteps() {
+            return ['all', 'open', 'go', 'auto'].map((value) => ({ value, label: t.links.step_filters[value] }));
+        },
+
+        applyLinks() {
+            this.rowsLoaded = false;
+
+            /* A filter changed while the page loads: once more when it is done. */
+            if (this.loading) {
+                this.reloadAfter = true;
+
+                return;
+            }
+
+            this.load();
+        },
+
+        resetLinks() {
+            this.links = { ...LINK_FILTERS, period: this.links.period, from: this.links.from, to: this.links.to };
+            this.applyLinks();
+        },
+
+        /* The chips of the filters chosen (but the period and the step): a press drops one. */
+        linkActive() {
+            const l = this.links;
+            const f = t.links.filters;
+            const chips = [];
+            const post = this.extra?.labels?.post;
+            const group = (this.extra?.options?.groups ?? []).find((g) => String(g.id) === String(l.group));
+
+            if (l.post) chips.push({ key: 'post', label: `${f.post}: ${post ? this.postLabel(post) : `#${l.post}`}` });
+            if (l.group) chips.push({ key: 'group', label: `${f.group}: ${group ? group.title : `#${l.group}`}` });
+            if (l.name) chips.push({ key: 'name', label: `${f.link}: @${l.name}` });
+            if (l.kind) chips.push({ key: 'kind', label: `${f.kind}: ${this.linkKind(l.kind)}` });
+            if (l.device) chips.push({ key: 'device', label: `${f.device}: ${t.links.devices[l.device] ?? l.device}` });
+            if (l.visitor) chips.push({ key: 'visitor', label: `${f.person}: ${l.visitor.slice(0, 6)}` });
+
+            return chips;
+        },
+
+        linkTabs() {
+            const e = this.extra ?? {};
+            const count = (list) => (Array.isArray(list) ? list.length : null);
+
+            return [
+                { value: 'posts', count: count(e.posts) },
+                { value: 'groups', count: count(e.groups) },
+                { value: 'links', count: count(e.links) },
+                { value: 'days', count: null },
+                { value: 'hours', count: null },
+                { value: 'devices', count: null },
+            ].map((tab) => ({ ...tab, label: t.links.tabs[tab.value] }));
+        },
+
+        linkSorted(list) {
+            if (!Array.isArray(list) || !LINK_SORTED_TABS.includes(this.linkTab)) {
+                return list ?? [];
+            }
+
+            const { key, dir } = this.linkSort;
+            const value = (row) => (key === 'last_at' ? (row.last_at ?? '') : (Number(row[key]) || 0));
+
+            return [...list].sort((a, b) => (value(a) < value(b) ? -dir : value(a) > value(b) ? dir : 0));
+        },
+
+        sortLinks(key) {
+            this.linkSort = this.linkSort.key === key ? { key, dir: -this.linkSort.dir } : { key, dir: -1 };
+        },
+
+        linkSortMark(key) {
+            return this.linkSort.key === key ? (this.linkSort.dir < 0 ? '↓' : '↑') : '';
+        },
+
+        /* "40% · кнопкой 3 · сами 12" under "Went on to Telegram". */
+        goneNote(row) {
+            return t.links.notes.gone
+                .replace(':p', this.linkShare(row))
+                .replace(':b', this.number(row.goes ?? 0))
+                .replace(':a', this.number(row.autos ?? 0));
+        },
+
+        /* "01.12.2026 — 04.12.2026": the days the page shows. */
+        rangeLabel() {
+            const d = (day) => (day ? `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}` : '');
+            const { from, to } = this.extra ?? {};
+
+            return from === to ? d(from) : `${d(from)} — ${d(to)}`;
+        },
+
+        hourLabel(hour) {
+            return `${String(hour).padStart(2, '0')}:00–${String(hour).padStart(2, '0')}:59`;
+        },
+
+        postLabel(post) {
+            return `#${post.id}${post.ref ? ` · ${post.ref}` : ''}${post.author ? ` · ${post.author}` : ''}`;
         },
 
         linkKind(kind) {
@@ -526,7 +696,7 @@ export function senderBotPage(config) {
 
         /* Of those who opened, the share that went on to Telegram, by the button or by itself: "30%". */
         linkShare(row) {
-            return row.opens > 0 ? `${Math.round((((row.goes ?? 0) + (row.autos ?? 0)) / row.opens) * 100)}%` : '—';
+            return row.opens > 0 ? `${Math.min(100, Math.round((((row.goes ?? 0) + (row.autos ?? 0)) / row.opens) * 100))}%` : '—';
         },
 
         /* The history filter chips. */

@@ -10,6 +10,7 @@ use App\Application\Telegram\Services\SenderBotCards;
 use App\Application\Telegram\Services\SenderBotChat;
 use App\Application\Telegram\Services\SenderBotHistory;
 use App\Application\Telegram\Services\SenderBotLinkClicks;
+use App\Application\Telegram\Services\SenderBotLinks;
 use App\Application\Telegram\Services\SenderBotNotices;
 use App\Application\Telegram\Services\SenderBotPosts;
 use App\Application\Telegram\Services\SenderBotRelay;
@@ -814,14 +815,27 @@ final class SenderBotController extends Controller
         return response()->json(['message' => __('driver_check.sender_bot.messages.post_stopped', ['id' => $senderBotPost->id])]);
     }
 
-    /** The link visits: how many and when people opened the posts' links, by link / post / group. */
+    /**
+     * The link visits: how many and when people opened the posts' links, by
+     * post / group / link / day / hour / device, narrowed by the filters.
+     */
     public function links(Request $request, SenderBotLinkClicks $clicks): JsonResponse
     {
-        $period = $request->validate([
+        $filters = $request->validate([
             'period' => ['nullable', 'in:' . implode(',', SenderBotLinkClicks::PERIODS)],
-        ])['period'] ?? 'all';
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+            'kind' => ['nullable', 'in:' . implode(',', SenderBotLinks::KINDS)],
+            'name' => ['nullable', 'string', 'max:64'],
+            'post' => ['nullable', 'integer', 'min:1'],
+            'group' => ['nullable', 'integer', 'min:1'],
+            'device' => ['nullable', 'in:' . implode(',', SenderBotLinkClicks::DEVICES)],
+            'visitor' => ['nullable', 'regex:/^[0-9a-f]{40}$/'],
+            'step' => ['nullable', 'in:' . implode(',', SenderBotLinkClicks::STEPS)],
+            'before' => ['nullable', 'integer', 'min:1'],
+        ]);
 
-        return response()->json($clicks->report($period));
+        return response()->json($clicks->report($filters));
     }
 
     /**
