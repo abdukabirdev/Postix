@@ -615,19 +615,13 @@ export function senderBotPage(config) {
                 : '';
         },
 
-        /* "ours · office", "ours · logged in: Ali", "not ours (by hand)". */
+        /* Just "ours" / "not ours" (the owner, 12-04: no "logged in to the panel: ..." after it). */
         markLabel(mark) {
             if (!mark) {
                 return '';
             }
 
-            if (!mark.ours) {
-                return t.links.ours.not_ours;
-            }
-
-            const by = t.links.ours.by[mark.by] ?? mark.by;
-
-            return `${t.links.ours.tag} · ${by}${mark.user ? `: ${mark.user}` : ''}`;
+            return mark.ours ? t.links.ours.tag : t.links.ours.not_ours;
         },
 
         async markVisitor(click, ours) {
