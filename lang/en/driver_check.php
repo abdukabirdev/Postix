@@ -2606,7 +2606,7 @@ return [
             'recent' => 'Latest visits',
             'recent_hint' => 'Newest first, :n at a time.',
             'ours' => [
-                'who' => ['drivers' => 'Drivers', 'ours' => 'Ours', 'all' => 'All'],
+                'who' => ['all' => 'All', 'ours' => 'Ours', 'others' => 'Others'],
                 'hidden' => 'Ours left out: :n visits (:p people)',
                 'tag' => 'ours',
                 'our_ip' => 'Our IP: in the "Our IPs" list',

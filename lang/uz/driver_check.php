@@ -2620,7 +2620,7 @@ return [
             'recent' => 'Oxirgi o‘tishlar',
             'recent_hint' => 'Yangilari tepada, bir martada :n ta.',
             'ours' => [
-                'who' => ['drivers' => 'Haydovchilar', 'ours' => 'Bizniklar', 'all' => 'Hammasi'],
+                'who' => ['all' => 'Hammasi', 'ours' => 'Bizniklar', 'others' => 'Begonalar'],
                 'hidden' => 'Bizniklarsiz: :n ta o\'tish yashirildi (:p kishi)',
                 'tag' => 'bizniki',
                 'our_ip' => 'Bizning IP: «Bizning IP» ro‘yxatida bor',

@@ -38,7 +38,8 @@ use Throwable;
  * after, is ours: a visit from one of our addresses (ourIps, the office -
  * saving the list marks the visits made before it too), a visit from a
  * browser logged in to the panel, or "It's ours" in the panel.
- * The page shows the drivers alone unless asked (who: drivers / ours / all).
+ * The page shows everybody unless asked (the owner, 12-04: who: all / ours /
+ * others - not ours).
  */
 final class SenderBotLinkClicks
 {
@@ -48,8 +49,8 @@ final class SenderBotLinkClicks
 
     public const STEPS = [TelegramLinkClick::STEP_OPEN, TelegramLinkClick::STEP_GO, TelegramLinkClick::STEP_AUTO];
 
-    /** Whose visits: the drivers (all but ours), ours alone, everybody. */
-    public const WHO = ['drivers', 'ours', 'all'];
+    /** Whose visits: everybody, ours alone, the others (all but ours). */
+    public const WHO = ['all', 'ours', 'others'];
 
     /** Our addresses (the office): a visit from one makes the person ours. */
     public const OUR_IPS_KEY = 'sender_bot.our_ips';
@@ -294,9 +295,9 @@ final class SenderBotLinkClicks
 
         $totals = $base()->selectRaw(self::SUMS . ', COUNT(DISTINCT post_id) as post_count, COUNT(DISTINCT group_id) as group_count')->first();
 
-        /* What the drivers' page leaves out: our own visits of the same period and filters. */
+        /* What the others' page leaves out: our own visits of the same period and filters. */
         $who = self::who($f);
-        $hidden = $who === 'drivers'
+        $hidden = $who === 'others'
             ? $this->filtered([...$f, 'who' => 'ours'])
                 ->when($from !== null, fn (Builder $q) => $q->where('created_at', '>=', $from))
                 ->when($to !== null, fn (Builder $q) => $q->where('created_at', '<', $to))
@@ -586,10 +587,12 @@ final class SenderBotLinkClicks
         return stripos($agent, 'telegram') !== false ? $os . ' · Telegram' : $os;
     }
 
-    /** Whose visits the page shows: the drivers unless asked. */
+    /** Whose visits the page shows: everybody unless asked. */
     private static function who(array $f): string
     {
-        return in_array($f['who'] ?? null, self::WHO, true) ? $f['who'] : 'drivers';
+        $who = ($f['who'] ?? null) === 'drivers' ? 'others' : ($f['who'] ?? null);
+
+        return in_array($who, self::WHO, true) ? $who : 'all';
     }
 
     private static function id(mixed $value): ?int

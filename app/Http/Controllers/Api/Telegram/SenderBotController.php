@@ -823,7 +823,8 @@ final class SenderBotController extends Controller
     {
         $filters = $request->validate([
             'period' => ['nullable', 'in:' . implode(',', SenderBotLinkClicks::PERIODS)],
-            'who' => ['nullable', 'in:' . implode(',', SenderBotLinkClicks::WHO)],
+            /* Not checked against WHO: a page still open with an older choice ("drivers") gets its nearest one, not an error. */
+            'who' => ['nullable', 'string', 'max:16'],
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d'],
             'kind' => ['nullable', 'in:' . implode(',', SenderBotLinks::KINDS)],

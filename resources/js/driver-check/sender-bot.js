@@ -40,10 +40,10 @@ const EVENT_TONES = {
 const FIRST_FILTER = { requests: 'pending' };
 
 /* The links page: what narrows it (the owner, 12-04: more days, more filters). */
-const LINK_FILTERS = { period: '7d', from: '', to: '', who: 'drivers', kind: '', name: '', post: '', group: '', device: '', visitor: '', step: '' };
+const LINK_FILTERS = { period: '7d', from: '', to: '', who: 'all', kind: '', name: '', post: '', group: '', device: '', visitor: '', step: '' };
 
-/* Whose visits the links page shows (the owner, 12-04): the drivers, our own people, everybody. */
-const LINK_WHO = ['drivers', 'ours', 'all'];
+/* Whose visits the links page shows (the owner, 12-04): everybody by default, ours, the others. */
+const LINK_WHO = ['all', 'ours', 'others'];
 
 const LINK_PERIODS = ['today', 'yesterday', '7d', '30d', 'month', 'last_month', 'all', 'custom'];
 
@@ -606,7 +606,7 @@ export function senderBotPage(config) {
             return LINK_WHO.map((value) => ({ value, label: t.links.ours.who[value] }));
         },
 
-        /* "Hidden: 12 visits of ours (3 people)" on the drivers' page. */
+        /* "Hidden: 12 visits of ours (3 people)" on the others' page. */
         oursHidden() {
             const tt = this.extra?.totals;
 
