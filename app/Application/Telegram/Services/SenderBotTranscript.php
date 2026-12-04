@@ -68,7 +68,9 @@ final class SenderBotTranscript
             'kind' => $kind,
             'text' => SenderBotChat::textOf($message),
             'file_id' => SenderBotChat::fileOf($message, $kind),
+            'media' => SenderBotChat::mediaOf($message, $kind),
             'chat_message_id' => $id,
+            'reply_to' => SenderBotChat::replyOf($message),
             'read_at' => now(),
         ]);
     }
@@ -117,6 +119,7 @@ final class SenderBotTranscript
         $kind = self::SENDS[$method];
         $text = $params['text'] ?? $params['caption'] ?? null;
         $file = null;
+        $media = null;
 
         if ($kind === TelegramSenderBotMessage::KIND_COPY) {
             /* Their own message shown back to them (their post before it goes). */
@@ -125,7 +128,7 @@ final class SenderBotTranscript
                 : null;
 
             if ($source !== null) {
-                [$kind, $file] = [$source->kind, $source->file_id];
+                [$kind, $file, $media] = [$source->kind, $source->file_id, $source->media];
                 $text = $params['caption'] ?? $source->text;
             }
         } elseif ($kind === 'location') {
@@ -133,8 +136,11 @@ final class SenderBotTranscript
         } elseif ($kind === 'contact') {
             $text = trim(($params['first_name'] ?? '') . ' ' . ($params['phone_number'] ?? ''));
         } elseif ($kind !== 'text') {
-            $media = $params[$kind] ?? null;
-            $file = is_string($media) && ! str_starts_with($media, 'http') ? mb_substr($media, 0, 255) : null;
+            /* Telegram's answer has the file as it keeps it; the call may have had a link. */
+            $given = $params[$kind] ?? null;
+            $file = is_array($result) ? SenderBotChat::fileOf($result, $kind) : null;
+            $file ??= is_string($given) && ! str_starts_with($given, 'http') ? mb_substr($given, 0, 255) : null;
+            $media = is_array($result) ? SenderBotChat::mediaOf($result, $kind) : null;
         }
 
         TelegramSenderBotMessage::query()->create([
@@ -143,8 +149,12 @@ final class SenderBotTranscript
             'kind' => $kind,
             'text' => is_string($text) && trim($text) !== '' ? mb_substr($text, 0, 4096) : null,
             'file_id' => $file,
+            'media' => $media,
             'buttons' => $buttons,
             'chat_message_id' => is_array($result) && isset($result['message_id']) ? (int) $result['message_id'] : null,
+            'reply_to' => is_numeric($params['reply_parameters']['message_id'] ?? $params['reply_to_message_id'] ?? null)
+                ? (int) ($params['reply_parameters']['message_id'] ?? $params['reply_to_message_id'])
+                : null,
             'via' => TelegramSenderBotMessage::VIA_AUTO,
         ]);
     }

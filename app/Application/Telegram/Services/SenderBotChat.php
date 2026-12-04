@@ -10,6 +10,7 @@ use App\Models\Telegram\TelegramSenderBotEvent;
 use App\Models\Telegram\TelegramSenderBotMessage;
 use App\Models\Telegram\TelegramSenderBotUser;
 use App\Models\Telegram\TelegramSetting;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -38,6 +39,9 @@ final class SenderBotChat
 
     /** A person's message brought to the admin at most this often, a flood beyond is only kept. */
     private const RELAY_PER_MINUTE = 10;
+
+    /** Telegram takes 1024 characters under a file. */
+    private const CAPTION_MAX = 1024;
 
     public function __construct(private readonly SenderBotSettings $settings) {}
 
@@ -74,7 +78,9 @@ final class SenderBotChat
             'kind' => $kind,
             'text' => self::textOf($message),
             'file_id' => self::fileOf($message, $kind),
+            'media' => self::mediaOf($message, $kind),
             'chat_message_id' => isset($message['message_id']) ? (int) $message['message_id'] : null,
+            'reply_to' => self::replyOf($message),
         ]);
 
         $row->forceFill([
@@ -216,13 +222,16 @@ final class SenderBotChat
             $error = mb_substr($e->reason(), 0, 255);
         }
 
-        return $this->out($user, $kind, $text, self::fileOf($message, $kind), $sent, $error, TelegramSenderBotMessage::VIA_BOT);
+        return $this->out($user, $kind, $text, self::fileOf($message, $kind), $sent, $error, TelegramSenderBotMessage::VIA_BOT, [
+            'media' => self::mediaOf($message, $kind),
+        ]);
     }
 
     /**
-     * The admin's words from the panel to the person.
+     * The admin's words from the panel to the person; $replyTo: the message
+     * of their chat it answers (shown quoted in Telegram).
      */
-    public function send(TelegramSenderBotUser $user, string $text): TelegramSenderBotMessage
+    public function send(TelegramSenderBotUser $user, string $text, ?int $replyTo = null, ?int $adminId = null): TelegramSenderBotMessage
     {
         $api = $this->settings->api()?->plain();
         $sent = null;
@@ -230,16 +239,164 @@ final class SenderBotChat
 
         if ($api !== null) {
             try {
-                $sent = $api->call('sendMessage', [
+                $sent = $api->call('sendMessage', array_filter([
                     'chat_id' => $user->telegram_user_id,
                     'text' => __('sender_bot.admin_says', [], $user->locale()) . "\n\n" . $text,
-                ]);
+                    'reply_parameters' => self::replyParameters($replyTo),
+                ], static fn ($v) => $v !== null));
             } catch (BotApiError $e) {
                 $error = mb_substr($e->reason(), 0, 255);
             }
         }
 
-        return $this->out($user, 'text', $text, null, $sent, $error, TelegramSenderBotMessage::VIA_PANEL);
+        return $this->out($user, 'text', $text, null, $sent, $error, TelegramSenderBotMessage::VIA_PANEL, [
+            'reply_to' => $replyTo,
+            'admin_user_id' => $adminId,
+        ]);
+    }
+
+    /**
+     * Files from the panel (each its own message: a photo, a video, a voice
+     * or a file), the text as the caption of the first one - or before them
+     * when it is too long for a caption.
+     *
+     * @param list<UploadedFile> $files
+     * @return list<TelegramSenderBotMessage>
+     */
+    public function sendFiles(TelegramSenderBotUser $user, ?string $text, array $files, ?int $replyTo = null, ?int $adminId = null): array
+    {
+        $api = $this->settings->api()?->plain();
+        $says = __('sender_bot.admin_says', [], $user->locale());
+        $text = $text !== null && trim($text) !== '' ? trim($text) : null;
+        $rows = [];
+
+        if ($text !== null && mb_strlen($says . "\n\n" . $text) > self::CAPTION_MAX) {
+            $rows[] = $this->send($user, $text, $replyTo, $adminId);
+            [$text, $replyTo] = [null, null];
+        }
+
+        foreach (array_values($files) as $i => $file) {
+            [$method, $kind] = self::methodFor($file);
+            $sent = null;
+            $error = $api === null ? 'no bot' : null;
+            $caption = $i === 0 ? $says . ($text !== null ? "\n\n" . $text : '') : null;
+
+            if ($api !== null) {
+                try {
+                    $sent = $api->upload($method, [
+                        'chat_id' => $user->telegram_user_id,
+                        'caption' => $caption,
+                        'reply_parameters' => $i === 0 ? self::replyParameters($replyTo) : null,
+                    ], $kind, $file->getRealPath(), $file->getClientOriginalName());
+                } catch (BotApiError $e) {
+                    $error = mb_substr($e->reason(), 0, 255);
+                }
+            }
+
+            /* What Telegram made of it: a picture sent as a file comes back as a document. */
+            $got = is_array($sent) ? (self::kind($sent) ?? $kind) : $kind;
+            $media = (is_array($sent) ? self::mediaOf($sent, $got) : null) ?? [];
+            $media['name'] ??= mb_substr($file->getClientOriginalName(), 0, 255);
+            $media['size'] ??= $file->getSize();
+
+            $rows[] = $this->out($user, $got, $i === 0 ? $text : null, is_array($sent) ? self::fileOf($sent, $got) : null, $sent, $error, TelegramSenderBotMessage::VIA_PANEL, [
+                'media' => $media,
+                'reply_to' => $i === 0 ? $replyTo : null,
+                'admin_user_id' => $adminId,
+            ]);
+        }
+
+        return $rows;
+    }
+
+    /**
+     * The admin's own text changed in Telegram too (a text from the panel).
+     *
+     * @return string|null why it could not be
+     */
+    public function edit(TelegramSenderBotMessage $row, string $text): ?string
+    {
+        if (! self::editable($row)) {
+            return __('driver_check.sender_bot.errors.not_editable');
+        }
+
+        $api = $this->settings->api()?->plain();
+
+        if ($api === null) {
+            return 'no bot';
+        }
+
+        $user = $row->user;
+
+        try {
+            $api->call('editMessageText', [
+                'chat_id' => $user->telegram_user_id,
+                'message_id' => $row->chat_message_id,
+                'text' => __('sender_bot.admin_says', [], $user->locale()) . "\n\n" . $text,
+            ]);
+        } catch (BotApiError $e) {
+            /* The same text again is no error. */
+            if (! str_contains($e->getMessage(), 'not modified')) {
+                return mb_substr($e->reason(), 0, 255);
+            }
+        }
+
+        $row->forceFill(['text' => $text, 'edited_at' => now()])->save();
+
+        return null;
+    }
+
+    /**
+     * The admin's message taken away from the person's chat (Telegram lets
+     * a bot do it for 48 hours).
+     *
+     * @return string|null why it could not be
+     */
+    public function delete(TelegramSenderBotMessage $row): ?string
+    {
+        if (! self::deletable($row)) {
+            return __('driver_check.sender_bot.errors.not_deletable');
+        }
+
+        if ($row->chat_message_id !== null) {
+            $api = $this->settings->api()?->plain();
+
+            if ($api === null) {
+                return 'no bot';
+            }
+
+            try {
+                $api->call('deleteMessage', ['chat_id' => $row->user->telegram_user_id, 'message_id' => $row->chat_message_id]);
+            } catch (BotApiError $e) {
+                /* Already gone there: deleted here too. */
+                if (! str_contains($e->getMessage(), 'not found')) {
+                    return mb_substr($e->reason(), 0, 255);
+                }
+            }
+        }
+
+        $row->forceFill(['deleted_at' => now()])->save();
+
+        return null;
+    }
+
+    /** The admin's text from the panel, delivered and still there. */
+    public static function editable(TelegramSenderBotMessage $row): bool
+    {
+        return $row->direction === TelegramSenderBotMessage::OUT
+            && $row->via === TelegramSenderBotMessage::VIA_PANEL
+            && $row->kind === 'text'
+            && $row->chat_message_id !== null
+            && $row->deleted_at === null;
+    }
+
+    /** The admin's message (panel or bot), not yet deleted; a failed one is only taken off the page. */
+    public static function deletable(TelegramSenderBotMessage $row): bool
+    {
+        return $row->direction === TelegramSenderBotMessage::OUT
+            && $row->via !== TelegramSenderBotMessage::VIA_AUTO
+            && $row->deleted_at === null
+            && ($row->chat_message_id === null || $row->created_at === null || $row->created_at->gt(now()->subHours(48)));
     }
 
     /** The admin has seen what the person wrote. */
@@ -256,9 +413,9 @@ final class SenderBotChat
     /**
      * @param mixed $sent what Telegram answered (the message), or null
      */
-    private function out(TelegramSenderBotUser $user, string $kind, ?string $text, ?string $file, mixed $sent, ?string $error, string $via): TelegramSenderBotMessage
+    private function out(TelegramSenderBotUser $user, string $kind, ?string $text, ?string $file, mixed $sent, ?string $error, string $via, array $extra = []): TelegramSenderBotMessage
     {
-        $row = TelegramSenderBotMessage::query()->create([
+        $row = TelegramSenderBotMessage::query()->create($extra + [
             'sender_bot_user_id' => $user->id,
             'direction' => TelegramSenderBotMessage::OUT,
             'kind' => $kind,
@@ -393,6 +550,74 @@ final class SenderBotChat
         $id = is_array($media) ? ($media['file_id'] ?? null) : null;
 
         return is_string($id) ? mb_substr($id, 0, 255) : null;
+    }
+
+    /**
+     * What Telegram says of a message's file: name, mime, size, duration,
+     * width, height, emoji. Null: no file.
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function mediaOf(array $message, string $kind): ?array
+    {
+        $media = $message[$kind] ?? null;
+
+        if ($kind === 'photo' && is_array($media)) {
+            $media = end($media);
+        }
+
+        if (! is_array($media) || ! isset($media['file_id'])) {
+            return null;
+        }
+
+        $meta = array_filter([
+            'name' => isset($media['file_name']) ? mb_substr((string) $media['file_name'], 0, 255) : null,
+            'mime' => isset($media['mime_type']) ? mb_substr((string) $media['mime_type'], 0, 100) : null,
+            'size' => isset($media['file_size']) ? (int) $media['file_size'] : null,
+            'duration' => isset($media['duration']) ? (int) $media['duration'] : null,
+            'width' => isset($media['width']) ? (int) $media['width'] : (isset($media['length']) ? (int) $media['length'] : null),
+            'height' => isset($media['height']) ? (int) $media['height'] : (isset($media['length']) ? (int) $media['length'] : null),
+            'emoji' => $media['emoji'] ?? null,
+            'animated' => ! empty($media['is_animated']) ? true : null,
+            'video' => ! empty($media['is_video']) ? true : null,
+            'title' => isset($media['title']) ? mb_substr((string) $media['title'], 0, 100) : null,
+            'performer' => isset($media['performer']) ? mb_substr((string) $media['performer'], 0, 100) : null,
+        ], static fn ($v) => $v !== null);
+
+        return $meta !== [] ? $meta : null;
+    }
+
+    /** The message of the same chat this one answers. */
+    public static function replyOf(array $message): ?int
+    {
+        $id = $message['reply_to_message']['message_id'] ?? null;
+
+        return is_numeric($id) ? (int) $id : null;
+    }
+
+    private static function replyParameters(?int $replyTo): ?array
+    {
+        return $replyTo !== null && $replyTo > 0 ? ['message_id' => $replyTo, 'allow_sending_without_reply' => true] : null;
+    }
+
+    /**
+     * How a file from the panel goes: [Bot API method, its field = the kind].
+     *
+     * @return array{0: string, 1: string}
+     */
+    private static function methodFor(UploadedFile $file): array
+    {
+        $ext = strtolower($file->getClientOriginalExtension());
+        $size = (int) $file->getSize();
+
+        return match (true) {
+            in_array($ext, ['jpg', 'jpeg', 'png', 'webp'], true) && $size <= 10 * 1024 * 1024 => ['sendPhoto', 'photo'],
+            $ext === 'gif' => ['sendAnimation', 'animation'],
+            in_array($ext, ['mp4', 'mov', 'm4v'], true) => ['sendVideo', 'video'],
+            in_array($ext, ['ogg', 'oga', 'opus'], true) => ['sendVoice', 'voice'],
+            in_array($ext, ['mp3', 'm4a', 'wav', 'flac'], true) => ['sendAudio', 'audio'],
+            default => ['sendDocument', 'document'],
+        };
     }
 
     private function quietly(callable $call): void

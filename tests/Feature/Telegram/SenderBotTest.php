@@ -21,6 +21,7 @@ use App\Models\Telegram\TelegramSetting;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
@@ -55,6 +56,7 @@ final class SenderBotTest extends TestCase
         (include database_path('migrations/2026_12_02_120000_add_operators_to_telegram_sender_bot.php'))->up();
         (include database_path('migrations/2026_12_02_180000_create_telegram_sender_bot_messages_table.php'))->up();
         (include database_path('migrations/2026_12_04_120000_add_whole_dialog_to_telegram_sender_bot_messages.php'))->up();
+        (include database_path('migrations/2026_12_04_180000_add_chat_extras_to_telegram_sender_bot_messages.php'))->up();
 
         /* Our people: the bot lets them in at once. */
         Schema::create('operation_users', function (Blueprint $table): void {
@@ -767,6 +769,87 @@ final class SenderBotTest extends TestCase
         $this->assertSame(0, $chats['unread']);
         $this->assertSame('Ещё одно', $chats['latest'][0]['text']);
         $this->assertSame('out', $chats['latest'][0]['direction']);
+    }
+
+    public function test_the_chat_shows_files_and_quotes_and_the_admin_sends_files_changes_and_takes_back(): void
+    {
+        $this->signIn();
+        $person = $this->pending();
+
+        /* A photo with a caption, then a text answering it. */
+        $photo = $this->message('', id: 90);
+        unset($photo['text']);
+        $photo['caption'] = 'вот скрин';
+        $photo['photo'] = [['file_id' => 'small', 'width' => 90, 'height' => 60], ['file_id' => 'BIG', 'width' => 800, 'height' => 600, 'file_size' => 1234]];
+        $this->webhook(['message' => $photo]);
+        $quote = $this->message('это про него', id: 91);
+        $quote['reply_to_message'] = ['message_id' => 90];
+        $this->webhook(['message' => $quote]);
+
+        $thread = $this->getJson('/api/telegram/sender-bot/chats/' . $person->id)->assertOk()->json();
+        $in = collect($thread['messages'])->where('direction', 'in')->values();
+        $this->assertSame('photo', $in[0]['kind']);
+        $this->assertSame(800, $in[0]['media']['width']);
+        $this->assertNotNull($in[0]['file']);
+        $this->assertSame($in[0]['id'], $in[1]['reply']['id'], 'the quoted message is found');
+        $this->assertSame('вот скрин', $in[1]['reply']['text']);
+        $this->assertSame(1, $thread['card']['counts']['media'], 'the photo is in the card');
+        $this->assertSame($in[0]['id'], $thread['first_unread']);
+
+        /* The file itself: taken from Telegram by the bot once. */
+        $this->answers['getFile'] = fn (array $p) => ['ok' => true, 'result' => ['file_path' => 'photos/file_1.jpg']];
+        $cached = storage_path('app/private/sender-bot-files/' . sha1('BIG'));
+        @unlink($cached);
+        $this->get($in[0]['file'])->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        $this->assertFileExists($cached);
+        $this->assertSame('BIG', $this->last('getFile')['file_id']);
+        @unlink($cached);
+
+        /* The admin answers with a photo and a file, quoting the person's message. */
+        $before = TelegramSenderBotMessage::query()->max('id');
+        $this->answers['sendPhoto'] = fn () => ['ok' => true, 'result' => ['message_id' => 200, 'photo' => [['file_id' => 'OUT_PHOTO', 'width' => 10, 'height' => 10]]]];
+        $this->answers['sendDocument'] = fn () => ['ok' => true, 'result' => ['message_id' => 201, 'document' => ['file_id' => 'OUT_DOC', 'file_name' => 'act.pdf', 'mime_type' => 'application/pdf']]];
+
+        $this->post('/api/telegram/sender-bot/chats/' . $person->id, [
+            'text' => 'Смотрите',
+            'reply_to' => 91,
+            'files' => [UploadedFile::fake()->image('a.jpg'), UploadedFile::fake()->create('act.pdf', 10, 'application/pdf')],
+        ], ['Accept' => 'application/json'])->assertOk()->assertJsonCount(2, 'rows');
+
+        $parts = fn (string $method) => collect($this->last($method))->pluck('contents', 'name');
+        $this->assertStringContainsString('Смотрите', $parts('sendPhoto')['caption']);
+        $this->assertSame(91, json_decode($parts('sendPhoto')['reply_parameters'], true)['message_id']);
+        $this->assertFalse($parts('sendDocument')->has('caption'), 'the text goes under the first file only');
+
+        $new = TelegramSenderBotMessage::query()->where('id', '>', $before)->orderBy('id')->get();
+        $this->assertSame(['photo', 'document'], $new->pluck('kind')->all());
+        $this->assertSame(['OUT_PHOTO', 'OUT_DOC'], $new->pluck('file_id')->all());
+        $this->assertSame('act.pdf', $new[1]->media['name']);
+        $this->assertSame(91, $new[0]->reply_to);
+        $this->assertSame(auth()->id(), $new[0]->admin_user_id);
+
+        /* Asked every few seconds: only what is new, with who of the panel wrote it. */
+        $newer = $this->getJson('/api/telegram/sender-bot/chats/' . $person->id . '?after=' . $before)->assertOk()->json('messages');
+        $this->assertSame([$new[0]->id, $new[1]->id], array_column($newer, 'id'));
+        $this->assertSame('Checker', $newer[0]['admin']);
+        $this->assertSame('это про него', $newer[0]['reply']['text']);
+
+        /* A text of the panel is changed in Telegram too; a photo is not. */
+        $this->answers['sendMessage'] = fn () => ['ok' => true, 'result' => ['message_id' => 202]];
+        $text = $this->postJson('/api/telegram/sender-bot/chats/' . $person->id, ['text' => 'опечатка'])->assertOk()->json('row');
+        $this->assertTrue($text['can_edit']);
+        $this->patchJson('/api/telegram/sender-bot/chats/messages/' . $text['id'], ['text' => 'исправил'])->assertOk()->assertJsonPath('row.edited', true);
+        $this->assertSame(202, $this->last('editMessageText')['message_id']);
+        $this->assertStringContainsString('исправил', $this->last('editMessageText')['text']);
+        $this->patchJson('/api/telegram/sender-bot/chats/messages/' . $new[0]->id, ['text' => 'x'])->assertStatus(422);
+
+        /* Taken back from the person's chat. */
+        $this->deleteJson('/api/telegram/sender-bot/chats/messages/' . $text['id'])->assertOk();
+        $this->assertSame(202, $this->last('deleteMessage')['message_id']);
+        $this->assertNotNull(TelegramSenderBotMessage::query()->find($text['id'])->deleted_at);
+        $this->deleteJson('/api/telegram/sender-bot/chats/messages/' . $text['id'])->assertStatus(422);
+        /* A person's message is not the admin's to delete. */
+        $this->deleteJson('/api/telegram/sender-bot/chats/messages/' . $in[0]['id'])->assertStatus(422);
     }
 
     public function test_the_whole_dialog_is_kept_what_they_write_press_and_what_the_bot_says(): void

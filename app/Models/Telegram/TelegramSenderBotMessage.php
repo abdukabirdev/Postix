@@ -44,13 +44,18 @@ class TelegramSenderBotMessage extends Model
         'to_admin',
         'text',
         'file_id',
+        'media',
         'buttons',
         'chat_message_id',
+        'reply_to',
         'admin_message_id',
         'admin_header_id',
         'via',
+        'admin_user_id',
         'error',
         'read_at',
+        'edited_at',
+        'deleted_at',
     ];
 
     protected function casts(): array
@@ -58,10 +63,15 @@ class TelegramSenderBotMessage extends Model
         return [
             'to_admin' => 'boolean',
             'buttons' => 'array',
+            'media' => 'array',
             'chat_message_id' => 'integer',
+            'reply_to' => 'integer',
+            'admin_user_id' => 'integer',
             'admin_message_id' => 'integer',
             'admin_header_id' => 'integer',
             'read_at' => 'datetime',
+            'edited_at' => 'datetime',
+            'deleted_at' => 'datetime',
             'created_at' => 'datetime',
         ];
     }

@@ -38,6 +38,78 @@ const EVENT_TONES = {
 
 const FIRST_FILTER = { requests: 'pending' };
 
+/* The conversations page: a person's colour by their id. */
+/* The voice and audio of the dialog play through one player. */
+let chatPlayer = null;
+
+const CHAT_CARD = 'dc-sender-chat-card';
+
+const CHAT_DRAFTS = 'dc-sender-chat-drafts';
+
+/* The open dialog asks for new messages this often; the list, when the tab is hidden, this often. */
+const CHAT_POLL = 3000;
+
+const CHAT_HIDDEN_POLL = 20000;
+
+/* The card on the right: as the admin left it; on a wide screen open at first. */
+function savedCard() {
+    const saved = window.localStorage?.getItem(CHAT_CARD);
+
+    return saved === null || saved === undefined ? window.innerWidth >= 1400 : saved === '1';
+}
+
+function chatDrafts() {
+    try {
+        return JSON.parse(window.localStorage?.getItem(CHAT_DRAFTS) || '{}') || {};
+    } catch (_) {
+        return {};
+    }
+}
+
+/* A short "ding" made on the spot (no sound file). */
+function chatDing() {
+    try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new Ctx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.08);
+        gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.35);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.4);
+        osc.onended = () => ctx.close();
+    } catch (_) {
+        /* No sound: nothing lost. */
+    }
+}
+
+/* A voice's bars: the same for the same message (seeded by its id). */
+function chatBars(id, count = 36) {
+    let seed = (Number(id) || 1) * 9301 + 49297;
+    const bars = [];
+
+    for (let i = 0; i < count; i++) {
+        seed = (seed * 9301 + 49297) % 233280;
+        bars.push(25 + Math.round((seed / 233280) * 75));
+    }
+
+    return bars;
+}
+
+const CHAT_COLORS = [
+    'bg-brand-100 text-brand-700 dark:bg-brand-500/20 dark:text-brand-300',
+    'bg-success-100 text-success-700 dark:bg-success-500/20 dark:text-success-300',
+    'bg-warning-100 text-warning-700 dark:bg-warning-500/20 dark:text-warning-300',
+    'bg-error-100 text-error-700 dark:bg-error-500/20 dark:text-error-300',
+    'bg-blue-light-100 text-blue-light-700 dark:bg-blue-light-500/20 dark:text-blue-light-300',
+    'bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-300',
+];
+
 /* The links page: what narrows it (the owner, 12-04: more days, more filters). */
 const LINK_FILTERS = { period: '7d', from: '', to: '', who: 'all', kind: '', name: '', post: '', group: '', device: '', visitor: '', step: '' };
 
@@ -126,6 +198,41 @@ export function senderBotPage(config) {
         chatOlder: false,
         thread: null,
         chatText: '',
+        /* The list: everyone or only the unread ones. */
+        chatList: 'all',
+        /* Long messages opened in full: id => true. */
+        chatExpanded: {},
+        /* Scrolled up from the end; something new came below meanwhile. */
+        chatAway: false,
+        chatNew: false,
+        /* The answers on their way, shown at once (Telegram's clock). */
+        chatSending: [],
+        /* The answer quotes this message / changes this one of the admin. */
+        chatReply: null,
+        chatEditing: null,
+        /* Files picked, pasted or dropped: { file, url, name, size, image }. */
+        chatFiles: [],
+        chatDrag: false,
+        /* The photo viewer: { items: [{ url, kind, name, download }], index } or null. */
+        chatViewer: null,
+        /* The person's card on the right (remembered), the note typed in it. */
+        chatCard: savedCard(),
+        chatNote: null,
+        /* Search in the open dialog. */
+        chatSearch: null,
+        /* The voice or audio playing: { id, playing, at, length, speed }. */
+        chatAudio: { id: null, playing: false, at: 0, length: 0, speed: 1 },
+        /* The "Unread" line: the first message not seen when the dialog was opened. */
+        chatUnreadFrom: null,
+        /* A message to light up after a jump to it. */
+        chatLit: null,
+        chatTimer: null,
+        chatPolling: false,
+        chatListAt: 0,
+        /* Files Telegram did not give (an earlier bot's): id => true. */
+        chatBroken: {},
+        /* The unread total last seen: more = a sound and "(N)" in the tab. */
+        chatHeard: null,
 
         token: '',
         replacing: false,
@@ -156,10 +263,16 @@ export function senderBotPage(config) {
                     this.load(true);
                 }
             }, REFRESH);
+
+            if (this.part === 'chats') {
+                this.chatStart();
+            }
         },
 
         destroy() {
             clearInterval(this.timer);
+            clearInterval(this.chatTimer);
+            chatPlayer?.pause();
         },
 
         async load(quiet = false) {
@@ -190,6 +303,10 @@ export function senderBotPage(config) {
                 if (rows !== null && !(quiet && (this.part === 'history' || this.part === 'links') && this.rows.length > rows.length)) {
                     this.rows = rows;
                     this.rowsLoaded = true;
+
+                    if (this.part === 'chats') {
+                        this.chatHear();
+                    }
                 }
 
                 /* Our addresses: the list in the box once it is known. */
@@ -494,14 +611,130 @@ export function senderBotPage(config) {
 
         /* ---------- The conversations ---------- */
 
+        /* The open dialog asks for new messages every few seconds; a hidden tab only watches the list. */
+        chatStart() {
+            this.chatTimer = setInterval(() => {
+                if (document.visibilityState === 'visible') {
+                    this.chatPoll();
+                } else if (Date.now() - (this.chatListAt || 0) >= CHAT_HIDDEN_POLL) {
+                    this.chatListAt = Date.now();
+                    this.loadRows().then((rows) => {
+                        if (rows !== null) {
+                            this.rows = rows;
+                            this.chatHear();
+                        }
+                    }).catch(() => {});
+                }
+            }, CHAT_POLL);
+
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') {
+                    this.chatTitle(0);
+                }
+            });
+
+            window.addEventListener('keydown', (event) => {
+                if (event.key === 'Escape') {
+                    if (this.chatViewer) {
+                        this.chatViewer = null;
+                    } else if (this.chatSearch !== null) {
+                        this.chatSearch = null;
+                    } else if (this.chatEditing || this.chatReply) {
+                        this.chatCancel();
+                    }
+                } else if (this.chatViewer && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {
+                    this.chatView(event.key === 'ArrowRight' ? 1 : -1);
+                }
+            });
+        },
+
+        /* New messages of the open dialog (only the ones after the last shown). */
+        async chatPoll() {
+            if (!this.thread || this.chatPolling || this.chatSending.length) {
+                return;
+            }
+
+            const id = this.thread.user.id;
+            const after = Math.max(0, ...this.thread.messages.map((m) => m.id));
+            this.chatPolling = true;
+
+            try {
+                const json = await requestJson(this.url('chat', id) + '?after=' + after);
+
+                if (!this.thread || this.thread.user.id !== id || !json.messages.length) {
+                    return;
+                }
+
+                const known = new Set(this.thread.messages.map((m) => m.id));
+                const fresh = json.messages.filter((m) => !known.has(m.id));
+
+                if (!fresh.length) {
+                    return;
+                }
+
+                this.thread.messages = [...this.thread.messages, ...fresh];
+                this.thread.user = json.user;
+                this.$store.dcSenderBadge?.set((this.data?.counts?.pending ?? 0) + (json.unread ?? 0));
+                this.chatArrived(fresh.some((m) => m.direction === 'in'));
+            } catch (_) {
+                /* The next try comes in a few seconds. */
+            } finally {
+                this.chatPolling = false;
+            }
+        },
+
+        /* Something new came into the open dialog: down to it, or "new below" while reading above. */
+        chatArrived(fromPerson) {
+            if (!this.chatAway) {
+                this.$nextTick(() => this.chatToBottom());
+            } else {
+                this.chatNew = true;
+            }
+
+            if (fromPerson && document.visibilityState !== 'visible') {
+                chatDing();
+            }
+        },
+
+        /* The list came: more unread than before = a sound, and "(N)" in the tab while it is hidden. */
+        chatHear() {
+            const total = this.chatUnread();
+
+            if (this.chatHeard !== null && total > this.chatHeard) {
+                chatDing();
+
+                if (document.visibilityState !== 'visible') {
+                    this.chatTitle(total);
+                }
+            }
+
+            this.chatHeard = total;
+        },
+
+        chatTitle(count) {
+            const base = document.title.replace(/^\(\d+\)\s/, '');
+            document.title = count > 0 ? `(${count}) ${base}` : base;
+        },
+
         async openChat(id, quiet = false) {
             const first = this.chatOpen !== id;
 
             if (first) {
+                this.chatSaveDraft();
                 this.chatOpen = id;
                 this.thread = null;
-                this.chatText = '';
                 this.chatFilter = 'all';
+                this.chatExpanded = {};
+                this.chatAway = false;
+                this.chatNew = false;
+                this.chatReply = null;
+                this.chatEditing = null;
+                this.chatFiles = [];
+                this.chatSearch = null;
+                this.chatNote = null;
+                this.chatUnreadFrom = null;
+                this.chatText = chatDrafts()[id] ?? '';
+                this.$nextTick(() => this.chatGrow(this.chatEl('input')));
             }
 
             try {
@@ -514,7 +747,7 @@ export function senderBotPage(config) {
                 const lastId = (thread) => Math.max(0, ...(thread?.messages ?? []).map((m) => m.id));
                 const grew = !this.thread || lastId(json) !== lastId(this.thread);
 
-                /* A refresh keeps the earlier messages already shown with "Показать раньше". */
+                /* A refresh keeps the earlier messages already shown above. */
                 if (!first && this.thread) {
                     const oldest = Math.min(...json.messages.map((m) => m.id));
                     const earlier = this.thread.messages.filter((m) => m.id < oldest);
@@ -523,32 +756,37 @@ export function senderBotPage(config) {
                         json.messages = [...earlier, ...json.messages];
                         json.more = this.thread.more;
                     }
+
+                    json.card = json.card ?? this.thread.card;
+                }
+
+                if (first) {
+                    this.chatUnreadFrom = json.first_unread ?? null;
                 }
 
                 this.thread = json;
+
+                if (this.chatNote === null) {
+                    this.chatNote = json.card?.note ?? '';
+                }
 
                 const row = this.rows.find((c) => c.user?.id === id);
 
                 if (row) {
                     row.unread = 0;
+                    this.chatHeard = this.chatUnread();
                 }
 
                 this.$store.dcSenderBadge?.set((this.data?.counts?.pending ?? 0) + (json.unread ?? 0));
 
-                if (first || grew) {
-                    this.$nextTick(() => {
-                        const box = this.$refs.chatScroll;
-
-                        if (box) {
-                            box.scrollTop = box.scrollHeight;
-                        }
-                    });
-                }
-
                 if (first) {
+                    this.$nextTick(() => this.chatLand(id));
+
                     const url = new URL(window.location.href);
                     url.searchParams.set('user', id);
                     window.history.replaceState({}, '', url);
+                } else if (grew) {
+                    this.chatArrived(false);
                 }
             } catch (error) {
                 if (!quiet) {
@@ -557,26 +795,383 @@ export function senderBotPage(config) {
             }
         },
 
+        /* The answer: text, files, a quote - or the change of the admin's own text. */
         async sendChat() {
+            if (this.chatEditing) {
+                return this.saveEdit();
+            }
+
+            const text = this.chatText.trim();
+            const files = this.chatFiles;
+            const reply = this.chatReply;
+
+            if (!this.thread || (text === '' && !files.length) || this.chatSending.length) {
+                return;
+            }
+
+            const id = this.thread.user.id;
+            const before = Math.max(0, ...this.thread.messages.map((m) => m.id));
+            const now = new Date().toISOString();
+            const replyShown = reply ? { id: reply.id, direction: reply.direction, via: reply.via, kind: reply.kind, text: reply.text } : null;
+
+            /* Shown at once, with the clock; the real ones replace them. */
+            this.chatSending = files.length
+                ? files.map((f, i) => ({
+                    id: 'sending-' + i, direction: 'out', via: 'panel', at: now, sending: true,
+                    kind: f.image ? 'photo' : 'document', text: i === 0 ? text || null : null,
+                    local: f.url, media: { name: f.name, size: f.size }, reply: i === 0 ? replyShown : null,
+                }))
+                : [{ id: 'sending-0', direction: 'out', via: 'panel', kind: 'text', text, at: now, sending: true, reply: replyShown }];
+
+            this.chatText = '';
+            this.chatFiles = [];
+            this.chatReply = null;
+            this.chatSaveDraft();
+            this.$nextTick(() => {
+                this.chatGrow(this.chatEl('input'));
+                this.chatToBottom();
+            });
+
+            const form = new FormData();
+
+            if (text !== '') {
+                form.append('text', text);
+            }
+
+            if (reply?.chat_message_id) {
+                form.append('reply_to', reply.chat_message_id);
+            }
+
+            files.forEach((f) => form.append('files[]', f.file, f.name));
+
+            let failed = null;
+
+            try {
+                const response = await fetch(this.url('chatSend', id), {
+                    method: 'POST',
+                    headers: {
+                        Accept: 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '',
+                    },
+                    credentials: 'same-origin',
+                    body: form,
+                });
+                const json = await response.json().catch(() => ({}));
+
+                if (!response.ok) {
+                    /* 413: the web server took less than the files weigh. */
+                    failed = response.status === 413 ? t.chats.too_large_server : (json.message || `HTTP ${response.status}`);
+                }
+            } catch (error) {
+                failed = error?.message || t.load_failed;
+            }
+
+            this.chatSending = [];
+            await this.openChat(id, true);
+
+            /* Telegram refused it: it stays in the dialog with the reason. Not even kept: all back in the box. */
+            const kept = (this.thread?.messages ?? []).some((m) => m.id > before && m.direction === 'out' && m.via === 'panel');
+
+            if (failed && !kept) {
+                this.chatText = text;
+                this.chatFiles = files;
+                this.chatReply = reply;
+                notify(failed, false);
+            } else {
+                files.forEach((f) => URL.revokeObjectURL(f.url));
+            }
+
+            this.$nextTick(() => this.chatToBottom());
+            this.load(true);
+        },
+
+        /* The admin's own text into the box to change it (↑ in an empty box: the last one). */
+        startEdit(message) {
+            if (!message?.can_edit) {
+                return;
+            }
+
+            this.chatReply = null;
+            this.chatEditing = message;
+            this.chatText = message.text || '';
+            this.$nextTick(() => {
+                this.chatGrow(this.chatEl('input'));
+                this.chatEl('input')?.focus();
+            });
+        },
+
+        async saveEdit() {
+            const message = this.chatEditing;
             const text = this.chatText.trim();
 
-            if (this.busy || !this.thread || text === '') {
+            if (!message || text === '' || this.busy) {
+                return;
+            }
+
+            if (text === (message.text || '')) {
+                this.chatCancel();
+
                 return;
             }
 
             this.busy = true;
 
             try {
-                const json = await requestJson(this.url('chatSend', this.thread.user.id), 'POST', { text });
+                const json = await requestJson(this.url('chatMessage', message.id), 'PATCH', { text });
+                const row = this.thread?.messages.find((m) => m.id === message.id);
 
-                this.chatText = '';
-                notify(json.message, true);
+                if (row && json.row) {
+                    Object.assign(row, json.row);
+                }
+
+                this.chatCancel();
             } catch (error) {
                 notify(error?.message || t.load_failed, false);
             } finally {
                 this.busy = false;
-                await this.openChat(this.thread.user.id, true);
-                this.load(true);
+            }
+        },
+
+        async deleteMessage(message) {
+            if (!message?.can_delete || !window.confirm(t.chats.confirm_delete)) {
+                return;
+            }
+
+            try {
+                const json = await requestJson(this.url('chatMessage', message.id), 'DELETE');
+                const row = this.thread?.messages.find((m) => m.id === message.id);
+
+                if (row) {
+                    Object.assign(row, { deleted: true, can_edit: false, can_delete: false });
+                }
+
+                notify(json.message, true);
+            } catch (error) {
+                notify(error?.message || t.load_failed, false);
+            }
+        },
+
+        startReply(message) {
+            if (!message?.chat_message_id) {
+                return;
+            }
+
+            this.chatEditing = null;
+            this.chatReply = message;
+            this.$nextTick(() => this.chatEl('input')?.focus());
+        },
+
+        chatCancel() {
+            if (this.chatEditing) {
+                this.chatText = chatDrafts()[this.chatOpen] ?? '';
+            }
+
+            this.chatEditing = null;
+            this.chatReply = null;
+            this.$nextTick(() => this.chatGrow(this.chatEl('input')));
+        },
+
+        copyText(message) {
+            navigator.clipboard?.writeText(message.text || '').then(() => notify(t.chats.copied_text, true)).catch(() => {});
+        },
+
+        /* ---- Files: picked, pasted, dropped ---- */
+
+        chatAdd(list) {
+            const room = 10 - this.chatFiles.length;
+            const files = Array.from(list || []).slice(0, Math.max(0, room));
+
+            for (const file of files) {
+                if (file.size > 50 * 1024 * 1024) {
+                    notify(t.chats.too_big.replace(':name', file.name), false);
+                    continue;
+                }
+
+                this.chatFiles.push({
+                    file,
+                    name: file.name || 'file',
+                    size: file.size,
+                    image: /^image\/(jpeg|png|webp)$/.test(file.type),
+                    url: URL.createObjectURL(file),
+                });
+            }
+
+            if (list && list.length > files.length) {
+                notify(t.chats.ten_files, false);
+            }
+
+            this.$nextTick(() => this.chatEl('input')?.focus());
+        },
+
+        chatRemoveFile(index) {
+            const [gone] = this.chatFiles.splice(index, 1);
+
+            if (gone) {
+                URL.revokeObjectURL(gone.url);
+            }
+        },
+
+        chatPaste(event) {
+            const files = Array.from(event.clipboardData?.files || []);
+
+            if (files.length) {
+                event.preventDefault();
+                this.chatAdd(files);
+            }
+        },
+
+        chatDrop(event) {
+            this.chatDrag = false;
+
+            if (event.dataTransfer?.files?.length) {
+                this.chatAdd(event.dataTransfer.files);
+            }
+        },
+
+        /* ---- Drafts: what was typed stays with the person ---- */
+
+        chatSaveDraft() {
+            if (this.chatOpen === null || this.chatEditing) {
+                return;
+            }
+
+            const drafts = chatDrafts();
+            const text = (this.chatText || '').trim();
+
+            if (text) {
+                drafts[this.chatOpen] = this.chatText;
+            } else {
+                delete drafts[this.chatOpen];
+            }
+
+            try {
+                window.localStorage?.setItem(CHAT_DRAFTS, JSON.stringify(drafts));
+            } catch (_) {
+                /* A full storage: the draft is only lost. */
+            }
+        },
+
+        chatDraftOf(userId) {
+            return this.chatOpen === userId ? '' : (chatDrafts()[userId] ?? '');
+        },
+
+        /* ---- Scrolling ---- */
+
+        /* Back to the list (small screens), the address without ?user=. */
+        closeChat() {
+            this.chatSaveDraft();
+            this.chatOpen = null;
+            this.thread = null;
+
+            const url = new URL(window.location.href);
+            url.searchParams.delete('user');
+            window.history.replaceState({}, '', url);
+        },
+
+        /*
+         * A dialog just opened: at the first unread one, else at the end. The
+         * messages are drawn a moment later than the data comes: tried again
+         * until they are there.
+         */
+        chatLand(id, tries = 15) {
+            const box = this.chatEl('scroll');
+            const line = this.chatUnreadFrom ? box?.querySelector('[data-unread-line]') : null;
+            const drawn = box && box.querySelector('[data-message]') && (!this.chatUnreadFrom || line);
+
+            if (this.chatOpen !== id) {
+                return;
+            }
+
+            if (!drawn) {
+                if (tries > 0) {
+                    setTimeout(() => this.chatLand(id, tries - 1), 80);
+                }
+
+                return;
+            }
+
+            if (line) {
+                box.scrollTop = Math.max(0, line.offsetTop - box.offsetTop - 12);
+                this.chatScrolled(box);
+            } else {
+                this.chatToBottom();
+            }
+        },
+
+        /* The dialog's own elements (refs inside x-if templates are not seen from the methods). */
+        chatEl(name) {
+            return document.querySelector(`[data-chat="${name}"]`);
+        },
+
+        chatToBottom() {
+            const box = this.chatEl('scroll');
+
+            if (box) {
+                box.scrollTop = box.scrollHeight;
+            }
+
+            this.chatAway = false;
+            this.chatNew = false;
+        },
+
+        /* Near the top: the earlier ones come by themselves; far from the end: the "down" button. */
+        chatScrolled(box) {
+            if (!box) {
+                return;
+            }
+
+            this.chatAway = box.scrollHeight - box.scrollTop - box.clientHeight > 160;
+
+            if (!this.chatAway) {
+                this.chatNew = false;
+            }
+
+            if (box.scrollTop < 120 && this.thread?.more && !this.chatOlder && this.chatFilter === 'all' && this.chatSearch === null) {
+                this.loadOlder();
+            }
+        },
+
+        /* To a quoted message: scrolled to and lit up a moment. */
+        chatJump(id) {
+            const el = id ? this.chatEl('scroll')?.querySelector(`[data-message="${id}"]`) : null;
+
+            if (!el) {
+                notify(t.chats.not_loaded, false);
+
+                return;
+            }
+
+            el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            this.chatLit = id;
+            setTimeout(() => {
+                if (this.chatLit === id) {
+                    this.chatLit = null;
+                }
+            }, 1600);
+        },
+
+        /* The answer box grows with its text, up to about 8 lines. */
+        chatGrow(el) {
+            if (!el) {
+                return;
+            }
+
+            el.style.height = 'auto';
+            el.style.height = Math.min(el.scrollHeight, 200) + 'px';
+        },
+
+        chatKey(event) {
+            if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !window.matchMedia('(pointer: coarse)').matches) {
+                event.preventDefault();
+                this.sendChat();
+            } else if (event.key === 'ArrowUp' && this.chatText === '' && !this.chatEditing) {
+                const last = [...(this.thread?.messages ?? [])].reverse().find((m) => m.can_edit);
+
+                if (last) {
+                    event.preventDefault();
+                    this.startEdit(last);
+                }
             }
         },
 
@@ -587,7 +1182,7 @@ export function senderBotPage(config) {
             }
 
             const id = this.thread.user.id;
-            const box = this.$refs.chatScroll;
+            const box = this.chatEl('scroll');
             const from = box ? box.scrollHeight - box.scrollTop : 0;
             this.chatOlder = true;
 
@@ -615,9 +1210,16 @@ export function senderBotPage(config) {
             }
         },
 
-        /* The whole dialog, or only what was written to the admin and the admin's answers. */
+        /* ---- What is shown ---- */
+
+        /* The whole dialog, only what was written to the admin and the admin's answers, or what the search finds. */
         chatMessages() {
             const all = this.thread?.messages ?? [];
+            const query = (this.chatSearch ?? '').trim().toLowerCase();
+
+            if (query) {
+                return all.filter((m) => (m.text || '').toLowerCase().includes(query) || (m.media?.name || '').toLowerCase().includes(query));
+            }
 
             return this.chatFilter === 'admin'
                 ? all.filter((m) => (m.direction === 'in' && m.to_admin) || (m.direction === 'out' && m.via !== 'auto'))
@@ -633,29 +1235,430 @@ export function senderBotPage(config) {
             return message.via === 'auto' ? 'bot' : 'admin';
         },
 
-        /* One line of a conversation in the list: "Вы: ..." for the admin's, "Бот: ..." for the bot's. */
-        chatPreview(message) {
+        /* Who wrote it, above a run of messages. */
+        chatAuthor(message) {
+            const who = this.chatWho(message);
+
+            if (who === 'bot') {
+                return '🤖 ' + t.chats.bot;
+            }
+
+            if (who === 'admin') {
+                return message.admin || (message.via === 'bot' ? t.chats.admin_in_bot : t.chats.you);
+            }
+
+            return this.thread?.user?.name ?? '';
+        },
+
+        /* One line of a conversation in the list: "Вы: ..." for the admin's, "Бот: ..." for the bot's, the draft first. */
+        chatPreview(message, userId = null) {
+            const draft = userId !== null ? this.chatDraftOf(userId) : '';
+
+            if (draft) {
+                return { draft: true, text: draft.replace(/\s+/g, ' ') };
+            }
+
             if (!message) {
-                return '';
+                return { text: '' };
             }
 
             const who = this.chatWho(message);
 
             if (who === 'press') {
-                return `${t.chats.pressed}: ${message.text || '…'}`;
+                return { text: `${t.chats.pressed}: ${message.text || '…'}` };
             }
 
-            const body = message.text || t.chats.kinds[message.kind] || message.kind;
+            const kind = message.kind !== 'text' ? (t.chats.kinds[message.kind] ?? message.kind) + (message.text ? ' ' : '') : '';
+            const body = (message.error ? '⚠ ' : '') + kind + (message.text || '');
+            const prefix = { admin: `${t.chats.you}: `, bot: `${t.chats.bot}: ` }[who] ?? '';
 
-            return { admin: `${t.chats.you}: ${body}`, bot: `${t.chats.bot}: ${body}` }[who] ?? body;
+            return { text: prefix + body };
         },
 
         chatKind(kind) {
             return kind === 'text' ? '' : (t.chats.kinds[kind] ?? kind);
         },
 
-        chatMeta(message) {
-            return [this.time(message.at), message.via && message.via !== 'auto' ? t.chats.via[message.via] : null].filter(Boolean).join(' · ');
+        /* The list on the left: everyone, or the ones with unread messages. */
+        chatRows() {
+            return this.chatList === 'unread' ? this.rows.filter((c) => c.unread > 0) : this.rows;
+        },
+
+        chatUnread() {
+            return this.rows.reduce((sum, c) => sum + (c.unread || 0), 0);
+        },
+
+        /*
+         * The dialog as Telegram shows it: a day line where the day changes,
+         * the "Unread" line, the sender's name only on the first of a run.
+         */
+        chatItems() {
+            const list = [...this.chatMessages(), ...this.chatSending];
+            const items = [];
+            let day = null;
+            let prev = null;
+
+            for (const message of list) {
+                const date = new Date(message.at);
+                const key = date.toDateString();
+
+                if (key !== day) {
+                    items.push({ key: 'day-' + key, day: this.chatDay(date) });
+                    day = key;
+                    prev = null;
+                }
+
+                if (this.chatUnreadFrom && message.id === this.chatUnreadFrom && this.chatSearch === null) {
+                    items.push({ key: 'unread', unread: true });
+                    prev = null;
+                }
+
+                const who = this.chatWho(message);
+                const author = who === 'admin' ? (message.admin || message.via) : who;
+                const first = !prev || prev.author !== author || date - prev.date > 10 * 60 * 1000;
+
+                items.push({ key: 'm-' + message.id, message, who, first });
+                prev = { author, date };
+            }
+
+            return items;
+        },
+
+        chatDay(date) {
+            const today = new Date();
+            const yesterday = new Date();
+            yesterday.setDate(today.getDate() - 1);
+
+            if (date.toDateString() === today.toDateString()) {
+                return t.chats.today;
+            }
+
+            if (date.toDateString() === yesterday.toDateString()) {
+                return t.chats.yesterday;
+            }
+
+            /* The months from the panel's own words: a browser may not know Uzbek ("M12 1"). */
+            const text = t.chats.date_format.replace(':d', date.getDate()).replace(':m', t.chats.months[date.getMonth()]);
+
+            return date.getFullYear() !== today.getFullYear() ? `${text} ${date.getFullYear()}` : text;
+        },
+
+        chatClock(at) {
+            if (!at) {
+                return '';
+            }
+
+            const date = new Date(at);
+
+            return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+        },
+
+        /* In the list: the time today, "Вчера", else the date. */
+        chatWhen(at) {
+            if (!at) {
+                return '';
+            }
+
+            const date = new Date(at);
+            const day = this.chatDay(date);
+
+            return day === t.chats.today
+                ? this.chatClock(at)
+                : (day === t.chats.yesterday ? day : `${String(date.getDate()).padStart(2, '0')}.${String(date.getMonth() + 1).padStart(2, '0')}`);
+        },
+
+        /* "5 мин назад", "вчера в 16:09", "3 декабря". */
+        chatAgo(at) {
+            if (!at) {
+                return '—';
+            }
+
+            const date = new Date(at);
+            const minutes = Math.round((Date.now() - date) / 60000);
+
+            if (minutes < 1) {
+                return t.chats.just_now;
+            }
+
+            if (minutes < 60) {
+                return t.chats.minutes_ago.replace(':n', minutes);
+            }
+
+            const day = this.chatDay(date);
+
+            return day === t.chats.today || day === t.chats.yesterday
+                ? `${day.toLowerCase()} ${this.chatClock(at)}`
+                : day;
+        },
+
+        chatInitials(name) {
+            const words = String(name || '').replace(/[^\p{L}\p{N}\s]/gu, '').trim().split(/\s+/).filter(Boolean);
+
+            return words.length ? words.slice(0, 2).map((w) => w[0]).join('').toUpperCase() : '?';
+        },
+
+        chatColor(id) {
+            return CHAT_COLORS[Math.abs(Number(id) || 0) % CHAT_COLORS.length];
+        },
+
+        /* Telegram's "Bad Request: chat not found" said the way the admin understands it. */
+        chatError(error) {
+            const text = String(error || '');
+            const bot = this.bot?.username ? '@' + this.bot.username : t.chats.bot;
+
+            if (/chat not found/i.test(text)) {
+                return t.chats.errors.not_started.replace(':bot', bot);
+            }
+
+            if (/blocked by the user/i.test(text)) {
+                return t.chats.errors.blocked;
+            }
+
+            if (/deactivated/i.test(text)) {
+                return t.chats.errors.deactivated;
+            }
+
+            return text;
+        },
+
+        /* The admin's last word did not reach the person: why, above the answer box. */
+        chatCantWrite() {
+            const last = [...(this.thread?.messages ?? [])].reverse().find((m) => m.direction === 'out' && m.via !== 'auto' && !m.deleted);
+
+            return last?.error ? this.chatError(last.error) : null;
+        },
+
+        chatLong(message) {
+            const text = String(message.text || '');
+
+            return text.length > 600 || text.split('\n').length > 12;
+        },
+
+        /* The text with its search word lit, safe to put as HTML. */
+        chatMark(text) {
+            const safe = String(text || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            const linked = safe.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer" class="underline underline-offset-2">$1</a>');
+            const query = (this.chatSearch ?? '').trim();
+
+            if (!query) {
+                return linked;
+            }
+
+            const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+            return linked.replace(new RegExp(`(${escaped})(?![^<]*>)`, 'gi'), '<mark class="rounded bg-warning-200 px-0.5 text-gray-900">$1</mark>');
+        },
+
+        /* A quoted message in one line. */
+        chatQuote(reply) {
+            if (!reply) {
+                return { who: '', text: '' };
+            }
+
+            if (!reply.id) {
+                return { who: '', text: t.chats.quote_gone };
+            }
+
+            const who = this.chatWho(reply);
+            const name = { person: this.thread?.user?.name, press: this.thread?.user?.name, bot: t.chats.bot, admin: t.chats.you }[who];
+
+            return { who: name ?? '', text: (reply.kind !== 'text' ? (t.chats.kinds[reply.kind] ?? reply.kind) + ' ' : '') + (reply.text || '') };
+        },
+
+        /* ---- Files in the dialog ---- */
+
+        chatSrc(message) {
+            return message.local || message.file;
+        },
+
+        chatDownload(message) {
+            return message.file ? message.file + '?download=1' : message.local;
+        },
+
+        /* A photo's box: its own proportions, at most 320 wide and 360 high. */
+        chatBox(message) {
+            const w = Number(message.media?.width) || 0;
+            const h = Number(message.media?.height) || 0;
+
+            if (!w || !h) {
+                return 'width: 260px; min-height: 120px';
+            }
+
+            const scale = Math.min(1, 320 / w, 360 / h);
+
+            return `width: ${Math.max(120, Math.round(w * scale))}px; aspect-ratio: ${w} / ${h}`;
+        },
+
+        chatSize(bytes) {
+            const n = Number(bytes) || 0;
+
+            if (n >= 1024 * 1024) {
+                return (n / 1024 / 1024).toFixed(1) + ' MB';
+            }
+
+            return n >= 1024 ? Math.round(n / 1024) + ' KB' : (n ? n + ' B' : '');
+        },
+
+        /* The file's extension, coloured by its family. */
+        chatExt(message) {
+            const name = message.media?.name || '';
+            const ext = (name.includes('.') ? name.split('.').pop() : (message.media?.mime || '').split('/').pop() || message.kind).slice(0, 4).toUpperCase();
+            const tone = /PDF/.test(ext) ? 'bg-error-500' : /XLS|CSV/.test(ext) ? 'bg-success-500' : /DOC|TXT|RTF/.test(ext) ? 'bg-blue-light-500' : /ZIP|RAR|7Z/.test(ext) ? 'bg-warning-500' : 'bg-gray-500';
+
+            return { ext: ext || 'FILE', tone };
+        },
+
+        chatDuration(seconds) {
+            const s = Math.max(0, Math.round(Number(seconds) || 0));
+
+            return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+        },
+
+        chatBars(message) {
+            return chatBars(message.id);
+        },
+
+        /* Play / pause a voice or audio; one at a time. */
+        chatPlay(message) {
+            if (!chatPlayer) {
+                chatPlayer = new Audio();
+                chatPlayer.addEventListener('timeupdate', () => {
+                    this.chatAudio.at = chatPlayer.currentTime;
+                    this.chatAudio.length = Number.isFinite(chatPlayer.duration) ? chatPlayer.duration : this.chatAudio.length;
+                });
+                chatPlayer.addEventListener('ended', () => {
+                    this.chatAudio.playing = false;
+                    this.chatAudio.at = 0;
+                });
+                chatPlayer.addEventListener('pause', () => {
+                    this.chatAudio.playing = false;
+                });
+                chatPlayer.addEventListener('play', () => {
+                    this.chatAudio.playing = true;
+                });
+                chatPlayer.addEventListener('error', () => {
+                    this.chatAudio.playing = false;
+                    notify(t.chats.file_gone, false);
+                });
+            }
+
+            if (this.chatAudio.id === message.id) {
+                chatPlayer.paused ? chatPlayer.play() : chatPlayer.pause();
+
+                return;
+            }
+
+            chatPlayer.pause();
+            chatPlayer.src = this.chatSrc(message);
+            chatPlayer.playbackRate = this.chatAudio.speed;
+            this.chatAudio = { ...this.chatAudio, id: message.id, at: 0, length: Number(message.media?.duration) || 0 };
+            chatPlayer.play().catch(() => {});
+        },
+
+        chatSeek(message, event) {
+            if (this.chatAudio.id !== message.id || !chatPlayer) {
+                this.chatPlay(message);
+
+                return;
+            }
+
+            const box = event.currentTarget.getBoundingClientRect();
+            const share = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
+            const length = this.chatAudio.length || Number(message.media?.duration) || 0;
+
+            if (length) {
+                chatPlayer.currentTime = share * length;
+            }
+        },
+
+        chatSpeed() {
+            const speeds = [1, 1.5, 2];
+            this.chatAudio.speed = speeds[(speeds.indexOf(this.chatAudio.speed) + 1) % speeds.length];
+
+            if (chatPlayer) {
+                chatPlayer.playbackRate = this.chatAudio.speed;
+            }
+        },
+
+        /* How much of this one is played, 0..1. */
+        chatPlayed(message) {
+            if (this.chatAudio.id !== message.id) {
+                return 0;
+            }
+
+            const length = this.chatAudio.length || Number(message.media?.duration) || 0;
+
+            return length ? this.chatAudio.at / length : 0;
+        },
+
+        /* The photo viewer: every photo of the dialog shown, ← → to go through them. */
+        chatOpenViewer(message) {
+            const byId = new Map();
+
+            for (const m of [...(this.thread?.card?.media ?? []), ...(this.thread?.messages ?? [])]) {
+                if (m.kind === 'photo' && m.file && !m.deleted && !this.chatBroken[m.id]) {
+                    byId.set(m.id, m);
+                }
+            }
+
+            const photos = [...byId.values()].sort((a, b) => a.id - b.id);
+            const items = photos.map((m) => ({ id: m.id, url: m.file, download: m.file + '?download=1', text: m.text, at: m.at }));
+            const index = Math.max(0, items.findIndex((i) => i.id === message.id));
+
+            if (!items.length) {
+                items.push({ id: message.id, url: this.chatSrc(message), download: this.chatDownload(message), text: message.text, at: message.at });
+            }
+
+            this.chatViewer = { items, index };
+        },
+
+        chatView(step) {
+            if (!this.chatViewer) {
+                return;
+            }
+
+            const n = this.chatViewer.items.length;
+            this.chatViewer.index = (this.chatViewer.index + step + n) % n;
+        },
+
+        /* ---- The person's card ---- */
+
+        toggleCard() {
+            this.chatCard = !this.chatCard;
+            window.localStorage?.setItem(CHAT_CARD, this.chatCard ? '1' : '0');
+        },
+
+        async saveNote() {
+            if (!this.thread || this.chatNote === null || this.chatNote === (this.thread.card?.note ?? '')) {
+                return;
+            }
+
+            await this.act(this.url('usersUpdate', this.thread.user.id), 'PATCH', { note: this.chatNote.trim() || null }, () => {
+                if (this.thread?.card) {
+                    this.thread.card.note = this.chatNote.trim() || null;
+                }
+            });
+        },
+
+        /* What may be done with the person now: let in, turn away, block, unblock. */
+        chatVerdicts() {
+            const status = this.thread?.user?.status;
+
+            if (status === 'approved') {
+                return ['block'];
+            }
+
+            if (status === 'blocked') {
+                return ['unblock'];
+            }
+
+            return status === 'rejected' ? ['approve'] : ['approve', 'reject'];
+        },
+
+        chatCopyId() {
+            navigator.clipboard?.writeText(String(this.thread?.user.telegram_user_id ?? ''))
+                .then(() => notify(t.chats.copied, true))
+                .catch(() => {});
         },
 
         /* ---------- The link visits ---------- */

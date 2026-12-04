@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Application\Telegram\Support;
 
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 
 /**
@@ -51,6 +52,78 @@ final class BotApi
             throw new BotApiError('NETWORK: ' . mb_substr($e->getMessage(), 0, 200), 0, true);
         }
 
+        return $this->result($response, $method, $params);
+    }
+
+    /**
+     * A call with a file from the disk (sendPhoto, sendDocument ...): the
+     * file goes as $field, the arrays among $params as JSON.
+     *
+     * @param array<string, mixed> $params
+     */
+    public function upload(string $method, array $params, string $field, string $path, string $name, int $timeout = 120): mixed
+    {
+        $fields = [];
+
+        foreach ($params as $key => $value) {
+            if ($value !== null) {
+                $fields[$key] = is_array($value) ? json_encode($value, JSON_UNESCAPED_UNICODE) : (is_bool($value) ? ($value ? 'true' : 'false') : (string) $value);
+            }
+        }
+
+        $stream = fopen($path, 'r');
+
+        try {
+            $response = Http::timeout($timeout)
+                ->connectTimeout(10)
+                ->attach($field, $stream, $name)
+                ->post("https://api.telegram.org/bot{$this->token}/{$method}", $fields);
+        } catch (ConnectionException $e) {
+            throw new BotApiError('NETWORK: ' . mb_substr($e->getMessage(), 0, 200), 0, true);
+        } finally {
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+        }
+
+        return $this->result($response, $method, $params);
+    }
+
+    /**
+     * A file the bot received or sent, saved to $target (Telegram gives a
+     * bot files up to 20 MB). A file_id of another bot is refused.
+     */
+    public function download(string $fileId, string $target, int $timeout = 60): void
+    {
+        $file = $this->call('getFile', ['file_id' => $fileId]);
+        $path = is_array($file) ? ($file['file_path'] ?? null) : null;
+
+        if (! is_string($path) || $path === '') {
+            throw new BotApiError('no file_path', 400);
+        }
+
+        try {
+            $response = Http::timeout($timeout)->connectTimeout(10)->sink($target)->get("https://api.telegram.org/file/bot{$this->token}/{$path}");
+        } catch (ConnectionException $e) {
+            @unlink($target);
+
+            throw new BotApiError('NETWORK: ' . mb_substr($e->getMessage(), 0, 200), 0, true);
+        }
+
+        if (! $response->successful()) {
+            @unlink($target);
+
+            throw new BotApiError('HTTP ' . $response->status(), $response->status());
+        }
+    }
+
+    /**
+     * Telegram's answer: the result (the observer told), or the error.
+     *
+     * @param array<string, mixed> $params
+     */
+    private function result(Response $response, string $method, array $params): mixed
+    {
         $json = $response->json();
 
         if (is_array($json) && ($json['ok'] ?? false) === true) {

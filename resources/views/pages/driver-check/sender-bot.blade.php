@@ -50,6 +50,7 @@
             chats: @js(route('api.telegram.sender-bot.chats')),
             chat: @js(route('api.telegram.sender-bot.chats.show', '__ID__')),
             chatSend: @js(route('api.telegram.sender-bot.chats.store', '__ID__')),
+            chatMessage: @js(route('api.telegram.sender-bot.chats.update', '__ID__')),
         },
         translations: @js(__('driver_check.sender_bot')),
     })"
@@ -716,142 +717,579 @@
                 @endif
 
                 @if ($part === 'chats')
-                {{-- ===================== Conversations ===================== --}}
-                <div class="grid items-start gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
-                    {{-- Everyone who wrote or was written to, the latest first --}}
-                    <x-driver-check.surface class="overflow-hidden">
-                        <div class="border-b border-gray-100 p-3 dark:border-gray-800">
+                {{-- ===================== Conversations: a messenger, as in Telegram ===================== --}}
+                <x-driver-check.surface
+                    class="relative grid h-[calc(100dvh-17.5rem)] min-h-[560px] grid-cols-[minmax(0,1fr)] overflow-hidden lg:grid-cols-[300px_minmax(0,1fr)]"
+                    ::class="chatCard && thread && 'xl:grid-cols-[300px_minmax(0,1fr)_300px]'"
+                >
+                    {{-- Everyone who wrote or was written to, the latest first; on a phone only until one is open --}}
+                    <aside class="min-h-0 flex-col border-gray-100 lg:flex lg:border-r dark:border-gray-800" :class="chatOpen ? 'hidden' : 'flex'">
+                        <div class="flex flex-col gap-2 border-b border-gray-100 p-3 dark:border-gray-800">
                             <x-driver-check.input type="search" autocomplete="off" x-model="search" x-on:input.debounce.400ms="load(true)" :placeholder="__('driver_check.sender_bot.chats.search')" />
+                            <div class="flex gap-1">
+                                <template x-for="key in ['all', 'unread']" :key="key">
+                                    <button
+                                        type="button"
+                                        class="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-medium transition"
+                                        :class="chatList === key ? 'bg-gray-900 text-white dark:bg-white dark:text-gray-900' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/[0.06]'"
+                                        x-on:click="chatList = key"
+                                    >
+                                        <span x-text="t.chats.list_filters[key]"></span>
+                                        <span x-show="key === 'unread' && chatUnread() > 0" class="rounded-full bg-brand-500 px-1.5 text-[10.5px] font-semibold tabular-nums text-white" x-text="chatUnread()"></span>
+                                    </button>
+                                </template>
+                            </div>
                         </div>
 
-                        <div x-show="!rowsLoaded" class="p-4">
-                            <div class="dc-skeleton h-3 w-3/4 rounded bg-gray-100 dark:bg-white/[0.06]"></div>
+                        <div x-show="!rowsLoaded" class="flex flex-col gap-3 p-4">
+                            <div class="dc-skeleton h-10 rounded-lg bg-gray-100 dark:bg-white/[0.06]"></div>
+                            <div class="dc-skeleton h-10 rounded-lg bg-gray-100 dark:bg-white/[0.06]"></div>
                         </div>
 
                         <p x-show="rowsLoaded && rows.length === 0" x-cloak class="dc-none p-4">{{ __('driver_check.sender_bot.chats.empty') }}</p>
+                        <p x-show="rowsLoaded && rows.length > 0 && chatRows().length === 0" x-cloak class="dc-none p-4" x-text="t.chats.no_unread"></p>
 
-                        <ul x-show="rowsLoaded && rows.length > 0" x-cloak class="max-h-[70vh] divide-y divide-gray-100 overflow-y-auto dark:divide-gray-800">
-                            <template x-for="chat in rows" :key="chat.user.id">
-                                <li>
+                        <ul x-show="rowsLoaded" x-cloak class="min-h-0 flex-1 overflow-y-auto py-1">
+                            <template x-for="chat in chatRows()" :key="chat.user.id">
+                                <li class="px-1.5">
                                     <button
                                         type="button"
-                                        class="flex w-full items-start gap-3 px-4 py-3 text-left transition hover:bg-gray-50 dark:hover:bg-white/[0.03]"
-                                        :class="chatOpen === chat.user.id && 'bg-brand-25 dark:bg-brand-500/[0.08]'"
+                                        class="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition"
+                                        :class="chatOpen === chat.user.id ? 'bg-brand-50 dark:bg-brand-500/[0.12]' : 'hover:bg-gray-50 dark:hover:bg-white/[0.04]'"
                                         x-on:click="openChat(chat.user.id)"
                                     >
+                                        <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[13px] font-bold" :class="chatColor(chat.user.id)" x-text="chatInitials(chat.user.name)"></span>
                                         <span class="min-w-0 flex-1">
-                                            <span class="flex items-center gap-2">
-                                                <span class="truncate text-[13px] font-semibold text-gray-900 dark:text-white" x-text="chat.user.name"></span>
-                                                <span class="dc-tag shrink-0" :data-tone="userTone(chat.user)" x-text="t.users.status[chat.user.status] ?? chat.user.status"></span>
+                                            <span class="flex items-baseline gap-2">
+                                                <span class="truncate text-[13.5px] font-semibold text-gray-900 dark:text-white" x-text="chat.user.name"></span>
+                                                <span x-show="chat.user.status !== 'approved'" class="dc-tag shrink-0" :data-tone="userTone(chat.user)" x-text="t.users.status[chat.user.status] ?? chat.user.status"></span>
+                                                <span class="ml-auto flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-gray-400">
+                                                    <span x-show="chat.last.direction === 'out' && chat.last.via !== 'auto' && !chat.last.error" class="text-brand-500">✓</span>
+                                                    <span x-text="chatWhen(chat.last.at)"></span>
+                                                </span>
                                             </span>
-                                            <span class="mt-0.5 block truncate text-[12.5px] text-gray-500 dark:text-gray-400" :class="chat.unread > 0 && 'font-semibold text-gray-900 dark:text-white'" x-text="chatPreview(chat.last)"></span>
-                                        </span>
-                                        <span class="flex shrink-0 flex-col items-end gap-1">
-                                            <span class="text-[11px] tabular-nums text-gray-400" x-text="time(chat.last.at)"></span>
-                                            <span x-show="chat.unread > 0" class="dc-nav__badge" x-text="chat.unread"></span>
+                                            <span class="mt-0.5 flex items-center gap-2">
+                                                <span
+                                                    class="truncate text-[12.5px]"
+                                                    :class="chat.last.error ? 'text-error-600 dark:text-error-400' : (chat.unread > 0 ? 'font-medium text-gray-900 dark:text-white' : 'text-gray-500 dark:text-gray-400')"
+                                                >
+                                                    <span x-show="chatPreview(chat.last, chat.user.id).draft" class="font-medium text-error-600 dark:text-error-400" x-text="t.chats.draft + ': '"></span><span x-text="chatPreview(chat.last, chat.user.id).text"></span>
+                                                </span>
+                                                <span x-show="chat.unread > 0" class="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand-500 px-1.5 text-[11px] font-semibold tabular-nums text-white" x-text="chat.unread"></span>
+                                            </span>
                                         </span>
                                     </button>
                                 </li>
                             </template>
                         </ul>
-                    </x-driver-check.surface>
+                    </aside>
 
-                    {{-- The conversation open: the messages and the answer --}}
-                    <x-driver-check.surface class="flex min-h-[420px] flex-col overflow-hidden">
-                        <p x-show="!chatOpen" class="dc-none m-auto p-6 text-center">{{ __('driver_check.sender_bot.chats.pick') }}</p>
-                        <div x-show="chatOpen && !thread" x-cloak class="p-5">
-                            <div class="dc-skeleton h-3 w-1/2 rounded bg-gray-100 dark:bg-white/[0.06]"></div>
+                    {{-- The conversation open; files may be dropped anywhere on it --}}
+                    <section
+                        class="relative min-h-0 flex-col lg:flex"
+                        :class="chatOpen ? 'flex' : 'hidden'"
+                        x-on:dragover.prevent="thread && (chatDrag = true)"
+                        x-on:dragleave.self="chatDrag = false"
+                        x-on:drop.prevent="thread && chatDrop($event)"
+                    >
+                        <div x-show="!chatOpen" class="m-auto flex flex-col items-center gap-2 p-6 text-center text-gray-400">
+                            <x-driver-check.icon name="message" class="h-8 w-8" />
+                            <p class="text-[13px]">{{ __('driver_check.sender_bot.chats.pick') }}</p>
+                        </div>
+                        <div x-show="chatOpen && !thread" x-cloak class="flex flex-col gap-3 p-5">
+                            <div class="dc-skeleton h-4 w-1/3 rounded bg-gray-100 dark:bg-white/[0.06]"></div>
+                            <div class="dc-skeleton h-16 w-1/2 rounded-2xl bg-gray-100 dark:bg-white/[0.06]"></div>
+                        </div>
+
+                        {{-- "Drop the files here" --}}
+                        <div x-show="chatDrag" x-cloak class="pointer-events-none absolute inset-2 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-brand-400 bg-brand-50/90 text-[14px] font-semibold text-brand-700 dark:bg-brand-500/20 dark:text-brand-200">
+                            <span class="flex items-center gap-2"><x-driver-check.icon name="upload" class="h-5 w-5" /><span x-text="t.chats.drop"></span></span>
                         </div>
 
                         <template x-if="thread">
                             <div class="flex min-h-0 flex-1 flex-col">
-                                <div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-gray-100 px-5 py-3 dark:border-gray-800">
-                                    <span class="text-sm font-semibold text-gray-950 dark:text-white" x-text="thread.user.name"></span>
-                                    <span class="dc-tag" :data-tone="userTone(thread.user)" x-text="t.users.status[thread.user.status] ?? thread.user.status"></span>
-                                    <template x-if="thread.user.username">
-                                        <a :href="'https://t.me/' + thread.user.username" target="_blank" rel="noopener" class="text-[12.5px] font-medium text-brand-600 hover:underline dark:text-brand-400" x-text="'@' + thread.user.username + ' ↗'"></a>
-                                    </template>
-                                    <span class="text-[12px] tabular-nums text-gray-400" x-text="'ID ' + thread.user.telegram_user_id"></span>
+                                {{-- Who: name, status, @username, ID; search, the dialog filter, the card --}}
+                                <header class="flex items-center gap-3 border-b border-gray-100 px-3 py-2.5 sm:px-4 dark:border-gray-800">
+                                    <button type="button" class="-ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 lg:hidden dark:hover:bg-white/[0.06]" x-on:click="closeChat()" :title="t.chats.back" :aria-label="t.chats.back">
+                                        <x-driver-check.icon name="arrow-left" class="h-4 w-4" />
+                                    </button>
+                                    <button type="button" class="flex min-w-0 flex-1 items-center gap-3 text-left" x-on:click="toggleCard()" :title="t.chats.card">
+                                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[12px] font-bold" :class="chatColor(thread.user.id)" x-text="chatInitials(thread.user.name)"></span>
+                                        <span class="min-w-0">
+                                            <span class="flex items-center gap-2">
+                                                <span class="truncate text-[14px] font-semibold text-gray-950 dark:text-white" x-text="thread.user.name"></span>
+                                                <span class="dc-tag shrink-0" :data-tone="userTone(thread.user)" x-text="t.users.status[thread.user.status] ?? thread.user.status"></span>
+                                            </span>
+                                            <span class="block truncate text-[12px] text-gray-500 dark:text-gray-400" x-text="[thread.user.username ? '@' + thread.user.username : null, thread.card?.last_seen_at ? t.chats.seen + ' ' + chatAgo(thread.card.last_seen_at) : null].filter(Boolean).join(' · ')"></span>
+                                        </span>
+                                    </button>
+                                    <div class="hidden rounded-lg bg-gray-100 p-0.5 text-[12px] sm:flex dark:bg-white/[0.06]">
+                                        <template x-for="key in ['all', 'admin']" :key="key">
+                                            <button
+                                                type="button"
+                                                class="rounded-md px-2.5 py-1 font-medium transition"
+                                                :class="chatFilter === key ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-800 dark:text-white' : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'"
+                                                x-on:click="chatFilter = key; $nextTick(() => chatToBottom())"
+                                                x-text="t.chats.filters[key]"
+                                            ></button>
+                                        </template>
+                                    </div>
+                                    <button type="button" class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-white/[0.06]" :class="chatSearch !== null && 'bg-gray-100 text-gray-900 dark:bg-white/[0.08] dark:text-white'" x-on:click="chatSearch = chatSearch === null ? '' : null; $nextTick(() => chatEl('find')?.focus())" :title="t.chats.find" :aria-label="t.chats.find">
+                                        <x-driver-check.icon name="search" class="h-4 w-4" />
+                                    </button>
+                                    <button type="button" class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-white/[0.06]" :class="chatCard && 'bg-gray-100 text-gray-900 dark:bg-white/[0.08] dark:text-white'" x-on:click="toggleCard()" :title="t.chats.card" :aria-label="t.chats.card">
+                                        <x-driver-check.icon name="user" class="h-4 w-4" />
+                                    </button>
+                                </header>
+
+                                {{-- Search in the dialog --}}
+                                <div x-show="chatSearch !== null" x-cloak class="flex items-center gap-2 border-b border-gray-100 px-4 py-2 dark:border-gray-800">
+                                    <x-driver-check.icon name="search" class="h-4 w-4 shrink-0 text-gray-400" />
+                                    <input data-chat="find" x-model="chatSearch" type="search" class="min-w-0 flex-1 bg-transparent text-[13px] text-gray-900 outline-none dark:text-white" :placeholder="t.chats.find_placeholder">
+                                    <span x-show="(chatSearch ?? '').trim() !== ''" class="shrink-0 text-[12px] tabular-nums text-gray-400" x-text="t.chats.found.replace(':n', chatMessages().length)"></span>
+                                    <button type="button" class="shrink-0 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200" x-on:click="chatSearch = null" :aria-label="t.chats.close"><x-driver-check.icon name="close" class="h-4 w-4" /></button>
                                 </div>
 
-                                {{-- The whole dialog or only the admin's part --}}
-                                <div class="flex flex-wrap items-center gap-2 border-b border-gray-100 px-4 py-2 dark:border-gray-800">
-                                    <template x-for="key in ['all', 'admin']" :key="key">
+                                {{-- The messages --}}
+                                <div class="relative flex min-h-0 flex-1 flex-col">
+                                    <div data-chat="scroll" x-on:scroll.passive="chatScrolled($el)" class="min-h-0 flex-1 overflow-y-auto bg-gray-50 px-3 py-3 sm:px-6 dark:bg-white/[0.02]">
+                                        <div class="mx-auto flex max-w-3xl flex-col">
+                                            <div x-show="chatOlder" class="pb-2 text-center text-[12px] text-gray-400" x-text="t.chats.loading_older"></div>
+                                            <p x-show="!thread.more && chatSearch === null" class="pb-1 text-center text-[11px] text-gray-400">{{ __('driver_check.sender_bot.chats.since') }}</p>
+                                            <p x-show="chatItems().length === 0" class="dc-none py-10 text-center" x-text="chatSearch ? t.chats.nothing_found : @js(__('driver_check.sender_bot.chats.no_messages'))"></p>
+
+                                            <template x-for="item in chatItems()" :key="item.key">
+                                                <div>
+                                                    {{-- The day --}}
+                                                    <template x-if="item.day">
+                                                        <div class="flex justify-center pb-1 pt-3">
+                                                            <span class="rounded-full bg-white/90 px-3 py-0.5 text-[11.5px] font-medium text-gray-500 shadow-sm ring-1 ring-gray-200 dark:bg-gray-900/90 dark:text-gray-400 dark:ring-gray-700" x-text="item.day"></span>
+                                                        </div>
+                                                    </template>
+
+                                                    {{-- Where the unread ones begin --}}
+                                                    <template x-if="item.unread">
+                                                        <div data-unread-line class="my-3 flex items-center gap-3 text-[11.5px] font-semibold text-brand-600 dark:text-brand-400">
+                                                            <span class="h-px flex-1 bg-brand-300 dark:bg-brand-500/40"></span>
+                                                            <span x-text="t.chats.unread_line"></span>
+                                                            <span class="h-px flex-1 bg-brand-300 dark:bg-brand-500/40"></span>
+                                                        </div>
+                                                    </template>
+
+                                                    <template x-if="item.message">
+                                                        <div
+                                                            :data-message="item.message.id"
+                                                            class="flex rounded-xl transition-colors duration-500"
+                                                            :class="[item.message.direction === 'out' ? 'justify-end' : 'justify-start', item.first ? 'mt-2.5' : 'mt-0.5', chatLit === item.message.id ? 'bg-brand-500/15' : '']"
+                                                        >
+                                                            {{-- A button the person pressed: a small line, not a bubble --}}
+                                                            <template x-if="item.who === 'press'">
+                                                                <p class="max-w-[85%] rounded-full bg-gray-200/70 px-3 py-1 text-[12px] text-gray-600 dark:bg-white/[0.08] dark:text-gray-300">
+                                                                    <span x-text="'👆 ' + t.chats.pressed + ' '"></span><span class="font-semibold text-gray-800 dark:text-gray-100" x-text="item.message.text ? '«' + item.message.text + '»' : '…'"></span>
+                                                                    <span class="ml-1 text-[10.5px] tabular-nums text-gray-400" x-text="chatClock(item.message.at)"></span>
+                                                                </p>
+                                                            </template>
+
+                                                            <template x-if="item.who !== 'press'">
+                                                                <div class="group relative max-w-[88%] sm:max-w-[72%]" :style="item.message.buttons && item.message.buttons.length ? 'width: min(320px, 100%)' : ''" x-on:dblclick="startReply(item.message)">
+                                                                    {{-- What may be done with it: on hover --}}
+                                                                    <div
+                                                                        x-show="!item.message.sending && !item.message.deleted"
+                                                                        class="absolute -top-3.5 z-10 hidden items-center gap-0.5 rounded-full bg-white p-0.5 shadow-md ring-1 ring-gray-200 group-hover:flex dark:bg-gray-900 dark:ring-gray-700"
+                                                                        :class="item.message.direction === 'out' ? 'right-2' : 'left-2'"
+                                                                    >
+                                                                        <button x-show="item.message.chat_message_id" type="button" class="flex h-7 w-7 items-center justify-center rounded-full text-[14px] text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-white/[0.08] dark:hover:text-white" x-on:click="startReply(item.message)" :title="t.chats.reply">↩</button>
+                                                                        <button x-show="item.message.text" type="button" class="flex h-7 w-7 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-white/[0.08] dark:hover:text-white" x-on:click="copyText(item.message)" :title="t.chats.copy"><x-driver-check.icon name="copy" class="h-3.5 w-3.5" /></button>
+                                                                        <button x-show="item.message.can_edit" type="button" class="flex h-7 w-7 items-center justify-center rounded-full text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-white/[0.08] dark:hover:text-white" x-on:click="startEdit(item.message)" :title="t.chats.edit"><x-driver-check.icon name="pencil" class="h-3.5 w-3.5" /></button>
+                                                                        <button x-show="item.message.can_delete" type="button" class="flex h-7 w-7 items-center justify-center rounded-full text-gray-500 hover:bg-error-50 hover:text-error-600 dark:hover:bg-error-500/10" x-on:click="deleteMessage(item.message)" :title="t.chats.delete"><x-driver-check.icon name="trash" class="h-3.5 w-3.5" /></button>
+                                                                    </div>
+
+                                                                    <div
+                                                                        class="rounded-2xl px-3 py-1.5 text-[13.5px] leading-snug"
+                                                                        :class="{
+                                                                            person: 'bg-white text-gray-900 shadow-sm ring-1 dark:bg-gray-900 dark:text-gray-100 ' + (item.first ? 'rounded-tl-md ' : '') + (item.message.to_admin ? 'ring-warning-300 dark:ring-warning-500/50' : 'ring-gray-200 dark:ring-gray-800'),
+                                                                            bot: 'bg-gray-200/70 text-gray-800 dark:bg-white/[0.07] dark:text-gray-200 ' + (item.first ? 'rounded-tr-md' : ''),
+                                                                            admin: 'bg-brand-500 text-white shadow-sm ' + (item.first ? 'rounded-tr-md' : ''),
+                                                                        }[item.who] + (item.message.sending || item.message.error || item.message.deleted ? ' opacity-60' : '')"
+                                                                    >
+                                                                        <p x-show="item.first && item.who !== 'person'" class="text-[11.5px] font-semibold" :class="item.who === 'admin' ? 'text-white/85' : 'text-gray-500 dark:text-gray-400'" x-text="chatAuthor(item.message)"></p>
+                                                                        <p x-show="item.first && item.who === 'person' && item.message.to_admin" class="text-[11px] font-semibold text-warning-600 dark:text-warning-400" x-text="'✉️ ' + t.chats.to_admin"></p>
+
+                                                                        {{-- The message it answers --}}
+                                                                        <button
+                                                                            x-show="item.message.reply"
+                                                                            type="button"
+                                                                            class="my-1 block w-full rounded-md border-l-2 px-2 py-1 text-left text-[12px]"
+                                                                            :class="item.who === 'admin' ? 'border-white/80 bg-white/15' : 'border-brand-500 bg-brand-500/[0.07]'"
+                                                                            x-on:click="chatJump(item.message.reply?.id)"
+                                                                        >
+                                                                            <span class="block font-semibold" :class="item.who === 'admin' ? 'text-white' : 'text-brand-600 dark:text-brand-400'" x-text="chatQuote(item.message.reply).who"></span>
+                                                                            <span class="block truncate opacity-80" x-text="chatQuote(item.message.reply).text"></span>
+                                                                        </button>
+
+                                                                        {{-- The file: a photo, a video, a round video, a voice, a sticker, a document --}}
+                                                                        <template x-if="item.message.kind === 'photo' && chatSrc(item.message)">
+                                                                            <button type="button" class="-mx-1.5 mb-1 mt-0.5 block overflow-hidden rounded-xl bg-gray-100 dark:bg-white/[0.06]" :style="chatBroken[item.message.id] ? 'width: 260px' : chatBox(item.message)" x-on:click="!chatBroken[item.message.id] && chatOpenViewer(item.message)">
+                                                                                <img x-show="!chatBroken[item.message.id]" :src="chatSrc(item.message)" loading="lazy" alt="" class="h-full w-full object-cover" x-on:error="chatBroken[item.message.id] = true">
+                                                                                <span x-show="chatBroken[item.message.id]" class="flex h-full min-h-[90px] w-full items-center justify-center p-3 text-center text-[12px] text-gray-500" x-text="'📷 ' + t.chats.file_gone"></span>
+                                                                            </button>
+                                                                        </template>
+                                                                        <template x-if="(item.message.kind === 'video' || item.message.kind === 'animation') && chatSrc(item.message)">
+                                                                            <video
+                                                                                :src="chatSrc(item.message)"
+                                                                                class="-mx-1.5 mb-1 mt-0.5 block max-h-[360px] w-[320px] max-w-[calc(100%+0.75rem)] rounded-xl bg-black"
+                                                                                preload="metadata"
+                                                                                playsinline
+                                                                                :controls="item.message.kind === 'video'"
+                                                                                :autoplay="item.message.kind === 'animation'"
+                                                                                :loop="item.message.kind === 'animation'"
+                                                                                :muted="item.message.kind === 'animation'"
+                                                                            ></video>
+                                                                        </template>
+                                                                        <template x-if="item.message.kind === 'video_note' && chatSrc(item.message)">
+                                                                            <video :src="chatSrc(item.message)" class="my-1 h-48 w-48 cursor-pointer rounded-full bg-black object-cover" preload="metadata" playsinline x-on:click="$el.paused ? $el.play() : $el.pause()"></video>
+                                                                        </template>
+                                                                        <template x-if="item.message.kind === 'sticker' && chatSrc(item.message)">
+                                                                            <div class="py-1">
+                                                                                <template x-if="item.message.media?.video">
+                                                                                    <video :src="chatSrc(item.message)" class="h-36 w-36" autoplay loop muted playsinline></video>
+                                                                                </template>
+                                                                                <template x-if="!item.message.media?.video && item.message.media?.animated">
+                                                                                    <span class="text-[56px] leading-none" x-text="item.message.media?.emoji || '🙂'"></span>
+                                                                                </template>
+                                                                                <template x-if="!item.message.media?.video && !item.message.media?.animated">
+                                                                                    <img :src="chatSrc(item.message)" alt="" class="h-36 w-36 object-contain" loading="lazy" x-on:error="$el.replaceWith(document.createTextNode(item.message.media?.emoji || '🙂'))">
+                                                                                </template>
+                                                                            </div>
+                                                                        </template>
+                                                                        <template x-if="(item.message.kind === 'voice' || item.message.kind === 'audio') && chatSrc(item.message)">
+                                                                            <div class="flex min-w-[230px] items-center gap-2.5 py-1">
+                                                                                <button
+                                                                                    type="button"
+                                                                                    class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[13px] font-bold"
+                                                                                    :class="item.who === 'admin' ? 'bg-white text-brand-600' : 'bg-brand-500 text-white'"
+                                                                                    x-on:click="chatPlay(item.message)"
+                                                                                    :aria-label="t.chats.play"
+                                                                                    x-text="chatAudio.id === item.message.id && chatAudio.playing ? '❚❚' : '▶'"
+                                                                                ></button>
+                                                                                <div class="min-w-0 flex-1">
+                                                                                    <p x-show="item.message.kind === 'audio'" class="truncate text-[12.5px] font-semibold" x-text="[item.message.media?.performer, item.message.media?.title].filter(Boolean).join(' — ') || item.message.media?.name || t.chats.kinds.audio"></p>
+                                                                                    <div class="flex h-7 cursor-pointer items-center gap-[2px]" x-show="item.message.kind === 'voice'" x-on:click="chatSeek(item.message, $event)">
+                                                                                        <template x-for="(bar, i) in chatBars(item.message)" :key="i">
+                                                                                            <span
+                                                                                                class="w-[3px] shrink-0 rounded-full"
+                                                                                                :style="'height:' + bar + '%'"
+                                                                                                :class="i / 36 < chatPlayed(item.message)
+                                                                                                    ? (item.who === 'admin' ? 'bg-white' : 'bg-brand-500')
+                                                                                                    : (item.who === 'admin' ? 'bg-white/40' : 'bg-gray-300 dark:bg-gray-600')"
+                                                                                            ></span>
+                                                                                        </template>
+                                                                                    </div>
+                                                                                    <div x-show="item.message.kind === 'audio'" class="my-1.5 h-1 cursor-pointer rounded-full" :class="item.who === 'admin' ? 'bg-white/30' : 'bg-gray-200 dark:bg-gray-700'" x-on:click="chatSeek(item.message, $event)">
+                                                                                        <div class="h-1 rounded-full" :class="item.who === 'admin' ? 'bg-white' : 'bg-brand-500'" :style="'width:' + Math.round(chatPlayed(item.message) * 100) + '%'"></div>
+                                                                                    </div>
+                                                                                    <p class="flex items-center gap-2 text-[11px] tabular-nums" :class="item.who === 'admin' ? 'text-white/75' : 'text-gray-500'">
+                                                                                        <span x-text="chatDuration(chatAudio.id === item.message.id && chatAudio.at ? chatAudio.at : item.message.media?.duration)"></span>
+                                                                                        <button x-show="chatAudio.id === item.message.id" type="button" class="rounded px-1 font-semibold ring-1 ring-current" x-on:click.stop="chatSpeed()" x-text="chatAudio.speed + '×'"></button>
+                                                                                        <a :href="chatDownload(item.message)" class="ml-auto hover:underline" x-text="t.chats.download" download></a>
+                                                                                    </p>
+                                                                                </div>
+                                                                            </div>
+                                                                        </template>
+                                                                        <template x-if="item.message.kind === 'document' || (['video', 'animation', 'photo', 'voice', 'audio', 'video_note', 'sticker'].includes(item.message.kind) && !chatSrc(item.message))">
+                                                                            <a
+                                                                                :href="chatDownload(item.message) || null"
+                                                                                class="my-1 flex min-w-[220px] items-center gap-3 rounded-xl p-1.5 transition"
+                                                                                :class="item.who === 'admin' ? 'hover:bg-white/10' : 'hover:bg-gray-100 dark:hover:bg-white/[0.05]'"
+                                                                                download
+                                                                            >
+                                                                                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold text-white" :class="chatExt(item.message).tone" x-text="chatExt(item.message).ext"></span>
+                                                                                <span class="min-w-0">
+                                                                                    <span class="block truncate text-[13px] font-semibold" x-text="item.message.media?.name || chatKind(item.message.kind)"></span>
+                                                                                    <span class="block text-[11.5px] opacity-70" x-text="chatSrc(item.message) ? [chatSize(item.message.media?.size), t.chats.download].filter(Boolean).join(' · ') : t.chats.no_file"></span>
+                                                                                </span>
+                                                                            </a>
+                                                                        </template>
+                                                                        <template x-if="item.message.kind === 'location'">
+                                                                            <a :href="'https://maps.google.com/?q=' + encodeURIComponent(item.message.text || '')" target="_blank" rel="noopener" class="my-1 flex items-center gap-2 font-medium underline-offset-2 hover:underline" x-text="'📍 ' + t.chats.on_map"></a>
+                                                                        </template>
+                                                                        <p x-show="['contact', 'copy'].includes(item.message.kind)" class="text-[12px] font-medium opacity-80" x-text="chatKind(item.message.kind)"></p>
+
+                                                                        <p x-show="item.message.text && item.message.kind !== 'location'" class="whitespace-pre-wrap break-words" :class="[chatLong(item.message) && !chatExpanded[item.message.id] && 'line-clamp-[10]', item.message.deleted && 'line-through']" x-html="chatMark(item.message.text)"></p>
+                                                                        <button
+                                                                            x-show="chatLong(item.message)"
+                                                                            type="button"
+                                                                            class="mt-0.5 text-[12px] font-semibold underline-offset-2 hover:underline"
+                                                                            :class="item.who === 'admin' ? 'text-white' : 'text-brand-600 dark:text-brand-400'"
+                                                                            x-on:click="chatExpanded[item.message.id] = !chatExpanded[item.message.id]"
+                                                                            x-text="chatExpanded[item.message.id] ? t.chats.less_text : t.chats.more_text"
+                                                                        ></button>
+                                                                        {{-- The buttons the bot gave under it --}}
+                                                                        <div x-show="item.message.buttons && item.message.buttons.length" class="mt-1.5 flex flex-col gap-1">
+                                                                            <template x-for="(line, i) in (item.message.buttons || [])" :key="i">
+                                                                                <div class="flex flex-wrap gap-1">
+                                                                                    <template x-for="(label, j) in line" :key="j">
+                                                                                        <span class="flex-1 rounded-lg bg-white/80 px-2 py-1 text-center text-[12px] font-medium text-gray-700 dark:bg-gray-900/70 dark:text-gray-200" x-text="label"></span>
+                                                                                    </template>
+                                                                                </div>
+                                                                            </template>
+                                                                        </div>
+                                                                        <p class="mt-0.5 flex items-center justify-end gap-1 text-[10.5px] tabular-nums" :class="item.who === 'admin' ? 'text-white/75' : 'text-gray-400'">
+                                                                            <span x-show="item.message.deleted" x-text="t.chats.deleted + ' ·'"></span>
+                                                                            <span x-show="item.message.edited && !item.message.deleted" x-text="t.chats.edited"></span>
+                                                                            <span x-show="item.message.via === 'bot'" x-text="t.chats.via.bot + ' ·'"></span>
+                                                                            <span x-text="chatClock(item.message.at)"></span>
+                                                                            <span x-show="item.who === 'admin' && !item.message.error && !item.message.deleted" :title="item.message.sending ? t.chats.sending : t.chats.delivered" x-text="item.message.sending ? '🕓' : '✓'"></span>
+                                                                        </p>
+                                                                        <p x-show="item.message.error" class="mt-0.5 text-right text-[11.5px] font-semibold" :title="chatError(item.message.error)" x-text="'⚠ ' + t.chats.not_delivered"></p>
+                                                                    </div>
+                                                                </div>
+                                                            </template>
+                                                        </div>
+                                                    </template>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </div>
+
+                                    {{-- Back to the end; "new" when something came while reading above --}}
+                                    <button
+                                        x-show="chatAway"
+                                        x-cloak
+                                        type="button"
+                                        class="absolute bottom-3 right-4 flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-[12px] font-medium text-gray-700 shadow-md ring-1 ring-gray-200 hover:bg-gray-50 dark:bg-gray-900 dark:text-gray-200 dark:ring-gray-700"
+                                        x-on:click="chatToBottom()"
+                                    >
+                                        <span x-show="chatNew" class="h-2 w-2 rounded-full bg-brand-500"></span>
+                                        <span x-text="chatNew ? t.chats.new_below : t.chats.down"></span>
+                                        <x-driver-check.icon name="arrow-down" class="h-3.5 w-3.5" />
+                                    </button>
+                                </div>
+
+                                {{-- The last answer did not reach them: why, before writing again --}}
+                                <p x-show="chatCantWrite()" x-cloak class="flex items-start gap-2 border-t border-warning-200 bg-warning-25 px-4 py-2 text-[12.5px] text-warning-800 dark:border-warning-500/30 dark:bg-warning-500/[0.07] dark:text-warning-300">
+                                    <x-driver-check.icon name="alert" class="mt-0.5 h-4 w-4 shrink-0" />
+                                    <span x-text="chatCantWrite()"></span>
+                                </p>
+
+                                {{-- The answer: what it quotes or changes, the files, the text --}}
+                                <div class="border-t border-gray-100 dark:border-gray-800">
+                                    <div x-show="chatReply || chatEditing" x-cloak class="flex items-center gap-3 px-4 pt-2.5">
+                                        <span class="shrink-0 text-brand-500" x-text="chatEditing ? '✎' : '↩'"></span>
+                                        <div class="min-w-0 flex-1 border-l-2 border-brand-500 pl-2.5">
+                                            <p class="text-[12px] font-semibold text-brand-600 dark:text-brand-400" x-text="chatEditing ? t.chats.editing : t.chats.replying + ' ' + chatQuote(chatReply).who"></p>
+                                            <p class="truncate text-[12px] text-gray-500 dark:text-gray-400" x-text="chatEditing ? chatEditing.text : chatQuote(chatReply).text"></p>
+                                        </div>
+                                        <button type="button" class="shrink-0 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200" x-on:click="chatCancel()" :aria-label="t.chats.close"><x-driver-check.icon name="close" class="h-4 w-4" /></button>
+                                    </div>
+
+                                    <div x-show="chatFiles.length" x-cloak class="flex gap-2 overflow-x-auto px-3 pt-2.5">
+                                        <template x-for="(f, i) in chatFiles" :key="f.url">
+                                            <div class="relative shrink-0">
+                                                <template x-if="f.image">
+                                                    <img :src="f.url" alt="" class="h-16 w-16 rounded-lg object-cover ring-1 ring-gray-200 dark:ring-gray-700">
+                                                </template>
+                                                <template x-if="!f.image">
+                                                    <div class="flex h-16 w-40 items-center gap-2 rounded-lg bg-gray-100 px-2 dark:bg-white/[0.06]">
+                                                        <x-driver-check.icon name="book" class="h-5 w-5 shrink-0 text-gray-500" />
+                                                        <span class="min-w-0">
+                                                            <span class="block truncate text-[12px] font-medium text-gray-800 dark:text-gray-100" x-text="f.name"></span>
+                                                            <span class="block text-[11px] text-gray-500" x-text="chatSize(f.size)"></span>
+                                                        </span>
+                                                    </div>
+                                                </template>
+                                                <button type="button" class="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-gray-900 text-white shadow dark:bg-white dark:text-gray-900" x-on:click="chatRemoveFile(i)" :aria-label="t.chats.remove"><x-driver-check.icon name="close" class="h-3 w-3" /></button>
+                                            </div>
+                                        </template>
+                                    </div>
+
+                                    <form class="flex items-end gap-2 px-3 pb-1.5 pt-2.5" x-on:submit.prevent="sendChat()">
+                                        <input data-chat="file" type="file" multiple class="hidden" x-on:change="chatAdd($event.target.files); $event.target.value = ''">
                                         <button
                                             type="button"
-                                            class="rounded-full px-3 py-1 text-[12px] font-medium transition"
-                                            :class="chatFilter === key ? 'bg-brand-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-white/[0.06] dark:text-gray-300'"
-                                            x-on:click="chatFilter = key"
-                                            x-text="t.chats.filters[key]"
+                                            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-gray-500 transition hover:bg-gray-100 hover:text-gray-800 disabled:opacity-40 dark:hover:bg-white/[0.06] dark:hover:text-gray-200"
+                                            x-on:click="chatEl('file').click()"
+                                            :disabled="!!chatEditing"
+                                            :title="t.chats.attach"
+                                            :aria-label="t.chats.attach"
+                                        >
+                                            <x-driver-check.icon name="plus" class="h-5 w-5" />
+                                        </button>
+                                        <textarea
+                                            data-chat="input"
+                                            x-model="chatText"
+                                            rows="1"
+                                            maxlength="3500"
+                                            class="max-h-[200px] min-h-[40px] flex-1 resize-none rounded-xl border border-gray-300 bg-white px-3 py-2 text-[13.5px] text-gray-900 outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
+                                            :placeholder="chatEditing ? t.chats.edit_placeholder : t.chats.placeholder"
+                                            x-on:input="chatGrow($el); chatSaveDraft()"
+                                            x-on:keydown="chatKey($event)"
+                                            x-on:paste="chatPaste($event)"
+                                        ></textarea>
+                                        <button
+                                            type="submit"
+                                            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-500 text-white transition hover:bg-brand-600 disabled:opacity-40"
+                                            :disabled="chatSending.length > 0 || busy || !bot.connected || (chatText.trim() === '' && !chatFiles.length)"
+                                            :title="chatEditing ? t.chats.save : t.chats.send"
+                                            :aria-label="chatEditing ? t.chats.save : t.chats.send"
+                                        >
+                                            <x-driver-check.icon x-show="!chatEditing" name="send" class="h-4 w-4" />
+                                            <x-driver-check.icon x-show="chatEditing" name="check" class="h-4 w-4" />
+                                        </button>
+                                    </form>
+                                    <p class="truncate px-4 pb-2 text-[11px] text-gray-400" :title="t.chats.hint" x-text="t.chats.keys + ' · ' + t.chats.hint"></p>
+                                </div>
+                            </div>
+                        </template>
+                    </section>
+
+                    {{-- The person's card: who they are with the bot, the note, what to do, the files of the dialog --}}
+                    <aside
+                        x-show="chatCard && thread"
+                        x-cloak
+                        class="absolute inset-y-0 right-0 z-20 flex w-[300px] max-w-full flex-col overflow-y-auto border-l border-gray-100 bg-white shadow-xl xl:static xl:z-auto xl:shadow-none dark:border-gray-800 dark:bg-gray-950"
+                    >
+                        <template x-if="thread">
+                            <div class="flex flex-col">
+                                <div class="flex items-center justify-between border-b border-gray-100 px-4 py-3 dark:border-gray-800">
+                                    <p class="text-[13px] font-semibold text-gray-900 dark:text-white" x-text="t.chats.card"></p>
+                                    <button type="button" class="text-gray-400 hover:text-gray-700 dark:hover:text-gray-200" x-on:click="toggleCard()" :aria-label="t.chats.close"><x-driver-check.icon name="close" class="h-4 w-4" /></button>
+                                </div>
+
+                                <div class="flex flex-col items-center gap-1.5 px-4 py-4 text-center">
+                                    <span class="flex h-16 w-16 items-center justify-center rounded-xl text-[20px] font-bold" :class="chatColor(thread.user.id)" x-text="chatInitials(thread.user.name)"></span>
+                                    <p class="mt-1 text-[15px] font-semibold text-gray-950 dark:text-white" x-text="thread.user.name"></p>
+                                    <template x-if="thread.user.username">
+                                        <a :href="'https://t.me/' + thread.user.username" target="_blank" rel="noopener" class="text-[12.5px] font-medium text-brand-600 hover:underline dark:text-brand-400" x-text="'@' + thread.user.username"></a>
+                                    </template>
+                                    <button type="button" class="text-[12px] tabular-nums text-gray-500 hover:text-gray-800 dark:hover:text-gray-200" :title="t.chats.copy_id" x-on:click="chatCopyId()" x-text="'ID ' + thread.user.telegram_user_id"></button>
+                                    <span class="dc-tag" :data-tone="userTone(thread.user)" x-text="t.users.status[thread.user.status] ?? thread.user.status"></span>
+                                </div>
+
+                                {{-- What to do with them --}}
+                                <div x-show="!thread.card?.is_admin" class="flex flex-wrap justify-center gap-2 px-4 pb-4">
+                                    <template x-for="verdict in chatVerdicts()" :key="verdict">
+                                        <button
+                                            type="button"
+                                            class="rounded-lg px-3 py-1.5 text-[12.5px] font-semibold transition disabled:opacity-50"
+                                            :class="verdict === 'approve' || verdict === 'unblock' ? 'bg-success-500 text-white hover:bg-success-600' : 'bg-error-50 text-error-700 hover:bg-error-100 dark:bg-error-500/10 dark:text-error-300'"
+                                            :disabled="busy"
+                                            x-on:click="decide(thread.user, verdict)"
+                                            x-text="t.chats.verdicts[verdict]"
                                         ></button>
                                     </template>
                                 </div>
 
-                                <div x-ref="chatScroll" class="flex max-h-[65vh] min-h-[300px] flex-1 flex-col gap-2 overflow-y-auto bg-gray-50 px-4 py-4 dark:bg-white/[0.02]">
-                                    <div x-show="thread.more" class="text-center">
-                                        <button type="button" class="text-[12px] font-medium text-brand-600 hover:underline disabled:opacity-50 dark:text-brand-400" x-on:click="loadOlder()" :disabled="chatOlder" x-text="'↑ ' + t.chats.older"></button>
-                                    </div>
-                                    <p x-show="!thread.more" class="text-center text-[11px] text-gray-400">{{ __('driver_check.sender_bot.chats.since') }}</p>
-                                    <p x-show="chatMessages().length === 0" class="dc-none m-auto">{{ __('driver_check.sender_bot.chats.no_messages') }}</p>
-                                    <template x-for="message in chatMessages()" :key="message.id">
-                                        <div class="flex" :class="message.direction === 'out' ? 'justify-end' : 'justify-start'">
-                                            {{-- A button the person pressed: a small line, not a bubble --}}
-                                            <template x-if="chatWho(message) === 'press'">
-                                                <p class="rounded-full border border-dashed border-gray-300 bg-white px-3 py-1 text-[12px] text-gray-600 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-300">
-                                                    <span x-text="'👆 ' + t.chats.pressed + ': '"></span><span class="font-semibold" x-text="message.text ? '«' + message.text + '»' : '…'"></span>
-                                                    <span class="ml-1 text-[10.5px] tabular-nums text-gray-400" x-text="time(message.at)"></span>
-                                                </p>
-                                            </template>
-
-                                            <template x-if="chatWho(message) !== 'press'">
-                                                <div
-                                                    class="max-w-[85%] rounded-2xl px-3.5 py-2 text-[13px] leading-snug shadow-sm sm:max-w-[70%]"
-                                                    :class="{
-                                                        person: 'rounded-bl-md border border-gray-200 bg-white text-gray-900 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100',
-                                                        bot: 'rounded-br-md border border-gray-200 bg-gray-100 text-gray-800 dark:border-gray-700 dark:bg-white/[0.06] dark:text-gray-200',
-                                                        admin: 'rounded-br-md bg-brand-500 text-white',
-                                                    }[chatWho(message)] + (chatWho(message) === 'person' && message.to_admin ? ' ring-2 ring-amber-400' : '')"
-                                                >
-                                                    <p x-show="chatWho(message) === 'bot'" class="text-[11px] font-semibold text-gray-500 dark:text-gray-400" x-text="'🤖 ' + t.chats.bot"></p>
-                                                    <p x-show="chatWho(message) === 'admin'" class="text-[11px] font-semibold opacity-80" x-text="t.chats.you"></p>
-                                                    <p x-show="chatWho(message) === 'person' && message.to_admin" class="text-[11px] font-semibold text-amber-600 dark:text-amber-400" x-text="'✉️ ' + t.chats.to_admin"></p>
-                                                    <p x-show="chatKind(message.kind)" class="text-[11.5px] font-medium opacity-80" x-text="chatKind(message.kind)"></p>
-                                                    <p x-show="message.text" class="whitespace-pre-wrap break-words" x-text="message.text"></p>
-                                                    {{-- The buttons the bot gave under it --}}
-                                                    <div x-show="message.buttons && message.buttons.length" class="mt-1.5 flex flex-col gap-1">
-                                                        <template x-for="(line, i) in (message.buttons || [])" :key="i">
-                                                            <div class="flex flex-wrap gap-1">
-                                                                <template x-for="(label, j) in line" :key="j">
-                                                                    <span class="flex-1 rounded-md border border-gray-300 bg-white px-2 py-0.5 text-center text-[11.5px] text-gray-700 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-200" x-text="label"></span>
-                                                                </template>
-                                                            </div>
-                                                        </template>
-                                                    </div>
-                                                    <p class="mt-1 text-right text-[10.5px] tabular-nums opacity-70" x-text="chatMeta(message)"></p>
-                                                    <p x-show="message.error" class="mt-0.5 text-[11px] font-semibold" x-text="'⚠ ' + t.chats.not_delivered + ': ' + message.error"></p>
-                                                </div>
-                                            </template>
-                                        </div>
+                                <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 border-t border-gray-100 px-4 py-3 text-[12.5px] dark:border-gray-800">
+                                    <dt class="text-gray-500" x-text="t.chats.facts.language"></dt>
+                                    <dd class="text-right text-gray-900 dark:text-gray-100" x-text="(thread.card?.language || thread.user.language || '—').toUpperCase()"></dd>
+                                    <dt class="text-gray-500" x-text="t.chats.facts.seen"></dt>
+                                    <dd class="text-right text-gray-900 dark:text-gray-100" x-text="chatAgo(thread.card?.last_seen_at)"></dd>
+                                    <dt class="text-gray-500" x-text="t.chats.facts.first"></dt>
+                                    <dd class="text-right text-gray-900 dark:text-gray-100" x-text="thread.card?.first_at ? chatDay(new Date(thread.card.first_at)) : '—'"></dd>
+                                    <template x-if="thread.card?.requested_at">
+                                        <dt class="text-gray-500" x-text="t.chats.facts.requested"></dt>
                                     </template>
+                                    <template x-if="thread.card?.requested_at">
+                                        <dd class="text-right text-gray-900 dark:text-gray-100" x-text="chatAgo(thread.card.requested_at)"></dd>
+                                    </template>
+                                    <template x-if="thread.card?.operator">
+                                        <dt class="text-gray-500" x-text="t.chats.facts.operator"></dt>
+                                    </template>
+                                    <template x-if="thread.card?.operator">
+                                        <dd class="truncate text-right text-gray-900 dark:text-gray-100" x-text="thread.card.operator"></dd>
+                                    </template>
+                                </dl>
+
+                                {{-- Their posts --}}
+                                <div class="border-t border-gray-100 px-4 py-3 dark:border-gray-800">
+                                    <div class="grid grid-cols-3 gap-2 text-center">
+                                        <template x-for="key in ['posts', 'active_posts', 'paused_posts']" :key="key">
+                                            <div class="rounded-lg bg-gray-50 py-2 dark:bg-white/[0.04]">
+                                                <p class="text-[16px] font-semibold tabular-nums text-gray-900 dark:text-white" x-text="number(thread.card?.[key] ?? 0)"></p>
+                                                <p class="text-[11px] text-gray-500" x-text="t.chats.facts[key]"></p>
+                                            </div>
+                                        </template>
+                                    </div>
+                                    <div class="mt-2 flex justify-between text-[12.5px]">
+                                        <a :href="personUrl(@js(route('driver-check.sender-bot.posts')), thread.user)" class="font-medium text-brand-600 hover:underline dark:text-brand-400" x-text="t.chats.posts + ' →'"></a>
+                                        <a :href="personUrl(@js(route('driver-check.sender-bot.history')), thread.user)" class="font-medium text-brand-600 hover:underline dark:text-brand-400" x-text="t.chats.history + ' →'"></a>
+                                    </div>
                                 </div>
 
-                                <form class="flex items-end gap-2 border-t border-gray-100 p-3 dark:border-gray-800" x-on:submit.prevent="sendChat()">
+                                {{-- The admin's note on them (seen on the users page too) --}}
+                                <div class="border-t border-gray-100 px-4 py-3 dark:border-gray-800">
+                                    <p class="mb-1.5 text-[12px] font-semibold text-gray-500" x-text="t.chats.note"></p>
                                     <textarea
-                                        x-model="chatText"
+                                        x-model="chatNote"
                                         rows="2"
-                                        maxlength="3500"
-                                        class="min-h-[44px] flex-1 resize-y rounded-xl border border-gray-300 bg-white px-3 py-2 text-[13px] text-gray-900 outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
-                                        :placeholder="t.chats.placeholder"
-                                        x-on:keydown.ctrl.enter.prevent="sendChat()"
-                                        x-on:keydown.meta.enter.prevent="sendChat()"
+                                        maxlength="255"
+                                        class="w-full resize-y rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-[12.5px] text-gray-900 outline-none focus:border-brand-400 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
+                                        :placeholder="t.chats.note_placeholder"
+                                        x-on:blur="saveNote()"
                                     ></textarea>
-                                    <x-driver-check.button type="submit" icon="send" ::disabled="busy || !bot.connected || chatText.trim() === ''">{{ __('driver_check.sender_bot.chats.send') }}</x-driver-check.button>
-                                </form>
-                                <p class="px-4 pb-3 text-[11.5px] text-gray-400">{{ __('driver_check.sender_bot.chats.hint') }}</p>
+                                </div>
+
+                                {{-- The photos and videos of the dialog --}}
+                                <div x-show="thread.card?.counts?.media" class="border-t border-gray-100 px-4 py-3 dark:border-gray-800">
+                                    <p class="mb-2 text-[12px] font-semibold text-gray-500" x-text="t.chats.facts.media + ' · ' + (thread.card?.counts?.media ?? 0)"></p>
+                                    <div class="grid grid-cols-3 gap-1">
+                                        <template x-for="m in (thread.card?.media ?? [])" :key="m.id">
+                                            <button
+                                                type="button"
+                                                class="relative aspect-square overflow-hidden rounded-md bg-gray-100 dark:bg-white/[0.06]"
+                                                x-on:click="m.kind === 'photo' ? chatOpenViewer(m) : window.open(m.file, '_blank')"
+                                            >
+                                                <template x-if="m.kind === 'photo'">
+                                                    <img :src="m.file" alt="" loading="lazy" class="h-full w-full object-cover" x-on:error="chatBroken[m.id] = true; $el.remove()">
+                                                </template>
+                                                <span x-show="m.kind !== 'photo'" class="absolute inset-0 flex items-center justify-center text-[20px]">▶</span>
+                                            </button>
+                                        </template>
+                                    </div>
+                                </div>
+
+                                {{-- The files and voices --}}
+                                <div x-show="(thread.card?.counts?.files ?? 0) + (thread.card?.counts?.voices ?? 0) > 0" class="border-t border-gray-100 px-4 py-3 dark:border-gray-800">
+                                    <p class="mb-2 text-[12px] font-semibold text-gray-500" x-text="t.chats.facts.files + ' · ' + ((thread.card?.counts?.files ?? 0) + (thread.card?.counts?.voices ?? 0))"></p>
+                                    <div class="flex flex-col gap-1">
+                                        <template x-for="m in (thread.card?.files ?? [])" :key="m.id">
+                                            <a :href="m.file + '?download=1'" class="flex items-center gap-2.5 rounded-lg p-1.5 hover:bg-gray-50 dark:hover:bg-white/[0.04]">
+                                                <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[9px] font-bold text-white" :class="chatExt(m).tone" x-text="['voice', 'video_note'].includes(m.kind) ? '🎤' : chatExt(m).ext"></span>
+                                                <span class="min-w-0">
+                                                    <span class="block truncate text-[12.5px] font-medium text-gray-900 dark:text-gray-100" x-text="m.media?.name || chatKind(m.kind)"></span>
+                                                    <span class="block text-[11px] text-gray-500" x-text="[chatSize(m.media?.size), m.media?.duration ? chatDuration(m.media.duration) : null, chatWhen(m.at)].filter(Boolean).join(' · ')"></span>
+                                                </span>
+                                            </a>
+                                        </template>
+                                    </div>
+                                </div>
                             </div>
                         </template>
-                    </x-driver-check.surface>
-                </div>
+                    </aside>
+                </x-driver-check.surface>
+
+                {{-- The photos, full screen: ← → through them, Esc to close --}}
+                <template x-teleport="body">
+                    <div x-show="chatViewer" x-cloak class="fixed inset-0 z-[100] flex flex-col bg-black/90" x-on:click.self="chatViewer = null">
+                        <template x-if="chatViewer">
+                            <div class="flex min-h-0 flex-1 flex-col" x-on:click.self="chatViewer = null">
+                                <div class="flex items-center gap-3 px-4 py-3 text-[13px] text-white/80">
+                                    <span class="tabular-nums" x-text="(chatViewer.index + 1) + ' / ' + chatViewer.items.length"></span>
+                                    <span class="truncate" x-text="chatViewer.items[chatViewer.index].at ? chatDay(new Date(chatViewer.items[chatViewer.index].at)) + ', ' + chatClock(chatViewer.items[chatViewer.index].at) : ''"></span>
+                                    <a :href="chatViewer.items[chatViewer.index].download" class="ml-auto rounded-lg px-2.5 py-1 hover:bg-white/10" x-text="t.chats.download"></a>
+                                    <button type="button" class="rounded-lg p-1.5 hover:bg-white/10" x-on:click="chatViewer = null" :aria-label="t.chats.close"><x-driver-check.icon name="close" class="h-5 w-5" /></button>
+                                </div>
+                                <div class="relative flex min-h-0 flex-1 items-center justify-center px-14" x-on:click.self="chatViewer = null">
+                                    <img :src="chatViewer.items[chatViewer.index].url" alt="" class="max-h-full max-w-full rounded-lg object-contain">
+                                    <button x-show="chatViewer.items.length > 1" type="button" class="absolute left-3 flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20" x-on:click="chatView(-1)"><x-driver-check.icon name="chevron-left" class="h-5 w-5" /></button>
+                                    <button x-show="chatViewer.items.length > 1" type="button" class="absolute right-3 flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20" x-on:click="chatView(1)"><x-driver-check.icon name="chevron-right" class="h-5 w-5" /></button>
+                                </div>
+                                <p x-show="chatViewer.items[chatViewer.index].text" class="px-6 py-4 text-center text-[13px] text-white/90" x-text="chatViewer.items[chatViewer.index].text"></p>
+                            </div>
+                        </template>
+                    </div>
+                </template>
                 @endif
 
                 @if ($part === 'links' && $page !== 'ips')

@@ -1078,11 +1078,14 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::get('/{message}/file', 'file')->name('api.telegram.ai.owner-messages.file');
             });
 
-        /* The sender bot's conversations with people: the list, one, an answer. */
+        /* The sender bot's conversations with people: the list, one, an answer, a file, the admin's message changed or taken back. */
         Route::prefix('/sender-bot/chats')
             ->controller(SenderBotChatController::class)
             ->group(function () {
                 Route::get('/', 'index')->name('api.telegram.sender-bot.chats');
+                Route::get('/messages/{senderBotMessage}/file', 'file')->name('api.telegram.sender-bot.chats.file');
+                Route::patch('/messages/{senderBotMessage}', 'update')->name('api.telegram.sender-bot.chats.update');
+                Route::delete('/messages/{senderBotMessage}', 'destroy')->name('api.telegram.sender-bot.chats.destroy');
                 Route::get('/{senderBotUser}', 'show')->name('api.telegram.sender-bot.chats.show');
                 Route::post('/{senderBotUser}', 'store')->name('api.telegram.sender-bot.chats.store');
             });
