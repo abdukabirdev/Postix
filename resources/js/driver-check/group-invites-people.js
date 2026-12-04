@@ -15,6 +15,7 @@
 
 import { requestJson } from './monitoring';
 import { inviteHelpers, notify } from './group-invites-shared';
+import { postedText, seenText } from './people-activity';
 
 const FILTERS = ['flag', 'reach', 'activity', 'group_id', 'status', 'search'];
 
@@ -244,14 +245,15 @@ export function groupInvitesPeoplePage(config) {
         activityLine(row) {
             const parts = [];
 
-            if (row.last_posted_at) {
-                parts.push(t.activity.posted.replace(':time', this.time(row.last_posted_at)));
+            const posted = postedText(row, t.activity);
+            const seen = seenText(row, t.activity);
+
+            if (posted) {
+                parts.push(posted);
             }
 
-            if (row.seen_status) {
-                const seen = t.activity.seen[row.seen_status] ?? row.seen_status;
-
-                parts.push(row.seen_status === 'offline' && row.last_seen_at ? t.activity.seen_at.replace(':time', this.time(row.last_seen_at)) : seen);
+            if (seen) {
+                parts.push(seen);
             }
 
             if (row.our_group_at) {

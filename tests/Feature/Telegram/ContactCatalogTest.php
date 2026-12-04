@@ -161,6 +161,22 @@ final class ContactCatalogTest extends TestCase
         $this->assertSame([1, 2], array_column($options['accounts'], 'id'));
     }
 
+    public function test_the_catalog_tells_when_each_person_was_online_and_wrote(): void
+    {
+        (include database_path('migrations/2026_11_16_100000_add_activity_to_telegram_scraped_users_table.php'))->up();
+
+        $this->person(40, 'Ali', ['last_seen_at' => '2026-12-01 12:40:00', 'seen_status' => 'offline', 'last_posted_at' => '2026-11-30 09:00:00']);
+        $this->person(41, 'Vali', ['seen_status' => 'last_week']);
+        $this->person(42, 'Gani');
+
+        $rows = collect($this->catalog()['data'])->keyBy('telegram_user_id');
+
+        $this->assertSame(['offline', 'last_week', null], [$rows[40]['seen_status'], $rows[41]['seen_status'], $rows[42]['seen_status']]);
+        $this->assertStringStartsWith('2026-12-01', (string) $rows[40]['last_seen_at']);
+        $this->assertStringStartsWith('2026-11-30', (string) $rows[40]['last_posted_at']);
+        $this->assertNull($rows[42]['last_seen_at'], 'nothing known: nothing shown');
+    }
+
     public function test_the_catalog_pages_for_infinite_scroll(): void
     {
         foreach (range(1, 7) as $i) {

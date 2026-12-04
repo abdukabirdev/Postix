@@ -170,6 +170,11 @@ final class ContactCatalogController extends Controller
             'phone' => $user->phone,
             'is_bot' => $user->is_bot,
             'found_at' => $user->created_at,
+            /* When they were online and wrote: the same person the invites' People page shows it for (PeopleActivity). */
+            'last_seen_at' => $user->last_seen_at,
+            'seen_status' => $user->seen_status,
+            'last_posted_at' => $user->last_posted_at,
+            'activity_checked_at' => $user->activity_checked_at,
             'groups' => $user->groups
                 ->map(fn ($group) => ['id' => $group->id, 'title' => $group->title ?: $group->link])
                 ->values(),

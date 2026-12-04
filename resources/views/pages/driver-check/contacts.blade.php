@@ -10,6 +10,7 @@
             index: @js(route('api.telegram.contact-sync.contacts')),
         },
         translations: @js(__('driver_check.contacts')),
+        activity: @js(__('driver_check.invites.activity')),
         ui: @js(__('telegram.ui')),
     })"
 >
@@ -118,15 +119,16 @@
             {{-- Table (xl and up) --}}
             <div class="hidden xl:block">
                 <div class="overflow-x-auto">
-                    <table class="w-full min-w-[1000px] table-fixed text-left">
+                    <table class="w-full min-w-[1100px] table-fixed text-left">
                         <colgroup>
-                            <col class="w-[22%]">
+                            <col class="w-[20%]">
+                            <col class="w-[11%]">
+                            <col class="w-[15%]">
                             <col class="w-[12%]">
-                            <col class="w-[17%]">
+                            <col class="w-[11%]">
                             <col class="w-[13%]">
-                            <col class="w-[12%]">
-                            <col class="w-[14%]">
                             <col class="w-[10%]">
+                            <col class="w-[8%]">
                         </colgroup>
 
                         <thead class="dc-thead border-b border-gray-200 bg-gray-25 dark:border-gray-800 dark:bg-transparent">
@@ -137,12 +139,13 @@
                                 <th scope="col" class="px-3 py-2.5 font-semibold">{{ __('driver_check.contacts.table.account') }}</th>
                                 <th scope="col" class="px-3 py-2.5 font-semibold">{{ __('driver_check.contacts.table.status') }}</th>
                                 <th scope="col" class="px-3 py-2.5 font-semibold">{{ __('driver_check.contacts.where.title') }}</th>
+                                <th scope="col" class="px-3 py-2.5 font-semibold">{{ __('driver_check.contacts.table.seen') }}</th>
                                 <th scope="col" class="px-4 py-2.5 text-right font-semibold">{{ __('driver_check.contacts.table.saved') }}</th>
                             </tr>
                         </thead>
 
                         <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
-                            <x-driver-check.skeleton-rows :cols="7" />
+                            <x-driver-check.skeleton-rows :cols="8" />
 
                             <template x-for="row in rows" :key="row.id">
                                 <tr class="dc-row group align-middle transition-colors hover:bg-gray-25 dark:hover:bg-white/[0.025]">
@@ -219,6 +222,15 @@
                                         </div>
                                     </td>
 
+                                    {{-- When they were online and wrote: the same as Group invites > People shows --}}
+                                    <td class="px-3 py-3 text-[12.5px]" :title="seenTitle(row)">
+                                        <p class="flex items-center gap-1.5 text-gray-700 dark:text-gray-200">
+                                            <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="seenDot(row)"></span>
+                                            <span class="truncate" x-text="seen(row) || t.table.seen_none" :class="!seen(row) && 'text-gray-400'"></span>
+                                        </p>
+                                        <p x-show="posted(row)" x-cloak class="truncate text-[11px] text-gray-400" x-text="posted(row)"></p>
+                                    </td>
+
                                     <td class="px-4 py-3 text-right text-[12.5px] tabular-nums text-gray-600 dark:text-gray-300">
                                         <span x-show="row.added_at" :title="date(row.added_at)" x-text="relative(row.added_at)"></span>
                                         <span x-show="!row.added_at" class="text-gray-300 dark:text-gray-600" x-text="dash"></span>
@@ -263,6 +275,13 @@
                                 <span class="inline-flex flex-wrap items-center gap-1.5">
                                     <span class="inline-flex items-center gap-1 text-[12px]"><span class="h-1.5 w-1.5 rounded-full bg-success-500"></span>{{ __('driver_check.contacts.where.database') }}</span>
                                     <span class="inline-flex items-center gap-1 text-[12px]" :title="whereAccount(row).title"><span class="h-1.5 w-1.5 rounded-full" :class="whereAccount(row).dot"></span><span x-text="whereAccount(row).label"></span></span>
+                                </span>
+                            </x-driver-check.kv>
+
+                            <x-driver-check.kv :label="__('driver_check.contacts.table.seen')">
+                                <span class="inline-flex items-center gap-1.5" :title="seenTitle(row)">
+                                    <span class="h-1.5 w-1.5 rounded-full" :class="seenDot(row)"></span>
+                                    <span x-text="[seen(row) || t.table.seen_none, posted(row)].filter(Boolean).join(' · ')"></span>
                                 </span>
                             </x-driver-check.kv>
 

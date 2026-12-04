@@ -11,6 +11,7 @@
 import { createListPage } from './list-page';
 import { EM_DASH } from './format';
 import { requestJson } from './monitoring';
+import { postedText, seenDot, seenText, shortTime } from './people-activity';
 
 const STATUS_TONES = {
     added: 'bg-success-50 text-success-700 dark:bg-success-500/10 dark:text-success-400',
@@ -33,6 +34,7 @@ const STATUS_DOTS = {
 export function contactsPage(config) {
     const t = config.translations;
     const ui = config.ui;
+    const activity = config.activity;
 
     return {
         t,
@@ -109,6 +111,23 @@ export function contactsPage(config) {
 
         statusDot(status) {
             return STATUS_DOTS[status] ?? STATUS_DOTS.skipped;
+        },
+
+        /** When they were online, as Telegram told it (PeopleActivity). */
+        seen(row) {
+            return seenText(row, activity);
+        },
+
+        posted(row) {
+            return postedText(row, activity);
+        },
+
+        seenDot(row) {
+            return seenDot(row);
+        },
+
+        seenTitle(row) {
+            return row.activity_checked_at ? t.table.seen_checked.replace(':time', shortTime(row.activity_checked_at)) : '';
         },
 
         /** The first two groups by name, "+n" for the rest. */

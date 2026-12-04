@@ -12,6 +12,7 @@
 
 import { requestJson } from './monitoring';
 import { EM_DASH, formatDate, formatNumber, formatPhone, formatRelative } from './format';
+import { postedText, seenDot, seenText } from './people-activity';
 
 const notify = (message, success = true) => {
     window.dispatchEvent(new CustomEvent('toast', { detail: { message, success } }));
@@ -126,6 +127,13 @@ export function groupJoinPeoplePage(config) {
         get hasMore() {
             return this.meta !== null && !!this.meta.has_more;
         },
+
+        /* When they were online, then when they wrote (PeopleActivity), as the other people lists show it. */
+        activityLine(row) {
+            return [seenText(row, config.activity), postedText(row, config.activity)].filter(Boolean).join(' · ');
+        },
+
+        seenDot,
 
         moreGroups(row) {
             return Math.max(0, row.groups_count - row.groups.length);

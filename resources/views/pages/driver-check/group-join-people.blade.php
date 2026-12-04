@@ -8,6 +8,7 @@
     x-data="dcGroupJoinPeople({
         endpoint: @js(route('api.telegram.group-join.people')),
         translations: @js(__('driver_check.join')),
+        activity: @js(__('driver_check.invites.activity')),
     })"
 >
     <x-driver-check.shell>
@@ -89,6 +90,12 @@
                             </template>
                             <span x-show="moreGroups(row) > 0" x-cloak class="text-[11px] text-gray-400" x-text="t.people.more.replace(':n', moreGroups(row))"></span>
                         </div>
+
+                        {{-- When they were online and wrote: the same as Group invites > People shows --}}
+                        <span class="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-gray-500 dark:text-gray-400 sm:w-[150px]" x-show="activityLine(row)" x-cloak>
+                            <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="seenDot(row)"></span>
+                            <span class="truncate" :title="activityLine(row)" x-text="activityLine(row)"></span>
+                        </span>
 
                         <span class="shrink-0 text-[11.5px] text-gray-400" :title="date(row.found_at)" x-text="relative(row.found_at)"></span>
                     </li>

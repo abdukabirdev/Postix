@@ -10,6 +10,7 @@
 */
 
 import { formatNumber, formatPhone } from './format';
+import { shortTime } from './people-activity';
 
 export const notify = (message, success = true) => {
     window.dispatchEvent(new CustomEvent('toast', { detail: { message, success } }));
@@ -61,17 +62,7 @@ export function inviteHelpers(t) {
 
         /* 12:40 today, 29.10 12:40 another day. */
         time(iso) {
-            const date = new Date(iso);
-
-            if (!iso || Number.isNaN(date.getTime())) {
-                return '';
-            }
-
-            const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-
-            return date.toDateString() === new Date().toDateString()
-                ? clock
-                : `${pad(date.getDate())}.${pad(date.getMonth() + 1)} ${clock}`;
+            return shortTime(iso);
         },
 
         /* HH:MM:SS for a log line. */

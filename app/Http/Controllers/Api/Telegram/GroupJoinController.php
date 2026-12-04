@@ -279,6 +279,11 @@ final class GroupJoinController extends Controller
                 'name' => trim(($user->first_name ?? '') . ' ' . ($user->last_name ?? '')),
                 'phone' => $user->phone,
                 'found_at' => $user->created_at,
+                /* When they were online and wrote (PeopleActivity), as on the other people lists. */
+                'last_seen_at' => $user->last_seen_at,
+                'seen_status' => $user->seen_status,
+                'last_posted_at' => $user->last_posted_at,
+                'activity_checked_at' => $user->activity_checked_at,
                 'groups_count' => $user->groups_count,
                 'groups' => $user->groups->take(5)->map(fn ($group) => [
                     'id' => $group->id,
