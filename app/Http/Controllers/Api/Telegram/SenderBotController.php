@@ -840,7 +840,8 @@ final class SenderBotController extends Controller
             ...$clicks->report($filters),
             /* Our addresses, and the one this panel is opened from (to add it in one press). */
             'our_ips' => $clicks->ourIps(),
-            'my_ip' => $request->ip(),
+            /* A local one (the front server's, before the proxy is trusted) is no use: not offered. */
+            'my_ip' => SenderBotLinkClicks::isPublicIp($request->ip()) ? $request->ip() : null,
         ]);
     }
 
@@ -849,10 +850,10 @@ final class SenderBotController extends Controller
     {
         $data = $request->validate(['ips' => ['nullable', 'string', 'max:2000']]);
 
-        [$ips, $wrong] = SenderBotLinkClicks::parseIps((string) ($data['ips'] ?? ''));
+        [$ips, $wrong, $local] = SenderBotLinkClicks::parseIps((string) ($data['ips'] ?? ''));
 
         if ($wrong !== null) {
-            return response()->json(['message' => __('driver_check.sender_bot.links.ours.wrong_ip', ['ip' => $wrong])], 422);
+            return response()->json(['message' => __('driver_check.sender_bot.links.ours.' . ($local ? 'local_ip' : 'wrong_ip'), ['ip' => $wrong])], 422);
         }
 
         $people = $clicks->saveOurIps($ips);

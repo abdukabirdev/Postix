@@ -146,7 +146,7 @@ final class SenderBotLinkClicks
     }
 
     /**
-     * Our addresses: single ones or ranges (10.0.0.0/24).
+     * Our addresses: single ones or ranges (93.188.81.0/24).
      *
      * @return list<string>
      */
@@ -159,9 +159,12 @@ final class SenderBotLinkClicks
 
     /**
      * Our addresses from what the panel typed (spaces, commas, new lines
-     * between them); a wrong one is refused with its text.
+     * between them); a wrong one is refused with its text, and so is an
+     * address of a local network (192.168..., 10...): the server never sees
+     * those, only the office's outside address (and on prod the front server's
+     * 192.168.10.254 would make everybody ours).
      *
-     * @return array{0: list<string>, 1: string|null} the addresses, the first wrong one (null: none)
+     * @return array{0: list<string>, 1: string|null, 2: bool} the addresses, the first wrong one (null: none), whether it is a local one
      */
     public static function parseIps(string $text): array
     {
@@ -174,13 +177,23 @@ final class SenderBotLinkClicks
                 && ($bits === null || (ctype_digit($bits) && (int) $bits >= 8 && (int) $bits <= ($v6 ? 128 : 32)));
 
             if (! $ok) {
-                return [[], $item];
+                return [[], $item, false];
+            }
+
+            if (! self::isPublicIp($address)) {
+                return [[], $item, true];
             }
 
             $ips[] = $item;
         }
 
-        return [array_values(array_unique($ips)), null];
+        return [array_values(array_unique($ips)), null, false];
+    }
+
+    /** An address of the internet, not of a local network or a reserved one. */
+    public static function isPublicIp(?string $ip): bool
+    {
+        return is_string($ip) && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
     }
 
     /**

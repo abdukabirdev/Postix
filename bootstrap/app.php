@@ -27,6 +27,16 @@ return Application::configure(basePath: dirname(__DIR__))
             'check.ban' => \App\Http\Middleware\CheckUserBan::class,
             'permission'  => CheckPermission::class,
         ]);
+        /*
+         * On prod a server in front passes the requests on (they come from
+         * 192.168.10.254): the visitor's own address is in X-Forwarded-For.
+         * Only that header is taken, and only from a private address - the
+         * host, port and scheme stay as before.
+         */
+        $middleware->trustProxies(
+            at: ['127.0.0.1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'],
+            headers: Request::HEADER_X_FORWARDED_FOR,
+        );
         $middleware->appendToGroup('web', [
             \App\Http\Middleware\SetLocale::class,
             // \App\Http\Middleware\CheckUserBan::class,

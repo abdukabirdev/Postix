@@ -822,7 +822,7 @@
 
                     <div x-show="ipsDraft !== null" x-cloak class="flex flex-col gap-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
                         <x-driver-check.field :label="__('driver_check.sender_bot.links.ours.ips_label')">
-                            <x-driver-check.input type="text" x-model="ipsDraft" x-on:keydown.enter.prevent="saveIps()" placeholder="93.188.81.10, 10.0.0.0/24" />
+                            <x-driver-check.input type="text" x-model="ipsDraft" x-on:keydown.enter.prevent="saveIps()" placeholder="93.188.81.10, 93.188.81.0/24" />
                         </x-driver-check.field>
                         <p class="text-[12px] leading-snug text-gray-500">{{ __('driver_check.sender_bot.links.ours.ips_hint') }}</p>
                         <div class="flex flex-wrap items-center gap-2">
