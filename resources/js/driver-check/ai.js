@@ -1,6 +1,6 @@
 /*
 |--------------------------------------------------------------------------
-| Claude in the flows (Driver Check > ИИ)
+| Claude in the flows (Driver Check > AI)
 |--------------------------------------------------------------------------
 |
 | Three pages, one component:
@@ -23,54 +23,23 @@ function notify(message, success = true) {
     window.dispatchEvent(new CustomEvent('toast', { detail: { message, success } }));
 }
 
-export const AI_AREAS = {
-    driver_check: { title: 'Проверка водителей', about: 'Код сказал «не совпадает», а в Telegram есть имя — решает ИИ.', ready: true },
-    penalties: { title: 'Штрафы', about: 'ИИ пишет слова вокруг штрафа: комментарий, приветствие, «это тоже», напоминание молчащему, оклик по имени. Когда писать — решают прежние правила; голосовые и GIF из личных ответов уходят как есть. Сам штраф ИИ не трогает.', ready: true },
-    replies: { title: 'Ответы людям', about: 'ИИ отвечает, ставит реакцию или оставляет непрочитанным для Шохруха. Реакции людей (👍 и т.п.) — по прежним правилам.', ready: true },
-};
-
-export const AI_PROMPTS = {
-    driver_check: { title: 'Проверка водителей', about: 'Как решать, тот же человек в Telegram или нет. Только для проверки водителей.' },
-    common: { title: 'Общий: кто такой Шохрух и как писать', about: 'Начало промпта штрафов и ответов: роль, стиль, запреты.' },
-    examples: { title: 'Примеры реальных переписок', about: 'Как пишут Шохрух и люди на самом деле. ИИ подстраивается под них.' },
-    penalties: { title: 'Штрафы: что делать', about: 'Уровни 1–4 и виды сообщений вокруг штрафа.' },
-    replies: { title: 'Ответы людям', about: 'Когда отвечать, когда реакция, когда оставить Шохруху.' },
-    profile: { title: 'Профиль человека', about: 'Как составлять профиль по переписке. Сам профиль — в карточке человека (поле «Профиль для ИИ»).' },
-};
-
-const MODE_LABELS = { off: 'Выкл', shadow: 'Тень', live: 'Вкл' };
-
-const VOICE_TABS = [
-    { key: 'todo', title: 'Не расписаны' },
-    { key: 'voices', title: 'Все голосовые' },
-    { key: 'all', title: 'Всё' },
-];
-
-const KIND_LABELS = {
-    text: 'текст',
-    voice: 'голосовое',
-    video_note: 'кружок',
-    photo: 'фото',
-    sticker: 'стикер',
-    gif: 'GIF',
-    video: 'видео',
-    file: 'файл',
-};
-
-const BLOCKERS = {
-    no_key: 'Нет ключа ANTHROPIC_API_KEY в .env — работают бесплатные правила.',
-    paused: 'ИИ на паузе — работают бесплатные правила.',
-    cap: 'Достигнут месячный лимит — работают бесплатные правила.',
-};
+/* Every text comes from lang/{locale}/driver_check.php "ai"; ":name" is filled in here. */
+function fill(text, values = {}) {
+    return Object.entries(values).reduce((out, [key, value]) => out.replaceAll(':' + key, value ?? ''), text ?? '');
+}
 
 export function aiPage(config) {
+    const t = config.translations;
+
     return {
         part: config.part,
         endpoints: config.endpoints,
+        t,
+        locale: config.locale || 'ru',
 
-        areas: AI_AREAS,
-        promptInfo: AI_PROMPTS,
-        modeLabels: MODE_LABELS,
+        areas: Object.fromEntries(Object.entries(t.areas).map(([key, area]) => [key, { ...area, ready: true }])),
+        promptInfo: t.prompt_info,
+        modeLabels: t.modes,
 
         loading: false,
         error: null,
@@ -92,7 +61,7 @@ export function aiPage(config) {
         showDefault: {},
         whole: null,
 
-        voiceTabs: VOICE_TABS,
+        voiceTabs: Object.entries(t.voices.tabs).map(([key, title]) => ({ key, title })),
         voices: [],
         voicesLoaded: false,
         voicesMore: false,
@@ -167,13 +136,13 @@ export function aiPage(config) {
                 return null;
             }
 
-            let text = BLOCKERS[this.state.blocker] ?? this.state.blocker;
+            let text = t.blockers[this.state.blocker] ?? this.state.blocker;
 
             if (this.state.blocker === 'paused' && this.state.paused) {
-                text += ' Причина: ' + (this.state.paused.reason || '—');
+                text += fill(t.state.reason, { reason: this.state.paused.reason || '—' });
 
                 if (this.state.paused.until) {
-                    text += '. Снова попробует в ' + this.time(this.state.paused.until) + '.';
+                    text += fill(t.state.retry_at, { time: this.time(this.state.paused.until) });
                 }
             }
 
@@ -189,7 +158,7 @@ export function aiPage(config) {
 
             try {
                 this.state = (await requestJson(this.endpoints.update, 'PATCH', { modes: { [area]: mode } })).data;
-                notify('Сохранено');
+                notify(t.toast.saved);
             } catch (e) {
                 notify(e.message, false);
             } finally {
@@ -203,7 +172,7 @@ export function aiPage(config) {
             try {
                 this.state = (await requestJson(this.endpoints.update, 'PATCH', { monthly_cap: Number(this.cap) || 0 })).data;
                 this.cap = this.state.monthly_cap;
-                notify('Лимит сохранён');
+                notify(t.toast.cap_saved);
             } catch (e) {
                 notify(e.message, false);
             } finally {
@@ -216,7 +185,7 @@ export function aiPage(config) {
 
             try {
                 this.state = (await requestJson(this.endpoints.resume, 'POST')).data;
-                notify('Пауза снята: следующий вызов пойдёт в ИИ');
+                notify(t.toast.resumed);
             } catch (e) {
                 notify(e.message, false);
             } finally {
@@ -226,7 +195,7 @@ export function aiPage(config) {
 
         async runTest() {
             if (!this.test.expected.trim()) {
-                notify('Впишите ФИО из базы', false);
+                notify(t.toast.need_expected, false);
 
                 return;
             }
@@ -287,8 +256,8 @@ export function aiPage(config) {
         },
 
         areaTitle(area) {
-            if (area === 'test') return 'Тест';
-            if (area === 'profile') return 'Профиль';
+            if (area === 'test') return t.area_test;
+            if (area === 'profile') return t.area_profile;
 
             return this.areas[area]?.title ?? area;
         },
@@ -301,7 +270,7 @@ export function aiPage(config) {
             }
 
             if (a.verdict) {
-                return (a.verdict === 'match' ? 'совпадает' : 'не совпадает') + (a.reason ? ' — ' + a.reason : '');
+                return (a.verdict === 'match' ? t.match : t.mismatch) + (a.reason ? ' — ' + a.reason : '');
             }
 
             if (a.text) {
@@ -347,7 +316,7 @@ export function aiPage(config) {
 
             try {
                 this.applyPrompts((await requestJson(this.endpoints.promptSave.replace('__KEY__', key), 'PUT', { text: this.drafts[key] })).data);
-                notify('Промпт сохранён — ИИ берёт его со следующего вызова');
+                notify(t.prompts.saved);
             } catch (e) {
                 notify(e.message, false);
             } finally {
@@ -356,7 +325,7 @@ export function aiPage(config) {
         },
 
         async resetPrompt(key) {
-            if (!window.confirm('Вернуть стандартный текст? Ваши правки этого промпта пропадут.')) {
+            if (!window.confirm(t.prompts.confirm_reset)) {
                 return;
             }
 
@@ -364,7 +333,7 @@ export function aiPage(config) {
 
             try {
                 this.applyPrompts((await requestJson(this.endpoints.promptReset.replace('__KEY__', key), 'DELETE')).data);
-                notify('Возвращён стандартный текст');
+                notify(t.prompts.reset_done);
             } catch (e) {
                 notify(e.message, false);
             } finally {
@@ -381,9 +350,9 @@ export function aiPage(config) {
 
             const parts = spec.system.map((key) => '=== ' + (this.promptInfo[key]?.title ?? key) + ' ===\n' + (this.prompts[key]?.text ?? ''));
 
-            let text = 'СИСТЕМНЫЙ ПРОМПТ\n\n' + parts.join('\n\n');
+            let text = t.prompts.system_header + '\n\n' + parts.join('\n\n');
 
-            text += '\n\n\nСООБЩЕНИЕ ДЛЯ ИИ (пример)\n\n' + (spec.user || 'Собирается из события: человек, его профиль, последние сообщения чата, краткая сводка. Появится, когда подключим этот раздел.');
+            text += '\n\n\n' + t.prompts.user_header + '\n\n' + (spec.user || t.prompts.user_default);
 
             return text;
         },
@@ -432,9 +401,9 @@ export function aiPage(config) {
         },
 
         kindLabel(row) {
-            const label = KIND_LABELS[row.kind] ?? row.kind;
+            const label = t.voices.kinds[row.kind] ?? row.kind;
 
-            return row.seconds ? label + ' · ' + row.seconds + ' с' : label;
+            return row.seconds ? label + ' · ' + fill(t.voices.seconds, { count: row.seconds }) : label;
         },
 
         voiceChanged(row) {
@@ -459,7 +428,7 @@ export function aiPage(config) {
 
                 Object.assign(row, saved);
                 this.voiceDrafts[row.id] = { transcript: saved.transcript || '', link: saved.link || '' };
-                notify('Сохранено');
+                notify(t.toast.saved);
 
                 /* In "not written yet" a written one leaves the list. */
                 if (this.voiceFilter.show === 'todo' && saved.transcript) {
@@ -474,7 +443,7 @@ export function aiPage(config) {
         },
 
         async deleteVoice(row) {
-            if (!window.confirm('Удалить это сообщение из списка? Файл голосового тоже удалится.')) {
+            if (!window.confirm(t.voices.confirm_delete)) {
                 return;
             }
 
@@ -482,7 +451,7 @@ export function aiPage(config) {
 
             try {
                 await requestJson(this.endpoints.voice.replace('__ID__', row.id), 'DELETE');
-                notify('Удалено');
+                notify(t.toast.deleted);
                 this.loadVoices();
             } catch (e) {
                 notify(e.message, false);
@@ -505,7 +474,7 @@ export function aiPage(config) {
                 this.voiceCounts = json.counts;
 
                 if (wasRunning && this.backfill && this.backfill.done) {
-                    notify('Поиск закончен: добавлено ' + this.backfill.kept);
+                    notify(fill(t.toast.search_done, { count: this.backfill.kept }));
                 }
             } catch (e) {
                 /* the next tick tries again */
@@ -517,7 +486,7 @@ export function aiPage(config) {
 
             try {
                 this.backfill = (await requestJson(this.endpoints.backfill, 'POST', { days })).data;
-                notify('Поиск запущен');
+                notify(t.toast.search_started);
             } catch (e) {
                 notify(e.message, false);
             } finally {
@@ -527,7 +496,7 @@ export function aiPage(config) {
 
         async addVoice() {
             if (!this.manual.transcript.trim()) {
-                notify('Впишите, что он сказал', false);
+                notify(t.toast.need_transcript, false);
 
                 return;
             }
@@ -541,7 +510,7 @@ export function aiPage(config) {
                     transcript: this.manual.transcript,
                     sent_at: this.manual.sent_at || null,
                 });
-                notify('Добавлено');
+                notify(t.toast.added);
                 this.manual = { operation_user_id: '', link: '', transcript: '', sent_at: '' };
                 this.loadVoices();
             } catch (e) {
@@ -552,6 +521,18 @@ export function aiPage(config) {
         },
 
         /* ---------- helpers ---------- */
+
+        fill,
+
+        availableText() {
+            return this.state ? fill(t.state.available, { model: this.state.model, effort: this.state.effort }) : '';
+        },
+
+        backfillText() {
+            const b = this.backfill;
+
+            return b ? fill(t.voices.backfill_progress, { days: b.days, done: b.people_done, total: b.people_total, found: b.found, kept: b.kept, already: b.already }) : '';
+        },
 
         money(value) {
             const n = Number(value || 0);
@@ -566,7 +547,7 @@ export function aiPage(config) {
 
             const d = new Date(iso);
 
-            return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+            return d.toLocaleString(this.locale, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
         },
 
         todayOf(area) {
