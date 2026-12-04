@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Application\Telegram\Services;
 
 use App\Models\Telegram\TelegramLinkClick;
+use App\Models\Telegram\TelegramLinkVisitor;
+use App\Models\Telegram\TelegramSetting;
 use App\Models\Telegram\TelegramSenderBotGroup;
 use App\Models\Telegram\TelegramSenderBotPost;
 use Illuminate\Database\Eloquent\Builder;
@@ -13,6 +15,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\IpUtils;
 use Throwable;
 
 /**
@@ -23,11 +26,19 @@ use Throwable;
  * the browser's own ID (the owner, 12-04): a random ID the page keeps in a
  * cookie on the phone for BROWSER_DAYS, so a phone whose address changed is
  * still the same person. Visits before 12-04 were told apart by a hash of the
- * address and the browser. No address is kept.
+ * address and the browser. The address of every visit is kept since 12-04
+ * (the owner), to tell our own from the drivers.
  *
  * Not counted: Telegram's own link preview and search robots (kept with
  * is_bot), and the same person opening the same link again within
  * REPEAT_SECONDS (a page reloaded, a double tap).
+ *
+ * Our own people (the owner, 12-04) are told apart three ways, each marking
+ * the person (TelegramLinkVisitor), so every visit of that phone, before and
+ * after, is ours: a visit from one of our addresses (ourIps, the office -
+ * saving the list marks the visits made before it too), a visit from a
+ * browser logged in to the panel, or "It's ours" in the panel.
+ * The page shows the drivers alone unless asked (who: drivers / ours / all).
  */
 final class SenderBotLinkClicks
 {
@@ -36,6 +47,18 @@ final class SenderBotLinkClicks
     public const DEVICES = ['android', 'iphone', 'computer', 'other'];
 
     public const STEPS = [TelegramLinkClick::STEP_OPEN, TelegramLinkClick::STEP_GO, TelegramLinkClick::STEP_AUTO];
+
+    /** Whose visits: the drivers (all but ours), ours alone, everybody. */
+    public const WHO = ['drivers', 'ours', 'all'];
+
+    /** Our addresses (the office): a visit from one makes the person ours. */
+    public const OUR_IPS_KEY = 'sender_bot.our_ips';
+
+    /** The office's address the owner's computer showed on 12-04, until the panel says otherwise. */
+    public const DEFAULT_OUR_IPS = ['93.188.81.10'];
+
+    /** The most addresses the panel takes. */
+    public const MAX_OUR_IPS = 50;
 
     /** The cookie with the browser's own ID. */
     public const BROWSER_COOKIE = 'pxv';
@@ -81,12 +104,15 @@ final class SenderBotLinkClicks
     {
         try {
             $agent = mb_substr((string) $request->userAgent(), 0, 255);
+            $ip = mb_substr((string) $request->ip(), 0, 45);
             $visitor = sha1('browser|' . $browser);
             $postId = self::id($request->query('p'));
             $groupId = self::id($request->query('g'));
 
             $postId = $postId !== null && TelegramSenderBotPost::query()->whereKey($postId)->exists() ? $postId : null;
             $groupId = $groupId !== null && TelegramSenderBotGroup::query()->whereKey($groupId)->exists() ? $groupId : null;
+
+            $this->markOurs($request, $visitor);
 
             $repeat = TelegramLinkClick::query()
                 ->where('visitor', $visitor)
@@ -108,6 +134,7 @@ final class SenderBotLinkClicks
                 'post_id' => $postId,
                 'group_id' => $groupId,
                 'visitor' => $visitor,
+                'ip' => $ip !== '' ? $ip : null,
                 'user_agent' => $agent !== '' ? $agent : null,
                 'is_bot' => $agent === '' || preg_match(self::BOTS, $agent) === 1,
                 'created_at' => now(),
@@ -119,12 +146,128 @@ final class SenderBotLinkClicks
     }
 
     /**
+     * Our addresses: single ones or ranges (10.0.0.0/24).
+     *
+     * @return list<string>
+     */
+    public function ourIps(): array
+    {
+        $saved = TelegramSetting::get(self::OUR_IPS_KEY);
+
+        return is_array($saved) ? array_values(array_filter($saved, 'is_string')) : self::DEFAULT_OUR_IPS;
+    }
+
+    /**
+     * Our addresses from what the panel typed (spaces, commas, new lines
+     * between them); a wrong one is refused with its text.
+     *
+     * @return array{0: list<string>, 1: string|null} the addresses, the first wrong one (null: none)
+     */
+    public static function parseIps(string $text): array
+    {
+        $ips = [];
+
+        foreach (preg_split('/[\s,;]+/', trim($text), -1, PREG_SPLIT_NO_EMPTY) as $item) {
+            [$address, $bits] = array_pad(explode('/', $item, 2), 2, null);
+            $v6 = filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false;
+            $ok = filter_var($address, FILTER_VALIDATE_IP) !== false
+                && ($bits === null || (ctype_digit($bits) && (int) $bits >= 8 && (int) $bits <= ($v6 ? 128 : 32)));
+
+            if (! $ok) {
+                return [[], $item];
+            }
+
+            $ips[] = $item;
+        }
+
+        return [array_values(array_unique($ips)), null];
+    }
+
+    /**
+     * Saves our addresses and marks again by them every visit kept with its
+     * address: a person seen from one of them is ours, one marked only by an
+     * address no longer in the list is not. Hand and login marks stay.
+     *
+     * @param  list<string>  $ips
+     * @return int the people ours by an address now
+     */
+    public function saveOurIps(array $ips): int
+    {
+        $ips = array_slice($ips, 0, self::MAX_OUR_IPS);
+
+        TelegramSetting::set(self::OUR_IPS_KEY, $ips);
+
+        $matched = $ips === [] ? [] : TelegramLinkClick::query()
+            ->whereNotNull('ip')
+            ->distinct()
+            ->pluck('ip')
+            ->filter(fn ($ip) => IpUtils::checkIp((string) $ip, $ips))
+            ->values()
+            ->all();
+
+        $visitors = $matched === [] ? collect() : TelegramLinkClick::query()->whereIn('ip', $matched)->distinct()->pluck('visitor');
+
+        TelegramLinkVisitor::query()
+            ->where('reason', TelegramLinkVisitor::BY_IP)
+            ->whereNotIn('visitor', $visitors)
+            ->delete();
+
+        $kept = TelegramLinkVisitor::query()->whereIn('visitor', $visitors)->pluck('visitor')->flip();
+        $now = now();
+
+        $visitors->reject(fn ($v) => isset($kept[$v]))->chunk(500)->each(fn ($chunk) => TelegramLinkVisitor::query()->insert(
+            $chunk->map(fn ($v) => ['visitor' => $v, 'ours' => true, 'reason' => TelegramLinkVisitor::BY_IP, 'user_id' => null, 'created_at' => $now, 'updated_at' => $now])->values()->all(),
+        ));
+
+        return $visitors->count();
+    }
+
+    /** "It's ours" (true) / "Not ours" (false) by hand: every visit of that person, kept over the ip / login marks. */
+    public function markByHand(string $visitor, bool $ours, ?int $userId): void
+    {
+        TelegramLinkVisitor::query()->updateOrCreate(
+            ['visitor' => $visitor],
+            ['ours' => $ours, 'reason' => TelegramLinkVisitor::BY_HAND, 'user_id' => $userId],
+        );
+    }
+
+    /** A visit from a browser logged in to the panel, or from one of our addresses: that person is ours (a hand mark stays). */
+    private function markOurs(Request $request, string $visitor): void
+    {
+        $userId = $request->user()?->getAuthIdentifier();
+        $ip = (string) $request->ip();
+        $ips = $this->ourIps();
+
+        $reason = match (true) {
+            $userId !== null => TelegramLinkVisitor::BY_LOGIN,
+            $ip !== '' && $ips !== [] && IpUtils::checkIp($ip, $ips) => TelegramLinkVisitor::BY_IP,
+            default => null,
+        };
+
+        if ($reason === null) {
+            return;
+        }
+
+        $mark = TelegramLinkVisitor::query()->find($visitor);
+
+        /* A hand mark stays; "login" says who it is, so it is not traded for "ip". */
+        if ($mark !== null && ($mark->reason === TelegramLinkVisitor::BY_HAND || $mark->reason === TelegramLinkVisitor::BY_LOGIN || $mark->reason === $reason)) {
+            return;
+        }
+
+        TelegramLinkVisitor::query()->updateOrCreate(
+            ['visitor' => $visitor],
+            ['ours' => true, 'reason' => $reason, 'user_id' => $userId !== null ? (int) $userId : null],
+        );
+    }
+
+    /**
      * The panel's page (the owner, 12-04: more days, more filters): the
      * readings, by post / group / link / day / hour / device, and the visits
      * themselves a page at a time (before = the last id seen). Every filter
      * narrows all of it; the choices of the selects are of all time.
      *
-     * @param  array<string, mixed>  $f  period, from, to, kind, name, post, group, device, visitor, step, before
+     * @param  array<string, mixed>  $f  period, from, to, who, kind, name, post, group, device, visitor, step, before
      * @return array<string, mixed>
      */
     public function report(array $f): array
@@ -137,6 +280,16 @@ final class SenderBotLinkClicks
             ->when($to !== null, fn (Builder $q) => $q->where('created_at', '<', $to));
 
         $totals = $base()->selectRaw(self::SUMS . ', COUNT(DISTINCT post_id) as post_count, COUNT(DISTINCT group_id) as group_count')->first();
+
+        /* What the drivers' page leaves out: our own visits of the same period and filters. */
+        $who = self::who($f);
+        $hidden = $who === 'drivers'
+            ? $this->filtered([...$f, 'who' => 'ours'])
+                ->when($from !== null, fn (Builder $q) => $q->where('created_at', '>=', $from))
+                ->when($to !== null, fn (Builder $q) => $q->where('created_at', '<', $to))
+                ->selectRaw('COUNT(*) as visits, COUNT(DISTINCT visitor) as people')
+                ->first()
+            : null;
 
         /* New: never seen before the period, on any link. */
         $new = $from === null
@@ -173,6 +326,8 @@ final class SenderBotLinkClicks
             ->limit(self::LIST_SIZE)
             ->get();
 
+        $marks = TelegramLinkVisitor::query()->with('user:id,name')->whereIn('visitor', $clicks->pluck('visitor')->unique())->get()->keyBy('visitor');
+
         $postIds = $postRows->pluck('post_id')->merge($clicks->pluck('post_id'))->push(self::id((string) ($f['post'] ?? '')))->filter()->unique();
         $posts = TelegramSenderBotPost::query()->with('user')->whereIn('id', $postIds)->get()->keyBy('id');
 
@@ -190,6 +345,7 @@ final class SenderBotLinkClicks
 
         return [
             'period' => $period,
+            'who' => $who,
             'from' => $from?->toDateString() ?? $firstDay->toDateString(),
             'to' => $lastDay->toDateString(),
             'totals' => [
@@ -197,6 +353,8 @@ final class SenderBotLinkClicks
                 'new' => $new,
                 'posts' => (int) ($totals->post_count ?? 0),
                 'groups' => (int) ($totals->group_count ?? 0),
+                'ours_hidden' => (int) ($hidden->visits ?? 0),
+                'ours_hidden_people' => (int) ($hidden->people ?? 0),
             ],
             'days' => $this->days($base, $firstDay, $lastDay),
             'hours' => $this->hours($base),
@@ -219,7 +377,13 @@ final class SenderBotLinkClicks
                 'post' => $c->post_id ? self::post($posts[$c->post_id] ?? null, $c->post_id) : null,
                 'group' => $c->group_id ? ['id' => $c->group_id, 'title' => $groupTitle($c->group_id)] : null,
                 'device' => self::device($c->user_agent),
+                'ip' => $c->ip,
                 'visitor' => $c->visitor,
+                'mark' => ($m = $marks[$c->visitor] ?? null) === null ? null : [
+                    'ours' => $m->ours,
+                    'by' => $m->reason,
+                    'user' => $m->user?->name,
+                ],
             ]),
             'more' => $clicks->count() === self::LIST_SIZE,
             'list_size' => self::LIST_SIZE,
@@ -294,6 +458,11 @@ final class SenderBotLinkClicks
             ->when($post !== null, fn (Builder $q) => $q->where('post_id', $post))
             ->when($group !== null, fn (Builder $q) => $q->where('group_id', $group))
             ->when($visitor !== null, fn (Builder $q) => $q->where('visitor', $visitor))
+            ->when(self::who($f) !== 'all', function (Builder $q) use ($f) {
+                $ours = fn ($sub) => $sub->select('visitor')->from((new TelegramLinkVisitor())->getTable())->where('ours', true);
+
+                self::who($f) === 'ours' ? $q->whereIn('visitor', $ours) : $q->whereNotIn('visitor', $ours);
+            })
             ->when(in_array($f['device'] ?? null, self::DEVICES, true), fn (Builder $q) => $q->whereRaw(self::DEVICE_SQL . ' = ?', [$f['device']]));
     }
 
@@ -397,6 +566,12 @@ final class SenderBotLinkClicks
         };
 
         return stripos($agent, 'telegram') !== false ? $os . ' · Telegram' : $os;
+    }
+
+    /** Whose visits the page shows: the drivers unless asked. */
+    private static function who(array $f): string
+    {
+        return in_array($f['who'] ?? null, self::WHO, true) ? $f['who'] : 'drivers';
     }
 
     private static function id(mixed $value): ?int

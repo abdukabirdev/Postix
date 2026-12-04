@@ -40,7 +40,10 @@ const EVENT_TONES = {
 const FIRST_FILTER = { requests: 'pending' };
 
 /* The links page: what narrows it (the owner, 12-04: more days, more filters). */
-const LINK_FILTERS = { period: '7d', from: '', to: '', kind: '', name: '', post: '', group: '', device: '', visitor: '', step: '' };
+const LINK_FILTERS = { period: '7d', from: '', to: '', who: 'drivers', kind: '', name: '', post: '', group: '', device: '', visitor: '', step: '' };
+
+/* Whose visits the links page shows (the owner, 12-04): the drivers, our own people, everybody. */
+const LINK_WHO = ['drivers', 'ours', 'all'];
 
 const LINK_PERIODS = ['today', 'yesterday', '7d', '30d', 'month', 'last_month', 'all', 'custom'];
 
@@ -91,6 +94,8 @@ export function senderBotPage(config) {
         linkTab: 'posts',
         reloadAfter: false,
         linkSort: { key: 'opens', dir: -1 },
+        /* Our addresses being edited (null: closed). */
+        ipsDraft: null,
 
         /* The conversations page: the one open (a person's id), what it holds, the answer typed. */
         chatOpen: null,
@@ -593,6 +598,64 @@ export function senderBotPage(config) {
             this.setLinkFilter('step', value === 'all' ? '' : value);
         },
 
+        setLinkWho(value) {
+            this.setLinkFilter('who', value);
+        },
+
+        linkWho() {
+            return LINK_WHO.map((value) => ({ value, label: t.links.ours.who[value] }));
+        },
+
+        /* "Hidden: 12 visits of ours (3 people)" on the drivers' page. */
+        oursHidden() {
+            const tt = this.extra?.totals;
+
+            return tt && tt.ours_hidden > 0
+                ? t.links.ours.hidden.replace(':n', this.number(tt.ours_hidden)).replace(':p', this.number(tt.ours_hidden_people))
+                : '';
+        },
+
+        /* "ours · office", "ours · logged in: Ali", "not ours (by hand)". */
+        markLabel(mark) {
+            if (!mark) {
+                return '';
+            }
+
+            if (!mark.ours) {
+                return t.links.ours.not_ours;
+            }
+
+            const by = t.links.ours.by[mark.by] ?? mark.by;
+
+            return `${t.links.ours.tag} · ${by}${mark.user ? `: ${mark.user}` : ''}`;
+        },
+
+        async markVisitor(click, ours) {
+            await this.act(this.url('linkVisitor', click.visitor), 'POST', { ours });
+            this.applyLinks();
+        },
+
+        editIps() {
+            this.ipsDraft = (this.extra?.our_ips ?? []).join(', ');
+        },
+
+        addMyIp() {
+            const ip = this.extra?.my_ip;
+            const list = (this.ipsDraft ?? '').split(/[\s,;]+/).filter(Boolean);
+
+            if (ip && !list.includes(ip)) {
+                this.ipsDraft = [...list, ip].join(', ');
+            }
+        },
+
+        async saveIps() {
+            const saved = await this.act(this.endpoints.linkIps, 'PATCH', { ips: this.ipsDraft ?? '' });
+
+            if (saved) {
+                this.ipsDraft = null;
+            }
+        },
+
         linkSteps() {
             return ['all', 'open', 'go', 'auto'].map((value) => ({ value, label: t.links.step_filters[value] }));
         },
@@ -611,7 +674,7 @@ export function senderBotPage(config) {
         },
 
         resetLinks() {
-            this.links = { ...LINK_FILTERS, period: this.links.period, from: this.links.from, to: this.links.to };
+            this.links = { ...LINK_FILTERS, period: this.links.period, from: this.links.from, to: this.links.to, who: this.links.who };
             this.applyLinks();
         },
 

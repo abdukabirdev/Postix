@@ -823,6 +823,7 @@ final class SenderBotController extends Controller
     {
         $filters = $request->validate([
             'period' => ['nullable', 'in:' . implode(',', SenderBotLinkClicks::PERIODS)],
+            'who' => ['nullable', 'in:' . implode(',', SenderBotLinkClicks::WHO)],
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d'],
             'kind' => ['nullable', 'in:' . implode(',', SenderBotLinks::KINDS)],
@@ -835,7 +836,40 @@ final class SenderBotController extends Controller
             'before' => ['nullable', 'integer', 'min:1'],
         ]);
 
-        return response()->json($clicks->report($filters));
+        return response()->json([
+            ...$clicks->report($filters),
+            /* Our addresses, and the one this panel is opened from (to add it in one press). */
+            'our_ips' => $clicks->ourIps(),
+            'my_ip' => $request->ip(),
+        ]);
+    }
+
+    /** Our addresses (the office): a visit from one of them is ours. */
+    public function linkIps(Request $request, SenderBotLinkClicks $clicks): JsonResponse
+    {
+        $data = $request->validate(['ips' => ['nullable', 'string', 'max:2000']]);
+
+        [$ips, $wrong] = SenderBotLinkClicks::parseIps((string) ($data['ips'] ?? ''));
+
+        if ($wrong !== null) {
+            return response()->json(['message' => __('driver_check.sender_bot.links.ours.wrong_ip', ['ip' => $wrong])], 422);
+        }
+
+        $people = $clicks->saveOurIps($ips);
+
+        return response()->json(['message' => __('driver_check.sender_bot.links.ours.ips_saved', ['n' => count($ips), 'p' => $people])]);
+    }
+
+    /** "It's ours" / "Not ours" by hand: every visit of that person, before and after. */
+    public function linkVisitor(Request $request, string $visitor, SenderBotLinkClicks $clicks): JsonResponse
+    {
+        $data = $request->validate(['ours' => ['required', 'boolean']]);
+
+        $userId = $request->user()?->getAuthIdentifier();
+
+        $clicks->markByHand($visitor, (bool) $data['ours'], $userId !== null ? (int) $userId : null);
+
+        return response()->json(['message' => __('driver_check.sender_bot.links.ours.' . ($data['ours'] ? 'marked' : 'unmarked'))]);
     }
 
     /**

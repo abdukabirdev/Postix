@@ -44,6 +44,8 @@
             history: @js(route('api.telegram.sender-bot.history')),
             leads: @js(route('api.telegram.sender-bot.leads')),
             links: @js(route('api.telegram.sender-bot.links')),
+            linkIps: @js(route('api.telegram.sender-bot.links.ips')),
+            linkVisitor: @js(str_replace(str_repeat('0', 40), '__ID__', route('api.telegram.sender-bot.links.visitor', str_repeat('0', 40)))),
             chats: @js(route('api.telegram.sender-bot.chats')),
             chat: @js(route('api.telegram.sender-bot.chats.show', '__ID__')),
             chatSend: @js(route('api.telegram.sender-bot.chats.store', '__ID__')),
@@ -808,6 +810,28 @@
                         <p class="text-[12.5px] tabular-nums text-gray-500" x-show="extra.from" x-text="rangeLabel()"></p>
                     </div>
 
+                    {{-- Whose visits (the owner, 12-04): the drivers alone unless asked; our addresses. --}}
+                    <div class="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+                        <div class="flex flex-wrap items-center gap-2.5">
+                            <x-driver-check.chips items="linkWho()" selected="links.who" action="setLinkWho" />
+                            <p class="text-[12px] text-gray-500" x-show="oursHidden()" x-text="oursHidden()"></p>
+                        </div>
+                        <button type="button" x-on:click="ipsDraft === null ? editIps() : (ipsDraft = null)" class="self-start text-[12.5px] font-medium text-gray-500 underline-offset-2 hover:text-gray-900 hover:underline lg:self-auto dark:hover:text-white"
+                            x-text="t.links.ours.ips_button.replace(':n', (extra.our_ips ?? []).length)"></button>
+                    </div>
+
+                    <div x-show="ipsDraft !== null" x-cloak class="flex flex-col gap-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+                        <x-driver-check.field :label="__('driver_check.sender_bot.links.ours.ips_label')">
+                            <x-driver-check.input type="text" x-model="ipsDraft" x-on:keydown.enter.prevent="saveIps()" placeholder="93.188.81.10, 10.0.0.0/24" />
+                        </x-driver-check.field>
+                        <p class="text-[12px] leading-snug text-gray-500">{{ __('driver_check.sender_bot.links.ours.ips_hint') }}</p>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <x-driver-check.button size="sm" x-on:click="saveIps()" ::disabled="busy">{{ __('driver_check.sender_bot.links.ours.save') }}</x-driver-check.button>
+                            <button type="button" x-show="extra.my_ip" x-on:click="addMyIp()" class="text-[12.5px] font-medium text-brand-600 hover:underline dark:text-brand-400"
+                                x-text="t.links.ours.add_mine.replace(':ip', extra.my_ip ?? '')"></button>
+                        </div>
+                    </div>
+
                     <div x-show="links.period === 'custom'" x-cloak class="grid grid-cols-2 gap-2 sm:max-w-md">
                         <x-driver-check.input type="date" x-model="links.from" x-on:change="applyLinks()" :aria-label="__('driver_check.sender_bot.links.filters.from')" />
                         <x-driver-check.input type="date" x-model="links.to" x-on:change="applyLinks()" :aria-label="__('driver_check.sender_bot.links.filters.to')" />
@@ -1095,9 +1119,17 @@
                                                         <button type="button" x-show="click.group" class="block max-w-[180px] truncate text-left hover:underline" x-on:click="click.group && setLinkFilter('group', click.group.id)" x-text="click.group?.title ?? ''"></button>
                                                         <span x-show="!click.group" class="text-gray-400">—</span>
                                                     </td>
-                                                    <td class="whitespace-nowrap text-gray-600 dark:text-gray-300" x-text="click.device"></td>
+                                                    <td class="whitespace-nowrap text-gray-600 dark:text-gray-300">
+                                                        <span class="block" x-text="click.device"></span>
+                                                        <span x-show="click.ip" class="dc-sub2 font-mono" x-text="click.ip"></span>
+                                                    </td>
                                                     <td>
-                                                        <button type="button" class="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-[11.5px] text-gray-600 hover:bg-brand-50 hover:text-brand-700 dark:bg-white/[0.07] dark:text-gray-300" :title="t.links.person_hint" x-on:click="setLinkFilter('visitor', click.visitor)" x-text="click.visitor.slice(0, 6)"></button>
+                                                        <div class="flex flex-wrap items-center gap-1.5">
+                                                            <button type="button" class="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-[11.5px] text-gray-600 hover:bg-brand-50 hover:text-brand-700 dark:bg-white/[0.07] dark:text-gray-300" :title="t.links.person_hint" x-on:click="setLinkFilter('visitor', click.visitor)" x-text="click.visitor.slice(0, 6)"></button>
+                                                            <span x-show="click.mark" class="dc-tag" :data-tone="click.mark?.ours ? 'warn' : undefined" x-text="markLabel(click.mark)"></span>
+                                                            <button type="button" x-show="!click.mark?.ours" x-on:click="markVisitor(click, true)" :disabled="busy" class="text-[11.5px] font-medium text-gray-500 hover:text-gray-900 hover:underline dark:hover:text-white">{{ __('driver_check.sender_bot.links.ours.mark') }}</button>
+                                                            <button type="button" x-show="click.mark?.ours" x-on:click="markVisitor(click, false)" :disabled="busy" class="text-[11.5px] font-medium text-gray-500 hover:text-gray-900 hover:underline dark:hover:text-white">{{ __('driver_check.sender_bot.links.ours.unmark') }}</button>
+                                                        </div>
                                                     </td>
                                                 </tr>
                                             </template>

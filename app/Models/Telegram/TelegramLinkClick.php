@@ -33,6 +33,7 @@ class TelegramLinkClick extends Model
         'post_id',
         'group_id',
         'visitor',
+        'ip',
         'user_agent',
         'is_bot',
         'created_at',

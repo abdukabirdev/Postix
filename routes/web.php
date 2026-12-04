@@ -1100,6 +1100,8 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::get('/history', 'history')->name('api.telegram.sender-bot.history');
                 Route::get('/leads', 'leads')->name('api.telegram.sender-bot.leads');
                 Route::get('/links', 'links')->name('api.telegram.sender-bot.links');
+                Route::patch('/links/ips', 'linkIps')->name('api.telegram.sender-bot.links.ips');
+                Route::post('/links/visitors/{visitor}', 'linkVisitor')->where('visitor', '[0-9a-f]{40}')->name('api.telegram.sender-bot.links.visitor');
 
                 Route::get('/stats', 'stats')->name('api.telegram.sender-bot.stats');
 
