@@ -6,9 +6,8 @@
 | Our people press Start in the bot, choose a language and ask the admin;
 | once let in they send a message, say how many times and how often, and
 | the bot posts it into every group the admin turned on. One component for
-| the eight pages (overview, users, posts, leads, links, history, groups,
-| settings): each loads what its part shows, plus the bot itself for the
-| header. The posts and the history may be of one person (?user=ID in the
+| every page; a page is one piece of a part (the owner, 12-04: one thing a
+| page) and loads what its part shows, plus the bot itself for the header. The posts and the history may be of one person (?user=ID in the
 | address); the users and the posts are searched as you type.
 |
 | Also the badge of the left menu: the requests waiting, asked now and
@@ -47,8 +46,27 @@ const LINK_WHO = ['all', 'ours', 'others'];
 
 const LINK_PERIODS = ['today', 'yesterday', '7d', '30d', 'month', 'last_month', 'all', 'custom'];
 
-/* The tables of the links page that sort by a press on a column. */
+/* The tables of the links pages that sort by a press on a column. */
 const LINK_SORTED_TABS = ['posts', 'groups', 'links', 'devices'];
+
+/* The table each links page shows. */
+const LINK_PAGE_TABS = { links: 'posts', links_groups: 'groups', links_names: 'links', links_time: 'days', links_devices: 'devices' };
+
+/* The filters behind the "Filters" button. */
+const LINK_MORE = ['group', 'name', 'kind', 'device'];
+
+/* The links filters kept while going from one links page to another. */
+const LINK_STORE = 'dc-sender-links';
+
+function savedLinks() {
+    try {
+        const saved = JSON.parse(sessionStorage.getItem(LINK_STORE) || 'null');
+
+        return saved && typeof saved === 'object' ? { ...LINK_FILTERS, ...saved } : { ...LINK_FILTERS };
+    } catch {
+        return { ...LINK_FILTERS };
+    }
+}
 
 export function senderBotPage(config) {
     const t = config.translations;
@@ -58,6 +76,7 @@ export function senderBotPage(config) {
 
         t,
         part: config.part,
+        page: config.page,
         endpoints: config.endpoints,
 
         loading: false,
@@ -90,8 +109,12 @@ export function senderBotPage(config) {
         details: {},
 
         /* The links page: the filters, the table shown, its order. */
-        links: { ...LINK_FILTERS },
-        linkTab: 'posts',
+        links: config.part === 'links' ? savedLinks() : { ...LINK_FILTERS },
+        linkTab: LINK_PAGE_TABS[config.page] ?? 'posts',
+        /* The filters behind the "Filters" button shown. */
+        linkMore: false,
+        /* The groups page: the "add a group" form open. */
+        addingGroup: false,
         reloadAfter: false,
         linkSort: { key: 'opens', dir: -1 },
         /* Our addresses being edited (null: closed). */
@@ -119,9 +142,10 @@ export function senderBotPage(config) {
         formFilled: false,
 
         init() {
+            this.linkMore = this.linkMoreCount() > 0;
             this.load();
 
-            if (this.part === 'settings') {
+            if (this.page === 'settings') {
                 this.loadHook();
             }
 
@@ -164,6 +188,11 @@ export function senderBotPage(config) {
                 if (rows !== null && !(quiet && (this.part === 'history' || this.part === 'links') && this.rows.length > rows.length)) {
                     this.rows = rows;
                     this.rowsLoaded = true;
+                }
+
+                /* Our addresses: the list in the box once it is known. */
+                if (this.page === 'ips' && this.ipsDraft === null && this.extra?.our_ips) {
+                    this.editIps();
                 }
 
                 if (this.open && quiet) {
@@ -577,14 +606,6 @@ export function senderBotPage(config) {
             this.setLinkFilter('period', value);
         },
 
-        /* A day of the "By day" table: that day alone. */
-        setLinkDay(day) {
-            this.links.from = day;
-            this.links.to = day;
-            this.links.period = 'custom';
-            this.applyLinks();
-        },
-
         setLinkFilter(key, value) {
             if (String(this.links[key] ?? '') === String(value ?? '')) {
                 return;
@@ -592,6 +613,32 @@ export function senderBotPage(config) {
 
             this.links[key] = value === null || value === undefined ? '' : String(value);
             this.applyLinks();
+        },
+
+        /* A row of a links table: its visits, person by person, on the "People" page. */
+        drill(key, value) {
+            this.links[key] = value === null || value === undefined ? '' : String(value);
+            this.openPeople();
+        },
+
+        drillDay(day) {
+            this.links.from = day;
+            this.links.to = day;
+            this.links.period = 'custom';
+            this.openPeople();
+        },
+
+        openPeople() {
+            this.applyLinks();
+
+            if (this.page !== 'links_people') {
+                window.location.href = this.endpoints.linksPeople;
+            }
+        },
+
+        /* How many of the filters behind the "Filters" button are chosen. */
+        linkMoreCount() {
+            return LINK_MORE.filter((key) => this.links[key] !== '' && this.links[key] !== null && this.links[key] !== undefined).length;
         },
 
         setLinkStep(value) {
@@ -624,11 +671,6 @@ export function senderBotPage(config) {
             return mark.ours ? t.links.ours.tag : t.links.ours.not_ours;
         },
 
-        async markVisitor(click, ours) {
-            await this.act(this.url('linkVisitor', click.visitor), 'POST', { ours });
-            this.applyLinks();
-        },
-
         editIps() {
             this.ipsDraft = (this.extra?.our_ips ?? []).join(', ');
         },
@@ -646,7 +688,7 @@ export function senderBotPage(config) {
             const saved = await this.act(this.endpoints.linkIps, 'PATCH', { ips: this.ipsDraft ?? '' });
 
             if (saved) {
-                this.ipsDraft = null;
+                this.editIps();
             }
         },
 
@@ -656,6 +698,12 @@ export function senderBotPage(config) {
 
         applyLinks() {
             this.rowsLoaded = false;
+
+            try {
+                sessionStorage.setItem(LINK_STORE, JSON.stringify(this.links));
+            } catch {
+                /* No storage: the filters live on this page alone. */
+            }
 
             /* A filter changed while the page loads: once more when it is done. */
             if (this.loading) {
@@ -688,20 +736,6 @@ export function senderBotPage(config) {
             if (l.visitor) chips.push({ key: 'visitor', label: `${f.person}: ${l.visitor.slice(0, 6)}` });
 
             return chips;
-        },
-
-        linkTabs() {
-            const e = this.extra ?? {};
-            const count = (list) => (Array.isArray(list) ? list.length : null);
-
-            return [
-                { value: 'posts', count: count(e.posts) },
-                { value: 'groups', count: count(e.groups) },
-                { value: 'links', count: count(e.links) },
-                { value: 'days', count: null },
-                { value: 'hours', count: null },
-                { value: 'devices', count: null },
-            ].map((tab) => ({ ...tab, label: t.links.tabs[tab.value] }));
         },
 
         linkSorted(list) {

@@ -414,49 +414,42 @@ final class DriverCheckController extends Controller
         return view('pages.driver-check.ai', ['part' => 'voices']);
     }
 
-    public function senderBot()
-    {
-        return view('pages.driver-check.sender-bot', ['part' => 'requests']);
-    }
+    /**
+     * The sender bot pages (the owner, 12-04: one thing a page). A page shows
+     * one piece of a part; the part says what the page loads.
+     */
+    public const SENDER_PAGES = [
+        'requests' => 'requests',
+        'overview' => 'overview',
+        'days' => 'overview',
+        'top' => 'overview',
+        'groups_today' => 'overview',
+        'broadcast' => 'broadcast',
+        'posts' => 'posts',
+        'chats' => 'chats',
+        'leads' => 'leads',
+        'history' => 'history',
+        'links' => 'links',
+        'links_people' => 'links',
+        'links_groups' => 'links',
+        'links_names' => 'links',
+        'links_time' => 'links',
+        'links_devices' => 'links',
+        'ips' => 'links',
+        'groups' => 'groups',
+        'settings' => 'settings',
+        'notify' => 'settings',
+        'limits' => 'settings',
+        'options' => 'settings',
+        'relay' => 'settings',
+        'flow' => 'settings',
+    ];
 
-    public function senderBotOverview()
+    public function senderBot(string $page = 'requests')
     {
-        return view('pages.driver-check.sender-bot', ['part' => 'overview']);
-    }
+        abort_unless(isset(self::SENDER_PAGES[$page]), 404);
 
-    public function senderBotPosts()
-    {
-        return view('pages.driver-check.sender-bot', ['part' => 'posts']);
-    }
-
-    public function senderBotGroups()
-    {
-        return view('pages.driver-check.sender-bot', ['part' => 'groups']);
-    }
-
-    public function senderBotSettings()
-    {
-        return view('pages.driver-check.sender-bot', ['part' => 'settings']);
-    }
-
-    public function senderBotLeads()
-    {
-        return view('pages.driver-check.sender-bot', ['part' => 'leads']);
-    }
-
-    public function senderBotLinks()
-    {
-        return view('pages.driver-check.sender-bot', ['part' => 'links']);
-    }
-
-    public function senderBotChats()
-    {
-        return view('pages.driver-check.sender-bot', ['part' => 'chats']);
-    }
-
-    public function senderBotHistory()
-    {
-        return view('pages.driver-check.sender-bot', ['part' => 'history']);
+        return view('pages.driver-check.sender-bot', ['part' => self::SENDER_PAGES[$page], 'page' => $page]);
     }
 
     public function groupJoin()

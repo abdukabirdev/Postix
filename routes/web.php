@@ -480,11 +480,19 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
             [DriverCheckController::class, 'senderBot']
         )->name('driver-check.sender-bot');
 
-        foreach (['overview', 'posts', 'chats', 'groups', 'settings', 'leads', 'links', 'history'] as $senderPage) {
+        /* The page => its address (the owner, 12-04: one thing a page). */
+        foreach ([
+            'overview' => 'overview', 'days' => 'days', 'top' => 'top', 'groups_today' => 'groups-today',
+            'broadcast' => 'broadcast', 'posts' => 'posts', 'chats' => 'chats', 'leads' => 'leads', 'history' => 'history',
+            'links' => 'links', 'links_people' => 'links/people', 'links_groups' => 'links/groups',
+            'links_names' => 'links/names', 'links_time' => 'links/time', 'links_devices' => 'links/devices',
+            'groups' => 'groups', 'settings' => 'settings', 'notify' => 'notify', 'limits' => 'limits',
+            'options' => 'drivers', 'relay' => 'relay', 'ips' => 'our-ips', 'flow' => 'how',
+        ] as $senderPage => $senderPath) {
             Route::get(
-                "/sender-bot/{$senderPage}",
-                [DriverCheckController::class, 'senderBot' . ucfirst($senderPage)]
-            )->name("driver-check.sender-bot.{$senderPage}");
+                "/sender-bot/{$senderPath}",
+                [DriverCheckController::class, 'senderBot']
+            )->defaults('page', $senderPage)->name('driver-check.sender-bot.' . str_replace('_', '-', $senderPage));
         }
 
         /*
