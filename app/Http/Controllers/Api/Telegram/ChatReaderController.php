@@ -29,6 +29,7 @@ use Illuminate\Validation\Rule;
  *   people                   operators and sales: who they are, how to reach them, which account writes to them
  *   people/{id}/history      the private chat with one of them, from the account that writes to them
  *   dialogs|history|search|chat|members|user?account=ID&...   a read of Telegram itself
+ *   folder?account=ID&link=t.me/addlist/...[&admins=1][&join=1]   a shared folder's chats; join=1 joins them
  *   requests/{id}            the answer of a read that was still going when the call returned
  *
  * Only the process that holds an account's session can talk to Telegram, so a
@@ -239,6 +240,14 @@ final class ChatReaderController extends Controller
             ],
             'user' => [
                 'user' => ['required', ...$chat],
+            ],
+            'folder' => [
+                'link' => ['required', 'string', 'max:120', 'regex:~^((https?://)?(t|telegram)\.me/addlist/)?[A-Za-z0-9_-]{4,64}/?$~'],
+                'join' => ['nullable', 'boolean'],
+                'admins' => ['nullable', 'boolean'],
+                'leave' => ['nullable', 'boolean'],
+                'dry' => ['nullable', 'boolean'],
+                'min_date' => ['nullable', 'date'],
             ],
             default => [
                 'chat' => ['required', ...$chat],

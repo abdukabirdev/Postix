@@ -83,7 +83,7 @@ Route::prefix('telegram/reader')->middleware('throttle:60,1')->group(function ()
     Route::get('/people', [ChatReaderController::class, 'people'])->name('telegram.reader.people');
     Route::get('/people/{id}/history', [ChatReaderController::class, 'personHistory'])->whereNumber('id')->name('telegram.reader.person');
     Route::get('/requests/{id}', [ChatReaderController::class, 'show'])->whereNumber('id')->name('telegram.reader.request');
-    Route::get('/{op}', [ChatReaderController::class, 'read'])->where('op', 'dialogs|history|search|chat|members|user')->name('telegram.reader.read');
+    Route::get('/{op}', [ChatReaderController::class, 'read'])->where('op', 'dialogs|history|search|chat|members|user|folder')->name('telegram.reader.read');
 });
 
 // Private messages to group admins from a listener switched on for outreach, TELEGRAM_OUTREACH_TOKEN: see OutreachController.

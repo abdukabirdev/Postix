@@ -48,8 +48,11 @@ final class FakeReaderApi
 
     public FakeReaderMethods $own;
 
+    public FakeReaderMethods $chatlists;
+
     public function __construct()
     {
+        $this->chatlists = new FakeReaderMethods();
         $this->messages = new FakeReaderMethods();
         $this->channels = new FakeReaderMethods();
         $this->own = new FakeReaderMethods();
@@ -623,6 +626,55 @@ class ChatReaderTest extends TestCase
 
         $this->assertSame([555, 557], array_column($result['members'], 'id'));
         $this->assertSame(['creator', 'admin'], array_column($result['members'], 'role'));
+    }
+
+    public function test_a_folder_is_looked_at_without_joining_and_joined_only_with_join(): void
+    {
+        $this->api->chatlists->answers['checkChatlistInvite'] = [
+            '_' => 'chatlists.chatlistInvite',
+            'title' => ['_' => 'textWithEntities', 'text' => 'Logistika_1', 'entities' => []],
+            'peers' => [['_' => 'peerChannel', 'channel_id' => 777], -1000000000888],
+            'chats' => [
+                ['_' => 'channel', 'id' => 777, 'title' => 'Yuk Toshkent', 'username' => 'yuk_tosh', 'megagroup' => true, 'participants_count' => 5000],
+                ['_' => 'channel', 'id' => 888, 'title' => 'Yuk Samarqand', 'megagroup' => true],
+            ],
+            'users' => [],
+        ];
+        $this->api->own->answers['getInfo'] = ['type' => 'supergroup', 'channel_id' => 777];
+        $this->api->channels->answers['getParticipants'] = [
+            'count' => 2,
+            'participants' => [
+                ['_' => 'channelParticipantCreator', 'user_id' => 555],
+                ['_' => 'channelParticipantAdmin', 'user_id' => 900, 'rank' => 'Reklama'],
+            ],
+            'users' => [$this->afzal(), ['id' => 900, 'first_name' => 'Targo', 'username' => 'TargoBot', 'bot' => true]],
+        ];
+
+        $result = app(ChatReader::class)->perform($this->api, 'folder', ['link' => 'https://t.me/addlist/8udTD2dLVkg0MjYy', 'admins' => 1]);
+
+        $this->assertSame('8udTD2dLVkg0MjYy', $this->api->chatlists->calls[0][1]['slug']);
+        $this->assertCount(1, $this->api->chatlists->calls);
+        $this->assertSame(['Logistika_1', null, 2], [$result['title'], $result['joined'], $result['count']]);
+        $this->assertSame([-1000000000777, -1000000000888], array_column($result['chats'], 'id'));
+        $this->assertSame(['Yuk Toshkent', 'yuk_tosh', 5000, false], [$result['chats'][0]['title'], $result['chats'][0]['username'], $result['chats'][0]['members'], $result['chats'][0]['member']]);
+        $this->assertSame(['TargoBot', true, 'admin'], [$result['chats'][0]['admins'][1]['username'], $result['chats'][0]['admins'][1]['bot'], $result['chats'][0]['admins'][1]['role']]);
+
+        $joined = app(ChatReader::class)->perform($this->api, 'folder', ['link' => '8udTD2dLVkg0MjYy', 'join' => 1]);
+
+        $this->assertSame('joinChatlistInvite', $this->api->chatlists->calls[2][0]);
+        $this->assertCount(2, $this->api->chatlists->calls[2][1]['peers']);
+        $this->assertSame([2, true], [$joined['joined'], $joined['chats'][1]['member']]);
+
+        $this->expectException(InvalidArgumentException::class);
+        app(ChatReader::class)->perform($this->api, 'folder', ['link' => 'https://t.me/+abcdef']);
+    }
+
+    public function test_a_folder_is_asked_through_the_api_with_a_link(): void
+    {
+        $this->getJson('/api/telegram/reader/folder?account=1&link=' . urlencode('https://t.me/addlist/8udTD2dLVkg0MjYy') . '&admins=1&wait=0', $this->auth())->assertStatus(202);
+        $this->getJson('/api/telegram/reader/folder?account=1&link=' . urlencode('https://t.me/+abcdef') . '&wait=0', $this->auth())->assertStatus(422);
+
+        $this->assertSame(['link' => 'https://t.me/addlist/8udTD2dLVkg0MjYy', 'admins' => '1'], TelegramReadRequest::query()->sole()->params);
     }
 
     public function test_a_person_is_told_without_the_phone(): void

@@ -15,15 +15,17 @@ use Throwable;
  * people with the session of the process that holds the account, and leaves
  * the answer on the request (see ChatReadQueue for the web side).
  *
- * Read only, on purpose: nothing here sends, edits, joins or marks a chat as
- * read (getHistory does not), and no phone number is ever put in an answer.
+ * Read only, on purpose: nothing here sends, edits or marks a chat as read
+ * (getHistory does not), and no phone number is ever put in an answer.
  * An invite link is never opened - a chat is an id, "me" or an @username.
+ * The one exception: folder with join=1 joins the chats of a shared folder
+ * (t.me/addlist/...), asked for by the owner on 2026-12-04.
  *
  * $telegram is the account's API (the handler itself in a listener).
  */
 final class ChatReader
 {
-    public const OPS = ['dialogs', 'history', 'search', 'chat', 'members', 'user'];
+    public const OPS = ['dialogs', 'history', 'search', 'chat', 'members', 'user', 'folder'];
 
     private const PAGE = 100;
 
@@ -101,6 +103,7 @@ final class ChatReader
             'chat' => $this->chat($telegram, $params),
             'members' => $this->members($telegram, $params),
             'user' => $this->user($telegram, $params),
+            'folder' => $this->folder($telegram, $params),
             default => throw new InvalidArgumentException("Unknown operation: {$op}"),
         };
     }
@@ -522,6 +525,183 @@ final class ChatReader
             'more' => $offset + count($members) < $total,
             'members' => $members,
         ];
+    }
+
+    /**
+     * The chats of a shared folder (t.me/addlist/<slug>): looking does not
+     * join. join=1 - the account joins the chats it is not in yet;
+     * admins=1 - each chat's owner and admins too (bots marked), as far as
+     * the time of one request allows.
+     *
+     * @param  array<string, mixed> $params link, join, admins
+     * @return array<string, mixed>
+     */
+    private function folder(object $telegram, array $params): array
+    {
+        $slug = $this->folderSlug($params['link'] ?? null);
+        $deadline = microtime(true) + self::BUDGET_SECONDS;
+
+        $invite = (array) $telegram->chatlists->checkChatlistInvite(['slug' => $slug]);
+
+        $already = ($invite['_'] ?? '') === 'chatlists.chatlistInviteAlready';
+        $missing = (array) ($already ? ($invite['missing_peers'] ?? []) : ($invite['peers'] ?? []));
+        $inside = (array) ($already ? ($invite['already_peers'] ?? []) : []);
+
+        $entities = $this->entities($invite);
+
+        if (! empty($params['leave'])) {
+            return $this->leaveFolder($telegram, $slug, $invite, $inside, $entities, $params);
+        }
+
+        $joined = null;
+        $joinError = null;
+
+        if (! empty($params['join']) && $missing !== []) {
+            try {
+                $telegram->chatlists->joinChatlistInvite(['slug' => $slug, 'peers' => array_values($missing)]);
+                $joined = count($missing);
+            } catch (Throwable $e) {
+                $joinError = $e->getMessage();
+            }
+        }
+
+        $chats = [];
+
+        foreach ([[$inside, true], [$missing, $joined !== null]] as [$peers, $member]) {
+            foreach ($peers as $peer) {
+                $id = $this->peerId($peer);
+
+                if ($id === null) {
+                    continue;
+                }
+
+                $described = $this->describe($id, $entities);
+
+                $row = [
+                    'id' => $id,
+                    'kind' => $described['kind'],
+                    'title' => $described['title'],
+                    'username' => $described['username'],
+                    'members' => $described['members'],
+                    'member' => $member,
+                ];
+
+                if (! empty($params['admins']) && $id < 0) {
+                    if (microtime(true) > $deadline) {
+                        $row['admins_error'] = 'not read: out of time, ask members?filter=admins';
+                    } else {
+                        try {
+                            $row['admins'] = array_map(
+                                static fn (array $m): array => array_intersect_key($m, array_flip(['id', 'name', 'username', 'bot', 'role', 'rank'])),
+                                $this->members($telegram, ['chat' => (string) $id, 'filter' => 'admins', 'limit' => 200])['members'],
+                            );
+                        } catch (Throwable $e) {
+                            $row['admins_error'] = $e->getMessage();
+                        }
+                    }
+                }
+
+                $chats[] = $row;
+            }
+        }
+
+        $title = $invite['title'] ?? null;
+
+        return [
+            'title' => is_array($title) ? ($title['text'] ?? null) : $title,
+            'already_added' => $already,
+            'joined' => $joined,
+            'join_error' => $joinError,
+            'count' => count($chats),
+            'chats' => $chats,
+        ];
+    }
+
+    /**
+     * Leaves the folder and only the chats of it the account joined at
+     * min_date or later (its own join date in each chat), so a chat it was
+     * in before stays. dry=1 - only says what would be left.
+     *
+     * @param  array<string, mixed> $invite
+     * @param  list<mixed> $inside
+     * @param  array<string, array<int, array<string, mixed>>> $entities
+     * @param  array<string, mixed> $params min_date (required), dry
+     * @return array<string, mixed>
+     */
+    private function leaveFolder(object $telegram, string $slug, array $invite, array $inside, array $entities, array $params): array
+    {
+        if (! isset($params['min_date'])) {
+            throw new InvalidArgumentException('leave needs min_date: only chats joined since then are left.');
+        }
+
+        if (($invite['_'] ?? '') !== 'chatlists.chatlistInviteAlready') {
+            throw new InvalidArgumentException('This folder is not added to the account.');
+        }
+
+        $since = (int) $params['min_date'];
+        $leave = [];
+        $rows = [];
+
+        foreach ($inside as $peer) {
+            $id = $this->peerId($peer);
+
+            if ($id === null) {
+                continue;
+            }
+
+            $row = ['id' => $id, 'title' => $this->describe($id, $entities)['title']];
+
+            try {
+                $me = (array) ($telegram->channels->getParticipant(['channel' => $id, 'participant' => ['_' => 'inputPeerSelf']])['participant'] ?? []);
+                $row['role'] = $this->role((string) ($me['_'] ?? ''));
+                $row['joined'] = $this->date($me['date'] ?? null);
+                $row['leave'] = $row['role'] === 'member' && (int) ($me['date'] ?? 0) >= $since;
+            } catch (Throwable $e) {
+                $row['error'] = $e->getMessage();
+                $row['leave'] = false;
+            }
+
+            if ($row['leave']) {
+                $leave[] = $peer;
+            }
+
+            $rows[] = $row;
+        }
+
+        $error = null;
+
+        if (empty($params['dry'])) {
+            try {
+                $telegram->chatlists->leaveChatlist([
+                    'chatlist' => ['_' => 'inputChatlistDialogFilter', 'filter_id' => (int) ($invite['filter_id'] ?? 0)],
+                    'peers' => array_values($leave),
+                ]);
+            } catch (Throwable $e) {
+                $error = $e->getMessage();
+            }
+        }
+
+        return [
+            'dry' => ! empty($params['dry']),
+            'left' => empty($params['dry']) && $error === null ? count($leave) : 0,
+            'kept' => count($rows) - count($leave),
+            'leave_error' => $error,
+            'chats' => $rows,
+        ];
+    }
+
+    /**
+     * The slug of a folder link: t.me/addlist/<slug> or the slug itself.
+     */
+    private function folderSlug(mixed $link): string
+    {
+        $link = trim((string) $link);
+
+        if (preg_match('~^(?:(?:https?://)?(?:t|telegram)\.me/addlist/)?([A-Za-z0-9_-]{4,64})/?$~', $link, $match) !== 1) {
+            throw new InvalidArgumentException('A folder is a t.me/addlist/... link or its slug.');
+        }
+
+        return $match[1];
     }
 
     /**
