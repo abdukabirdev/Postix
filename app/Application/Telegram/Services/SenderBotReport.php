@@ -177,7 +177,7 @@ final class SenderBotReport
                     'error' => $l->error,
                     'at' => $l->created_at?->toIso8601String(),
                 ]), [], false),
-            /* The conversations (page "Переписка"): unread, and the latest messages both ways. */
+            /* The dialogs (page "Переписка"): unread, and the latest messages both ways (via auto = the bot itself). */
             'chats' => rescue(fn () => [
                 'unread' => SenderBotChat::unreadCount(),
                 'latest' => TelegramSenderBotMessage::query()
@@ -192,6 +192,7 @@ final class SenderBotReport
                         'status' => $m->user?->status,
                         'direction' => $m->direction,
                         'kind' => $m->kind,
+                        'to_admin' => $m->to_admin,
                         'text' => $m->text !== null ? mb_substr($m->text, 0, 300) : null,
                         'via' => $m->via,
                         'relayed' => $m->admin_message_id !== null,

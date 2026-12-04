@@ -9,9 +9,10 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * One message of the sender bot's conversation with a person: what they
- * wrote to the bot (in), or what the admin answered (out). See
- * SenderBotChat.
+ * One message of the sender bot's dialog with a person: what they wrote or
+ * pressed (in; to_admin - written to the admin), or what the admin answered
+ * or the bot itself said (out; via bot / panel / auto). See SenderBotChat
+ * and SenderBotTranscript.
  */
 class TelegramSenderBotMessage extends Model
 {
@@ -25,14 +26,25 @@ class TelegramSenderBotMessage extends Model
 
     public const VIA_PANEL = 'panel';
 
+    /** The bot's own answer. */
+    public const VIA_AUTO = 'auto';
+
+    /** A button the person pressed (kind of an "in" row). */
+    public const KIND_BUTTON = 'button';
+
+    /** The bot copied a message, its content unknown (kind of an "out" row). */
+    public const KIND_COPY = 'copy';
+
     protected $table = 'telegram_sender_bot_messages';
 
     protected $fillable = [
         'sender_bot_user_id',
         'direction',
         'kind',
+        'to_admin',
         'text',
         'file_id',
+        'buttons',
         'chat_message_id',
         'admin_message_id',
         'admin_header_id',
@@ -44,6 +56,8 @@ class TelegramSenderBotMessage extends Model
     protected function casts(): array
     {
         return [
+            'to_admin' => 'boolean',
+            'buttons' => 'array',
             'chat_message_id' => 'integer',
             'admin_message_id' => 'integer',
             'admin_header_id' => 'integer',

@@ -75,6 +75,9 @@ final class SenderBotDialog
         $user = $this->remember($from);
         $text = trim((string) ($message['text'] ?? ''));
 
+        /* Their dialog (page "Переписка"): a new one's first message before the bot's answer to it. */
+        app(SenderBotTranscript::class)->incoming($message);
+
         if ($this->letOursIn($api, $user)) {
             return;
         }

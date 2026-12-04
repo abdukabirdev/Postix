@@ -774,21 +774,63 @@
                                     <span class="text-[12px] tabular-nums text-gray-400" x-text="'ID ' + thread.user.telegram_user_id"></span>
                                 </div>
 
-                                <div x-ref="chatScroll" class="flex max-h-[60vh] min-h-[260px] flex-1 flex-col gap-2 overflow-y-auto bg-gray-50 px-4 py-4 dark:bg-white/[0.02]">
-                                    <p x-show="thread.messages.length === 0" class="dc-none m-auto">{{ __('driver_check.sender_bot.chats.no_messages') }}</p>
-                                    <template x-for="message in thread.messages" :key="message.id">
+                                {{-- The whole dialog or only the admin's part --}}
+                                <div class="flex flex-wrap items-center gap-2 border-b border-gray-100 px-4 py-2 dark:border-gray-800">
+                                    <template x-for="key in ['all', 'admin']" :key="key">
+                                        <button
+                                            type="button"
+                                            class="rounded-full px-3 py-1 text-[12px] font-medium transition"
+                                            :class="chatFilter === key ? 'bg-brand-500 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-white/[0.06] dark:text-gray-300'"
+                                            x-on:click="chatFilter = key"
+                                            x-text="t.chats.filters[key]"
+                                        ></button>
+                                    </template>
+                                </div>
+
+                                <div x-ref="chatScroll" class="flex max-h-[65vh] min-h-[300px] flex-1 flex-col gap-2 overflow-y-auto bg-gray-50 px-4 py-4 dark:bg-white/[0.02]">
+                                    <div x-show="thread.more" class="text-center">
+                                        <button type="button" class="text-[12px] font-medium text-brand-600 hover:underline disabled:opacity-50 dark:text-brand-400" x-on:click="loadOlder()" :disabled="chatOlder" x-text="'↑ ' + t.chats.older"></button>
+                                    </div>
+                                    <p x-show="!thread.more" class="text-center text-[11px] text-gray-400">{{ __('driver_check.sender_bot.chats.since') }}</p>
+                                    <p x-show="chatMessages().length === 0" class="dc-none m-auto">{{ __('driver_check.sender_bot.chats.no_messages') }}</p>
+                                    <template x-for="message in chatMessages()" :key="message.id">
                                         <div class="flex" :class="message.direction === 'out' ? 'justify-end' : 'justify-start'">
-                                            <div
-                                                class="max-w-[85%] rounded-2xl px-3.5 py-2 text-[13px] leading-snug shadow-sm sm:max-w-[70%]"
-                                                :class="message.direction === 'out'
-                                                    ? 'rounded-br-md bg-brand-500 text-white'
-                                                    : 'rounded-bl-md border border-gray-200 bg-white text-gray-900 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100'"
-                                            >
-                                                <p x-show="chatKind(message.kind)" class="text-[11.5px] font-medium opacity-80" x-text="chatKind(message.kind)"></p>
-                                                <p x-show="message.text" class="whitespace-pre-wrap break-words" x-text="message.text"></p>
-                                                <p class="mt-1 text-right text-[10.5px] tabular-nums opacity-70" x-text="chatMeta(message)"></p>
-                                                <p x-show="message.error" class="mt-0.5 text-[11px] font-semibold" x-text="'⚠ ' + t.chats.not_delivered + ': ' + message.error"></p>
-                                            </div>
+                                            {{-- A button the person pressed: a small line, not a bubble --}}
+                                            <template x-if="chatWho(message) === 'press'">
+                                                <p class="rounded-full border border-dashed border-gray-300 bg-white px-3 py-1 text-[12px] text-gray-600 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-300">
+                                                    <span x-text="'👆 ' + t.chats.pressed + ': '"></span><span class="font-semibold" x-text="message.text ? '«' + message.text + '»' : '…'"></span>
+                                                    <span class="ml-1 text-[10.5px] tabular-nums text-gray-400" x-text="time(message.at)"></span>
+                                                </p>
+                                            </template>
+
+                                            <template x-if="chatWho(message) !== 'press'">
+                                                <div
+                                                    class="max-w-[85%] rounded-2xl px-3.5 py-2 text-[13px] leading-snug shadow-sm sm:max-w-[70%]"
+                                                    :class="{
+                                                        person: 'rounded-bl-md border border-gray-200 bg-white text-gray-900 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100',
+                                                        bot: 'rounded-br-md border border-gray-200 bg-gray-100 text-gray-800 dark:border-gray-700 dark:bg-white/[0.06] dark:text-gray-200',
+                                                        admin: 'rounded-br-md bg-brand-500 text-white',
+                                                    }[chatWho(message)] + (chatWho(message) === 'person' && message.to_admin ? ' ring-2 ring-amber-400' : '')"
+                                                >
+                                                    <p x-show="chatWho(message) === 'bot'" class="text-[11px] font-semibold text-gray-500 dark:text-gray-400" x-text="'🤖 ' + t.chats.bot"></p>
+                                                    <p x-show="chatWho(message) === 'admin'" class="text-[11px] font-semibold opacity-80" x-text="t.chats.you"></p>
+                                                    <p x-show="chatWho(message) === 'person' && message.to_admin" class="text-[11px] font-semibold text-amber-600 dark:text-amber-400" x-text="'✉️ ' + t.chats.to_admin"></p>
+                                                    <p x-show="chatKind(message.kind)" class="text-[11.5px] font-medium opacity-80" x-text="chatKind(message.kind)"></p>
+                                                    <p x-show="message.text" class="whitespace-pre-wrap break-words" x-text="message.text"></p>
+                                                    {{-- The buttons the bot gave under it --}}
+                                                    <div x-show="message.buttons && message.buttons.length" class="mt-1.5 flex flex-col gap-1">
+                                                        <template x-for="(line, i) in (message.buttons || [])" :key="i">
+                                                            <div class="flex flex-wrap gap-1">
+                                                                <template x-for="(label, j) in line" :key="j">
+                                                                    <span class="flex-1 rounded-md border border-gray-300 bg-white px-2 py-0.5 text-center text-[11.5px] text-gray-700 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-200" x-text="label"></span>
+                                                                </template>
+                                                            </div>
+                                                        </template>
+                                                    </div>
+                                                    <p class="mt-1 text-right text-[10.5px] tabular-nums opacity-70" x-text="chatMeta(message)"></p>
+                                                    <p x-show="message.error" class="mt-0.5 text-[11px] font-semibold" x-text="'⚠ ' + t.chats.not_delivered + ': ' + message.error"></p>
+                                                </div>
+                                            </template>
                                         </div>
                                     </template>
                                 </div>

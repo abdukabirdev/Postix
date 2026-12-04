@@ -32,6 +32,7 @@ final class SenderBotService
         private readonly SenderBotAdminDialog $admin,
         private readonly SenderBotDrivers $drivers,
         private readonly SenderBotChat $chat,
+        private readonly SenderBotTranscript $transcript,
     ) {}
 
     /**
@@ -287,6 +288,9 @@ final class SenderBotService
             $query = (array) $update['callback_query'];
             $data = (string) ($query['data'] ?? '');
 
+            /* The person's dialog (page "Переписка"): which button they pressed. */
+            $this->transcript->pressed($query);
+
             if (str_starts_with($data, 'chat:')) {
                 $this->chatButton($api, $query);
 
@@ -304,6 +308,9 @@ final class SenderBotService
         $chat = (array) ($message['chat'] ?? []);
 
         if (($chat['type'] ?? '') === 'private') {
+            /* The person's dialog: their message first, then the bot's answer (a new one's: SenderBotDialog). */
+            $this->transcript->incoming($message);
+
             match (true) {
                 /* The admin's "Reply" to a person's message: the answer goes to them. */
                 $this->chat->fromAdmin($api, $message) => null,

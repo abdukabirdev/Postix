@@ -67,16 +67,21 @@ final class SenderBotChat
 
         $blocked = $user->status === TelegramSenderBotUser::STATUS_BLOCKED;
 
-        $row = TelegramSenderBotMessage::query()->create([
+        /* Already kept in their dialog (SenderBotTranscript): now it is to the admin. */
+        $row = app(SenderBotTranscript::class)->incoming($message) ?? new TelegramSenderBotMessage([
             'sender_bot_user_id' => $user->id,
             'direction' => TelegramSenderBotMessage::IN,
             'kind' => $kind,
             'text' => self::textOf($message),
             'file_id' => self::fileOf($message, $kind),
             'chat_message_id' => isset($message['message_id']) ? (int) $message['message_id'] : null,
+        ]);
+
+        $row->forceFill([
+            'to_admin' => true,
             /* A blocked one's words are kept, the admin is not bothered. */
             'read_at' => $blocked ? now() : null,
-        ]);
+        ])->save();
 
         SenderBotHistory::add('chat_in', TelegramSenderBotEvent::ACTOR_USER, $user, data: array_filter([
             'kind' => $kind === 'text' ? null : $kind,
@@ -186,6 +191,8 @@ final class SenderBotChat
      */
     public function answer(BotApi $api, TelegramSenderBotUser $user, array $message, int $fromChat): TelegramSenderBotMessage
     {
+        /* Kept below as the admin's answer, not as the bot's own words. */
+        $api = $api->plain();
         $kind = self::kind($message) ?? 'text';
         $text = self::textOf($message);
         $sent = null;
@@ -217,7 +224,7 @@ final class SenderBotChat
      */
     public function send(TelegramSenderBotUser $user, string $text): TelegramSenderBotMessage
     {
-        $api = $this->settings->api();
+        $api = $this->settings->api()?->plain();
         $sent = null;
         $error = $api === null ? 'no bot' : null;
 
@@ -361,7 +368,7 @@ final class SenderBotChat
             ->count();
     }
 
-    private static function textOf(array $message): ?string
+    public static function textOf(array $message): ?string
     {
         $text = $message['text'] ?? $message['caption'] ?? null;
 
@@ -375,7 +382,7 @@ final class SenderBotChat
         return is_string($text) && trim($text) !== '' ? mb_substr($text, 0, 4096) : null;
     }
 
-    private static function fileOf(array $message, string $kind): ?string
+    public static function fileOf(array $message, string $kind): ?string
     {
         $media = $message[$kind] ?? null;
 

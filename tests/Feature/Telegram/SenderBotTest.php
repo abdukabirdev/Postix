@@ -54,6 +54,7 @@ final class SenderBotTest extends TestCase
         (include database_path('migrations/2026_12_01_120000_add_relay_to_telegram_sender_bot.php'))->up();
         (include database_path('migrations/2026_12_02_120000_add_operators_to_telegram_sender_bot.php'))->up();
         (include database_path('migrations/2026_12_02_180000_create_telegram_sender_bot_messages_table.php'))->up();
+        (include database_path('migrations/2026_12_04_120000_add_whole_dialog_to_telegram_sender_bot_messages.php'))->up();
 
         /* Our people: the bot lets them in at once. */
         Schema::create('operation_users', function (Blueprint $table): void {
@@ -633,7 +634,7 @@ final class SenderBotTest extends TestCase
 
         $this->webhook(['message' => $this->message('Здравствуйте, у вас есть грузы на Москву?', id: 77)]);
 
-        $kept = TelegramSenderBotMessage::query()->sole();
+        $kept = TelegramSenderBotMessage::query()->where('to_admin', true)->sole();
         $this->assertSame(TelegramSenderBotMessage::IN, $kept->direction);
         $this->assertSame('Здравствуйте, у вас есть грузы на Москву?', $kept->text);
         $this->assertNull($kept->read_at);
@@ -667,7 +668,7 @@ final class SenderBotTest extends TestCase
         $this->assertStringContainsString('Да, есть. Напишите номер.', $toPerson['text']);
         $this->assertStringContainsString('Отправлено', collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', self::ADMIN)['params']['text']);
 
-        $answer = TelegramSenderBotMessage::query()->where('direction', TelegramSenderBotMessage::OUT)->sole();
+        $answer = TelegramSenderBotMessage::query()->where('direction', TelegramSenderBotMessage::OUT)->where('via', '!=', TelegramSenderBotMessage::VIA_AUTO)->sole();
         $this->assertSame(TelegramSenderBotMessage::VIA_BOT, $answer->via);
         $this->assertNull($answer->error);
         $this->assertNotNull($kept->fresh()->read_at, 'answered = seen');
@@ -693,7 +694,7 @@ final class SenderBotTest extends TestCase
         ]]);
 
         $this->assertTrue(collect($this->sent)->where('method', 'sendMessage')->contains(fn ($c) => $c['params']['chat_id'] === self::PERSON && str_contains($c['params']['text'], 'Привет от админа')));
-        $this->assertSame(1, TelegramSenderBotMessage::query()->where('direction', 'out')->count());
+        $this->assertSame(1, TelegramSenderBotMessage::query()->where('direction', 'out')->where('via', '!=', 'auto')->count());
     }
 
     public function test_one_let_in_writes_through_the_button_and_a_blocked_one_is_only_kept(): void
@@ -708,7 +709,7 @@ final class SenderBotTest extends TestCase
 
         $this->assertNull($person->fresh()->step);
         $this->assertSame(0, TelegramSenderBotPost::query()->count(), 'not taken as a post');
-        $this->assertSame('Почему мой пост не ушёл в группу? Уже час жду', TelegramSenderBotMessage::query()->sole()->text);
+        $this->assertSame('Почему мой пост не ушёл в группу? Уже час жду', TelegramSenderBotMessage::query()->where('to_admin', true)->sole()->text);
         $this->assertSame(self::ADMIN, $this->last('copyMessage')['chat_id']);
         $this->assertStringContainsString('Передал администратору', collect($this->sent)->where('method', 'sendMessage')->where('params.chat_id', self::PERSON)->last()['params']['text']);
 
@@ -717,9 +718,9 @@ final class SenderBotTest extends TestCase
         $this->sent = [];
         $this->webhook(['message' => $this->message('спам спам спам', id: 79)]);
 
-        $this->assertSame(2, TelegramSenderBotMessage::query()->count());
+        $this->assertSame(2, TelegramSenderBotMessage::query()->where('to_admin', true)->count());
         $this->assertSame([], collect($this->sent)->where('method', 'copyMessage')->all());
-        $this->assertNotNull(TelegramSenderBotMessage::query()->latest('id')->first()->read_at);
+        $this->assertNotNull(TelegramSenderBotMessage::query()->where('to_admin', true)->latest('id')->first()->read_at);
     }
 
     public function test_the_panel_lists_the_conversations_opens_one_and_answers(): void
@@ -734,14 +735,19 @@ final class SenderBotTest extends TestCase
         $list = $this->getJson('/api/telegram/sender-bot/chats')->assertOk()->json();
         $this->assertSame(2, $list['unread']);
         $this->assertSame($person->id, $list['chats'][0]['user']['id']);
-        $this->assertSame('Ответьте пожалуйста', $list['chats'][0]['last']['text']);
+        $this->assertSame(TelegramSenderBotMessage::VIA_AUTO, $list['chats'][0]['last']['via'], 'the bot answered last');
         $this->assertSame(2, $list['chats'][0]['unread']);
 
         $this->assertCount(1, $this->getJson('/api/telegram/sender-bot/chats?q=' . urlencode('работа'))->json('chats'));
         $this->assertCount(0, $this->getJson('/api/telegram/sender-bot/chats?q=nobody')->json('chats'));
 
         $thread = $this->getJson('/api/telegram/sender-bot/chats/' . $person->id)->assertOk()->json();
-        $this->assertSame(['Есть работа?', 'Ответьте пожалуйста'], array_column($thread['messages'], 'text'));
+        /* The whole dialog: each of their messages, then the bot's answer to it. */
+        $this->assertSame(['Есть работа?', 'Ответьте пожалуйста'], array_column(array_filter($thread['messages'], fn ($m) => $m['direction'] === 'in'), 'text'));
+        $this->assertSame(['in', 'out', 'in', 'out'], array_slice(array_column($thread['messages'], 'direction'), 0, 4));
+        $this->assertSame('auto', $thread['messages'][1]['via']);
+        $this->assertTrue($thread['messages'][0]['to_admin']);
+        $this->assertFalse($thread['more']);
         $this->assertSame(0, $thread['unread'], 'opened = seen');
 
         $this->sent = [];
@@ -753,7 +759,7 @@ final class SenderBotTest extends TestCase
 
         /* "Написать через бота" on the users page lands in the same conversation. */
         $this->postJson('/api/telegram/sender-bot/users/' . $person->id . '/message', ['text' => 'Ещё одно'])->assertOk();
-        $this->assertSame(4, count($this->getJson('/api/telegram/sender-bot/chats/' . $person->id)->json('messages')));
+        $this->assertSame(4, collect($this->getJson('/api/telegram/sender-bot/chats/' . $person->id)->json('messages'))->where('via', '!=', 'auto')->count());
 
         /* The report shows them to the token (to check prod without the panel). */
         config(['services.telegram.report_token' => str_repeat('r', 40)]);
@@ -761,6 +767,48 @@ final class SenderBotTest extends TestCase
         $this->assertSame(0, $chats['unread']);
         $this->assertSame('Ещё одно', $chats['latest'][0]['text']);
         $this->assertSame('out', $chats['latest'][0]['direction']);
+    }
+
+    public function test_the_whole_dialog_is_kept_what_they_write_press_and_what_the_bot_says(): void
+    {
+        $this->signIn();
+        $this->answers['sendMessage'] = fn (array $p) => ['ok' => true, 'result' => ['message_id' => 300 + count($this->sent)]];
+
+        /* A new person: their /start first, then the bot's question with its buttons. */
+        $this->webhook(['message' => $this->message('/start', id: 10)]);
+        $person = $this->person();
+        $question = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', self::PERSON)['params'];
+
+        /* They press a button under it: kept by its label. */
+        $press = $this->press('lang:ru');
+        $press['message']['reply_markup'] = $question['reply_markup'];
+        $this->webhook(['callback_query' => $press]);
+
+        $rows = TelegramSenderBotMessage::query()->where('sender_bot_user_id', $person->id)->orderBy('id')->get();
+        $this->assertSame(['in', 'out', 'in'], $rows->take(3)->pluck('direction')->all());
+        $this->assertSame('/start', $rows[0]->text);
+        $this->assertSame(TelegramSenderBotMessage::VIA_AUTO, $rows[1]->via);
+        $this->assertSame($question['text'], $rows[1]->text);
+        $this->assertSame([array_column($question['reply_markup']['inline_keyboard'][0], 'text')], $rows[1]->buttons);
+        $this->assertSame(TelegramSenderBotMessage::KIND_BUTTON, $rows[2]->kind);
+        $this->assertSame($question['reply_markup']['inline_keyboard'][0][0]['text'], $rows[2]->text);
+        $this->assertSame(0, $rows->where('direction', 'in')->where('to_admin', true)->count(), 'not to the admin');
+        $this->assertSame(0, $this->getJson('/api/telegram/sender-bot/chats')->json('unread'), 'the badge does not light for the dialog');
+
+        /* The bot changes one of its messages: the kept one shows it as it is now. */
+        $this->app->make(SenderBotSettings::class)->api()->call('editMessageText', ['chat_id' => self::PERSON, 'message_id' => $rows[1]->chat_message_id, 'text' => 'Изменено']);
+        $this->assertSame('Изменено', $rows[1]->fresh()->text);
+        $this->assertNull($rows[1]->fresh()->buttons);
+
+        /* The admin's own chat with the bot and the groups are not anybody's dialog. */
+        $before = TelegramSenderBotMessage::query()->count();
+        $this->webhook(['message' => ['message_id' => 11, 'from' => ['id' => self::ADMIN, 'first_name' => 'A'], 'chat' => ['id' => self::ADMIN, 'type' => 'private'], 'text' => '/start']]);
+        $this->app->make(SenderBotSettings::class)->api()->call('sendMessage', ['chat_id' => -1001, 'text' => 'в группу']);
+        $this->assertSame($before, TelegramSenderBotMessage::query()->count());
+
+        /* Older ones are fetched with ?before. */
+        $thread = $this->getJson('/api/telegram/sender-bot/chats/' . $person->id . '?before=' . $rows[2]->id)->assertOk()->json();
+        $this->assertSame([$rows[0]->id, $rows[1]->id], array_column($thread['messages'], 'id'));
     }
 
     public function test_in_the_quiet_hours_the_rounds_wait_till_their_end(): void

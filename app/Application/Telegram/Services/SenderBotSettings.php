@@ -91,7 +91,8 @@ final class SenderBotSettings
     {
         $token = $this->token();
 
-        return $token !== null ? new BotApi($token) : null;
+        /* Every word of the bot to a person goes into their dialog (page "Переписка"). */
+        return $token !== null ? (new BotApi($token))->observed(SenderBotTranscript::observer()) : null;
     }
 
     /**

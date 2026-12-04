@@ -14,7 +14,28 @@ use Illuminate\Support\Facades\Http;
  */
 final class BotApi
 {
+    /** Told of every call that went through: fn (string $method, array $params, mixed $result). */
+    private ?\Closure $observer = null;
+
     public function __construct(private readonly string $token) {}
+
+    /** The same bot, with every successful call told to $observer (it must never break a call). */
+    public function observed(\Closure $observer): self
+    {
+        $api = clone $this;
+        $api->observer = $observer;
+
+        return $api;
+    }
+
+    /** The same bot, with no one told. */
+    public function plain(): self
+    {
+        $api = clone $this;
+        $api->observer = null;
+
+        return $api;
+    }
 
     /**
      * @param array<string, mixed> $params
@@ -33,7 +54,17 @@ final class BotApi
         $json = $response->json();
 
         if (is_array($json) && ($json['ok'] ?? false) === true) {
-            return $json['result'] ?? null;
+            $result = $json['result'] ?? null;
+
+            if ($this->observer !== null) {
+                try {
+                    ($this->observer)($method, $params, $result);
+                } catch (\Throwable $e) {
+                    report($e);
+                }
+            }
+
+            return $result;
         }
 
         $code = is_array($json) ? (int) ($json['error_code'] ?? $response->status()) : $response->status();

@@ -12,14 +12,15 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
- * The page "Переписка" of the sender bot: everyone who wrote to the bot or
- * got the admin's words, the conversation with one of them, an answer.
+ * The page "Переписка" of the sender bot: everyone who wrote to the bot,
+ * their whole dialog with it (what they wrote and pressed, what the bot and
+ * the admin said), an answer.
  */
 final class SenderBotChatController extends Controller
 {
     private const LIST_SIZE = 100;
 
-    private const THREAD_SIZE = 200;
+    private const THREAD_SIZE = 300;
 
     public function __construct(private readonly SenderBotChat $chat) {}
 
@@ -74,22 +75,33 @@ final class SenderBotChatController extends Controller
         ]);
     }
 
-    /** One conversation, oldest first; what the person wrote is now seen. */
-    public function show(TelegramSenderBotUser $senderBotUser): JsonResponse
+    /**
+     * One dialog, oldest first, the latest THREAD_SIZE (?before=<id>: the
+     * ones before it); what the person wrote is now seen.
+     */
+    public function show(Request $request, TelegramSenderBotUser $senderBotUser): JsonResponse
     {
-        $this->chat->markRead($senderBotUser);
+        $before = (int) ($request->validate(['before' => ['nullable', 'integer', 'min:1']])['before'] ?? 0);
 
-        $messages = TelegramSenderBotMessage::query()
+        if ($before === 0) {
+            $this->chat->markRead($senderBotUser);
+        }
+
+        $rows = TelegramSenderBotMessage::query()
             ->where('sender_bot_user_id', $senderBotUser->id)
+            ->when($before > 0, fn ($q) => $q->where('id', '<', $before))
             ->orderByDesc('id')
-            ->limit(self::THREAD_SIZE)
-            ->get()
-            ->reverse()
-            ->values();
+            ->limit(self::THREAD_SIZE + 1)
+            ->get();
+
+        $more = $rows->count() > self::THREAD_SIZE;
+
+        $messages = $rows->take(self::THREAD_SIZE)->reverse()->values();
 
         return response()->json([
             'user' => self::person($senderBotUser),
             'messages' => $messages->map(fn (TelegramSenderBotMessage $m) => self::message($m)),
+            'more' => $more,
             'unread' => SenderBotChat::unreadCount(),
         ]);
     }
@@ -126,7 +138,9 @@ final class SenderBotChatController extends Controller
             'id' => $m->id,
             'direction' => $m->direction,
             'kind' => $m->kind,
+            'to_admin' => $m->to_admin,
             'text' => $m->text,
+            'buttons' => $m->buttons,
             'via' => $m->via,
             'error' => $m->error,
             'read' => $m->read_at !== null,

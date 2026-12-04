@@ -122,6 +122,8 @@ export function senderBotPage(config) {
 
         /* The conversations page: the one open (a person's id), what it holds, the answer typed. */
         chatOpen: null,
+        chatFilter: 'all',
+        chatOlder: false,
         thread: null,
         chatText: '',
 
@@ -499,6 +501,7 @@ export function senderBotPage(config) {
                 this.chatOpen = id;
                 this.thread = null;
                 this.chatText = '';
+                this.chatFilter = 'all';
             }
 
             try {
@@ -508,7 +511,20 @@ export function senderBotPage(config) {
                     return;
                 }
 
-                const grew = !this.thread || json.messages.length !== this.thread.messages.length;
+                const lastId = (thread) => Math.max(0, ...(thread?.messages ?? []).map((m) => m.id));
+                const grew = !this.thread || lastId(json) !== lastId(this.thread);
+
+                /* A refresh keeps the earlier messages already shown with "Показать раньше". */
+                if (!first && this.thread) {
+                    const oldest = Math.min(...json.messages.map((m) => m.id));
+                    const earlier = this.thread.messages.filter((m) => m.id < oldest);
+
+                    if (earlier.length > 0) {
+                        json.messages = [...earlier, ...json.messages];
+                        json.more = this.thread.more;
+                    }
+                }
+
                 this.thread = json;
 
                 const row = this.rows.find((c) => c.user?.id === id);
@@ -564,15 +580,74 @@ export function senderBotPage(config) {
             }
         },
 
-        /* One line of a conversation in the list: "Вы: ..." for the admin's. */
+        /* The messages before the ones shown. */
+        async loadOlder() {
+            if (!this.thread || this.chatOlder || !this.thread.messages.length) {
+                return;
+            }
+
+            const id = this.thread.user.id;
+            const box = this.$refs.chatScroll;
+            const from = box ? box.scrollHeight - box.scrollTop : 0;
+            this.chatOlder = true;
+
+            try {
+                const before = Math.min(...this.thread.messages.map((m) => m.id));
+                const json = await requestJson(this.url('chat', id) + '?before=' + before);
+
+                if (this.chatOpen !== id || !this.thread) {
+                    return;
+                }
+
+                this.thread.messages = [...json.messages, ...this.thread.messages];
+                this.thread.more = json.more;
+
+                /* Stay at the same message, the earlier ones above it. */
+                this.$nextTick(() => {
+                    if (box) {
+                        box.scrollTop = box.scrollHeight - from;
+                    }
+                });
+            } catch (error) {
+                notify(error?.message || t.load_failed, false);
+            } finally {
+                this.chatOlder = false;
+            }
+        },
+
+        /* The whole dialog, or only what was written to the admin and the admin's answers. */
+        chatMessages() {
+            const all = this.thread?.messages ?? [];
+
+            return this.chatFilter === 'admin'
+                ? all.filter((m) => (m.direction === 'in' && m.to_admin) || (m.direction === 'out' && m.via !== 'auto'))
+                : all;
+        },
+
+        /* Who a message is of: person (wrote), press (a button), bot (its own answer), admin. */
+        chatWho(message) {
+            if (message.direction === 'in') {
+                return message.kind === 'button' ? 'press' : 'person';
+            }
+
+            return message.via === 'auto' ? 'bot' : 'admin';
+        },
+
+        /* One line of a conversation in the list: "Вы: ..." for the admin's, "Бот: ..." for the bot's. */
         chatPreview(message) {
             if (!message) {
                 return '';
             }
 
+            const who = this.chatWho(message);
+
+            if (who === 'press') {
+                return `${t.chats.pressed}: ${message.text || '…'}`;
+            }
+
             const body = message.text || t.chats.kinds[message.kind] || message.kind;
 
-            return message.direction === 'out' ? `${t.chats.you}: ${body}` : body;
+            return { admin: `${t.chats.you}: ${body}`, bot: `${t.chats.bot}: ${body}` }[who] ?? body;
         },
 
         chatKind(kind) {
@@ -580,7 +655,7 @@ export function senderBotPage(config) {
         },
 
         chatMeta(message) {
-            return [this.time(message.at), message.via ? t.chats.via[message.via] : null].filter(Boolean).join(' · ');
+            return [this.time(message.at), message.via && message.via !== 'auto' ? t.chats.via[message.via] : null].filter(Boolean).join(' · ');
         },
 
         /* ---------- The link visits ---------- */
