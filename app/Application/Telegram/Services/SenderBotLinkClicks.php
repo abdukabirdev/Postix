@@ -339,6 +339,10 @@ final class SenderBotLinkClicks
             ->limit(self::LIST_SIZE)
             ->get();
 
+        /* The visits from one of our addresses: shown green in the list. */
+        $ourIps = $this->ourIps();
+        $isOurIp = fn (?string $ip): bool => $ip !== null && $ip !== '' && $ourIps !== [] && IpUtils::checkIp($ip, $ourIps);
+
         $marks = TelegramLinkVisitor::query()->with('user:id,name')->whereIn('visitor', $clicks->pluck('visitor')->unique())->get()->keyBy('visitor');
 
         $postIds = $postRows->pluck('post_id')->merge($clicks->pluck('post_id'))->push(self::id((string) ($f['post'] ?? '')))->filter()->unique();
@@ -391,6 +395,7 @@ final class SenderBotLinkClicks
                 'group' => $c->group_id ? ['id' => $c->group_id, 'title' => $groupTitle($c->group_id)] : null,
                 'device' => self::device($c->user_agent),
                 'ip' => $c->ip,
+                'our_ip' => $isOurIp($c->ip),
                 'visitor' => $c->visitor,
                 'mark' => ($m = $marks[$c->visitor] ?? null) === null ? null : [
                     'ours' => $m->ours,

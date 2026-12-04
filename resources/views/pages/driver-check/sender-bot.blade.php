@@ -1121,14 +1121,14 @@
                                                     </td>
                                                     <td class="whitespace-nowrap text-gray-600 dark:text-gray-300">
                                                         <span class="block" x-text="click.device"></span>
-                                                        <span x-show="click.ip" class="dc-sub2 font-mono" x-text="click.ip"></span>
+                                                        <span x-show="click.ip" class="dc-sub2 font-mono" :class="click.our_ip && '!text-emerald-600 font-semibold dark:!text-emerald-400'" :title="click.our_ip ? t.links.ours.our_ip : null" x-text="click.ip"></span>
                                                     </td>
                                                     <td>
                                                         <div class="flex flex-wrap items-center gap-1.5">
                                                             <button type="button" class="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-[11.5px] text-gray-600 hover:bg-brand-50 hover:text-brand-700 dark:bg-white/[0.07] dark:text-gray-300" :title="t.links.person_hint" x-on:click="setLinkFilter('visitor', click.visitor)" x-text="click.visitor.slice(0, 6)"></button>
-                                                            <span x-show="click.mark" class="dc-tag" :data-tone="click.mark?.ours ? 'warn' : undefined" x-text="markLabel(click.mark)"></span>
-                                                            <button type="button" x-show="!click.mark?.ours" x-on:click="markVisitor(click, true)" :disabled="busy" class="text-[11.5px] font-medium text-gray-500 hover:text-gray-900 hover:underline dark:hover:text-white">{{ __('driver_check.sender_bot.links.ours.mark') }}</button>
-                                                            <button type="button" x-show="click.mark?.ours" x-on:click="markVisitor(click, false)" :disabled="busy" class="text-[11.5px] font-medium text-gray-500 hover:text-gray-900 hover:underline dark:hover:text-white">{{ __('driver_check.sender_bot.links.ours.unmark') }}</button>
+                                                            <span x-show="click.mark" class="dc-tag" :data-tone="click.mark?.ours ? 'ok' : undefined" x-text="markLabel(click.mark)"></span>
+                                                            <button type="button" x-show="!click.mark?.ours" x-on:click="markVisitor(click, true)" :disabled="busy" class="rounded-md border border-dashed border-gray-300 px-1.5 py-0.5 text-[11px] font-medium text-gray-400 transition hover:border-gray-400 hover:text-gray-900 disabled:opacity-50 dark:border-gray-600 dark:hover:text-white">{{ __('driver_check.sender_bot.links.ours.mark') }}</button>
+                                                            <button type="button" x-show="click.mark?.ours" x-on:click="markVisitor(click, false)" :disabled="busy" class="rounded-md border border-dashed border-gray-300 px-1.5 py-0.5 text-[11px] font-medium text-gray-400 transition hover:border-gray-400 hover:text-gray-900 disabled:opacity-50 dark:border-gray-600 dark:hover:text-white">{{ __('driver_check.sender_bot.links.ours.unmark') }}</button>
                                                         </div>
                                                     </td>
                                                 </tr>
