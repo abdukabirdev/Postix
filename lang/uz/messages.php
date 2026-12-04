@@ -691,6 +691,7 @@ return [
     'user_delete' => 'Foydalanuvchi o‘chirildi',
     'updated' => 'Yangilandi',
     'deleted' => 'O‘chirildi',
+    'upgraded' => 'Oshirildi',
     'created' => 'Yaratildi',
   ],
   'others' => 'Boshqalar',

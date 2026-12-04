@@ -109,6 +109,7 @@ return [
 
         'stats' => [
             'total' => 'Jami operatorlar',
+            'active' => 'Faollar',
             'linked' => 'Telegram bog\'langan',
             'dm_enabled' => 'Lichkaga oladi',
             'failing' => 'Yuborishda xato',
@@ -127,6 +128,10 @@ return [
             'linked_no' => 'Bog\'lanmagan',
             'role' => 'Rol',
             'role_all' => 'Hammasi',
+            'status' => 'Holati',
+            'status_all' => 'Hammasi',
+            'status_active' => 'Faollar',
+            'status_inactive' => 'Nofaollar',
         ],
 
         'roles' => [
@@ -149,6 +154,10 @@ return [
             'dm_off' => 'O\'chirilgan',
             'dm_unreachable' => 'Kontakt yo\'q',
             'edit' => 'Tahrirlash',
+            'delete' => 'O\'chirish',
+            'status' => 'Holati',
+            'active' => 'Faol',
+            'inactive' => 'Nofaol',
             'penalties' => 'Jarimalar',
             'last_penalty' => 'Oxirgi jarima',
             'no_penalties' => 'Jarima bo\'lmagan',
@@ -170,6 +179,8 @@ return [
             'telegram_id_hint' => 'Zaxira variant: akkaunt bu foydalanuvchini allaqachon ko\'rgan bo\'lsagina ishlaydi',
             'dm_enabled' => 'Hisobotlarni lichkaga yuborish',
             'dm_enabled_hint' => 'Guruhga ketgan hisobot nusxasi operatorga shaxsiy xabar bilan yuboriladi',
+            'is_active' => 'Faol',
+            'is_active_hint' => 'Nofaol operatorga hech narsa yuborilmaydi',
             'switches' => 'Lichkaga nima yuboriladi',
             'switches_hint' => 'Yuqoridagi lichkaga yuborish yoqilgan bo\'lsa ishlaydi.',
             'switches_off' => 'O\'chirilgan: :n',
