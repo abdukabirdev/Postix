@@ -418,7 +418,7 @@ final class JoinRequestService
         }
 
         if (is_array($update['my_chat_member'] ?? null)) {
-            $this->rememberChat($update['my_chat_member']);
+            $this->rememberChat($api, $update['my_chat_member']);
 
             return;
         }
@@ -819,7 +819,7 @@ final class JoinRequestService
      *
      * @param array<string, mixed> $change
      */
-    private function rememberChat(array $change): void
+    private function rememberChat(BotApi $api, array $change): void
     {
         $chat = (array) ($change['chat'] ?? []);
         $member = (array) ($change['new_chat_member'] ?? []);
@@ -833,9 +833,18 @@ final class JoinRequestService
         $before = $chats[(string) $chat['id']] ?? null;
         $title = self::cut($chat['title'] ?? null) ?? (string) $chat['id'];
 
+        $replace = ['group' => $title];
+
         if (in_array($status, ['left', 'kicked'], true)) {
             unset($chats[(string) $chat['id']]);
-            $report = 'removed';
+            $report = $this->goneWhy($api, (int) $chat['id']);
+
+            /* Who did it: the admin sees it was the owner deleting the group, or somebody removing the bot. */
+            if ($report === 'removed_by' && ! empty($change['from']['id']) && empty($change['from']['is_bot'])) {
+                $replace['who'] = self::who((array) $change['from']);
+            } elseif ($report === 'removed_by') {
+                $report = 'removed';
+            }
         } else {
             $now = [
                 'title' => self::cut($chat['title'] ?? null),
@@ -868,7 +877,30 @@ final class JoinRequestService
         $this->settings->setState(['chats' => $chats]);
 
         if ($report !== null) {
-            $this->reporter->send("chat_{$report}", ['group' => $title]);
+            $this->reporter->send("chat_{$report}", $replace);
+        }
+    }
+
+    /**
+     * The bot is out of a group: the group was deleted ('deleted'), or the
+     * bot was removed ('removed_by'); 'removed' when Telegram says nothing
+     * clear (the owner, 12-07: "тебя не убрали, группу удалили").
+     */
+    private function goneWhy(BotApi $api, int $chatId): string
+    {
+        try {
+            $api->call('getChat', ['chat_id' => $chatId]);
+
+            /* A public group still opens: it is there, only the bot is out. */
+            return 'removed_by';
+        } catch (BotApiError $e) {
+            return match (true) {
+                preg_match('/was deleted|chat not found/i', $e->getMessage()) === 1 => 'deleted',
+                preg_match('/kicked|not a member/i', $e->getMessage()) === 1 => 'removed_by',
+                default => 'removed',
+            };
+        } catch (Throwable) {
+            return 'removed';
         }
     }
 

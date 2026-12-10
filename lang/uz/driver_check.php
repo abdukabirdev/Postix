@@ -1625,6 +1625,9 @@ return [
                 'admin_joined' => "👮 :who taklif havolasi orqali antispam admini bo'ldi:note",
                 'chat_member' => "ℹ️ «:group» guruhidaman, lekin admin emasman — arizalarni qabul qila olmayman. Meni «A'zo qo'shish» huquqi bilan admin qiling",
                 'chat_removed' => "🚫 Meni «:group» guruhidan chiqarishdi",
+                'chat_removed_by' => "🚫 Meni «:group» guruhidan chiqarishdi
+Chiqargan: :who",
+                'chat_deleted' => "🗑 «:group» guruhi o'chirildi — men u yerda endi yo'qman",
                 'bot_error' => "❗ Telegram ishlashimga yo'l qo'ymayapti: :reason",
                 'test' => "👋 Tekshiruv: :bot botining hisobotlari shu yerga keladi",
             ],

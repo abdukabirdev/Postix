@@ -259,6 +259,45 @@ final class JoinRequestBotTest extends TestCase
         $this->assertNotNull($this->app->make(JoinBotSettings::class)->reportsState()['sent_at']);
     }
 
+    public function test_a_deleted_group_is_told_from_the_bot_being_removed(): void
+    {
+        $this->connect();
+        $out = fn (int $updateId, int $chatId, string $title, string $status, ?array $from = null) => [
+            'update_id' => $updateId,
+            'my_chat_member' => array_filter([
+                'chat' => ['id' => $chatId, 'title' => $title, 'type' => 'supergroup'],
+                'from' => $from,
+                'new_chat_member' => ['status' => $status, 'user' => ['id' => 555]],
+            ]),
+        ];
+
+        $this->fakeTelegram(
+            updates: [
+                $out(70, -1001, 'Поиск Грузов 24/7', 'left', ['id' => 4242, 'first_name' => 'Owner']),
+                $out(71, -1002, 'Drivers UZ', 'kicked', ['id' => 4343, 'first_name' => 'Admin', 'username' => 'adm']),
+                $out(72, -1003, 'Public', 'left', ['id' => 4444, 'first_name' => 'Ali']),
+                $out(73, -1004, 'Unclear', 'left'),
+            ],
+            getChat: fn (int $chatId) => match ($chatId) {
+                -1001 => ['ok' => false, 'error_code' => 403, 'description' => 'Forbidden: the group chat was deleted'],
+                -1002 => ['ok' => false, 'error_code' => 403, 'description' => 'Forbidden: bot was kicked from the supergroup chat'],
+                -1003 => ['ok' => true, 'result' => ['id' => -1003, 'type' => 'supergroup', 'title' => 'Public']],
+                default => ['ok' => false, 'error_code' => 400, 'description' => 'Bad Request: something else'],
+            },
+        );
+
+        $this->app->make(JoinRequestService::class)->poll(2, fn () => null);
+
+        $this->assertSame([
+            '🗑 Группу «Поиск Грузов 24/7» удалили — меня там больше нет',
+            "🚫 Меня убрали из «Drivers UZ»
+Убрал: Admin (@adm, ID 4343)",
+            "🚫 Меня убрали из «Public»
+Убрал: Ali (ID 4444)",
+            '🚫 Меня убрали из «Unclear»',
+        ], $this->reports());
+    }
+
     public function test_a_bot_that_comes_into_our_group_may_not_write_there(): void
     {
         TelegramInviteGroup::query()->create(['link' => 'drivers', 'title' => 'Drivers UZ', 'telegram_chat_id' => -1001234, 'is_active' => true]);
@@ -513,12 +552,12 @@ final class JoinRequestBotTest extends TestCase
      *
      * @param list<array<string, mixed>> $updates
      */
-    private function fakeTelegram(array $updates = [], ?callable $approve = null, string $webhook = '', ?array $getUpdates = null): void
+    private function fakeTelegram(array $updates = [], ?callable $approve = null, string $webhook = '', ?array $getUpdates = null, ?callable $getChat = null): void
     {
         $this->sent = [];
         $links = 0;
 
-        Http::fake(function (Request $request) use ($updates, $approve, $webhook, $getUpdates, &$links) {
+        Http::fake(function (Request $request) use ($updates, $approve, $webhook, $getUpdates, $getChat, &$links) {
             $method = basename(parse_url($request->url(), PHP_URL_PATH));
             $params = $request->data();
             $this->sent[] = ['method' => $method, 'params' => $params];
@@ -531,7 +570,7 @@ final class JoinRequestBotTest extends TestCase
                     fn (array $update) => $update['update_id'] >= (int) ($params['offset'] ?? 0),
                 ))],
                 'approveChatJoinRequest' => $approve !== null ? $approve((int) $params['user_id']) : ['ok' => true, 'result' => true],
-                'getChat' => ['ok' => true, 'result' => ['id' => -1007777, 'type' => 'supergroup', 'title' => 'Drivers']],
+                'getChat' => $getChat !== null ? $getChat((int) $params['chat_id']) : ['ok' => true, 'result' => ['id' => -1007777, 'type' => 'supergroup', 'title' => 'Drivers']],
                 'createChatInviteLink' => ['ok' => true, 'result' => ['invite_link' => 'https://t.me/+Link' . (++$links), 'creates_join_request' => true]],
                 'sendMessage' => ['ok' => true, 'result' => ['message_id' => 1]],
                 'restrictChatMember' => ['ok' => true, 'result' => true],

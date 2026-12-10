@@ -1625,6 +1625,9 @@ return [
                 'admin_joined' => "👮 :who is an admin of the anti-spam now, by an invite link:note",
                 'chat_member' => "ℹ️ I am in «:group» but not an admin — I cannot approve requests. Make me an admin with the right «Add members»",
                 'chat_removed' => "🚫 I was removed from «:group»",
+                'chat_removed_by' => "🚫 I was removed from «:group»
+Removed by: :who",
+                'chat_deleted' => "🗑 The group «:group» was deleted — I am no longer there",
                 'bot_error' => "❗ Telegram does not let me work: :reason",
                 'test' => "👋 A test: reports of the bot :bot will come here",
             ],
