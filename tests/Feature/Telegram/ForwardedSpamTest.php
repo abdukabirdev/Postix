@@ -167,6 +167,22 @@ final class ForwardedSpamTest extends TestCase
         $this->assertStringStartsWith('👋 Перешлите мне сообщение спамера', $answers[0]['text']);
     }
 
+    public function test_the_owner_answering_a_report_of_the_bot_gets_no_hint(): void
+    {
+        /* The owner, 12-07: "тебя не убрали, группу удалили" under a report is a word to us, not a spammer. */
+        $this->fakeTelegram([
+            $this->forward(60, 110, null, ['text' => 'тебя не убрали группу удалили', 'reply_to_message' => ['message_id' => 50, 'from' => ['id' => 555, 'is_bot' => true, 'first_name' => 'Cargo bot']]]),
+            $this->forward(61, 111, null, ['text' => 'ID 701', 'reply_to_message' => ['message_id' => 51, 'from' => ['id' => 555, 'is_bot' => true, 'first_name' => 'Cargo bot']]]),
+        ]);
+
+        $this->poll();
+
+        $answers = $this->answers();
+        $this->assertCount(1, $answers, 'only the reply that names somebody is answered');
+        $this->assertSame(111, $answers[0]['reply_parameters']['message_id']);
+        $this->assertSame(1, TelegramSpamSender::query()->count());
+    }
+
     public function test_an_id_a_username_a_link_a_contact_or_a_mention_sent_to_the_bot_go_onto_the_list(): void
     {
         TelegramSpamSender::query()->create(['username' => 'known', 'note' => 'typed']);

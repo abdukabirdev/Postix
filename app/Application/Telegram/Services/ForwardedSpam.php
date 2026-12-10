@@ -83,6 +83,13 @@ final class ForwardedSpam
             if (! is_array($origin)) {
                 $people = $this->named($message);
 
+                /* An admin answering one of the bot's reports ("группу удалили"): a word to us, not a spammer - no hint (the owner, 12-07). */
+                if ($people === [] && ! empty($message['reply_to_message']['from']['is_bot'])) {
+                    $say('forward: a reply to the bot, no answer: ' . JoinRequestService::who($from));
+
+                    return;
+                }
+
                 $this->answer($api, $message, match (true) {
                     $people === null => $this->line('contact_unknown'),
                     $people === [] => $this->line('hint'),
