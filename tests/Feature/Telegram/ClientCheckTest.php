@@ -4164,6 +4164,26 @@ class ClientCheckTest extends TestCase
         $this->assertSame(['forward'], $this->kindsSent());
     }
 
+    public function test_the_ai_report_shows_a_person_from_the_base_and_the_card_the_ai_reads(): void
+    {
+        config()->set('services.telegram.report_token', str_repeat('t', 40));
+        $person = $this->person('DJURAYEVA SHOXSANAM MANSURJON QIZI', ['role' => OperationUser::ROLE_SALES]);
+        $this->penalty(repeat: 1);
+
+        $json = $this->withToken(str_repeat('t', 40))
+            ->getJson('/api/telegram/report/ai?person=SHOXSANAM')
+            ->assertOk()
+            ->json('people.0');
+
+        $this->assertSame($person->id, $json['base']['id']);
+        $this->assertFalse($json['base']['older']);
+        $this->assertFalse($json['ai_sees']['older']);
+        $this->assertTrue($json['ai_sees']['respectful']);
+        $this->assertNull($json['ai_sees']['call']);
+        $this->assertStringContainsString('Отметки в карточке: Старше — нет', $json['ai_sees']['card']);
+        $this->assertArrayNotHasKey('telegram_id', $json['base']);
+    }
+
     public function test_a_younger_woman_is_not_older_and_not_greeted(): void
     {
         $this->openingOn();

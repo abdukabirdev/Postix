@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\Telegram;
 
+use App\Application\Telegram\Ai\AiAddress;
+use App\Application\Telegram\Ai\AiChat;
 use App\Application\Telegram\Ai\AiOverview;
 use App\Application\Telegram\Ai\AiPrompts;
 use App\Http\Controllers\Api\Telegram\Concerns\ChecksReportToken;
@@ -11,6 +13,7 @@ use App\Enums\Drivers\TelegramDriverCheckStatus;
 use App\Http\Controllers\Controller;
 use App\Application\Telegram\Services\OwnerTakeover;
 use App\Models\Telegram\OperationUser;
+use App\Models\Telegram\TelegramClientCheck;
 use App\Models\Driver\TelegramDriverCheck;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,6 +27,8 @@ use Throwable;
  *
  * ?calls=0..200 (30): the latest calls with what was asked and answered;
  * ?area=driver_check|penalties|replies|profile|test; ?days=1..30 (1) for the counts.
+ * ?person=<id or part of the CRM name>: that person's card from the base and
+ * the card the AI reads now (owner, 2026-12-09: "покажи всё о персонаже").
  */
 final class AiReportController extends Controller
 {
@@ -38,6 +43,10 @@ final class AiReportController extends Controller
         $area = $request->query('area');
         /* Older calls: ?before=<the smallest id of the last page>. */
         $before = $request->integer('before') ?: null;
+
+        if (is_string($request->query('person')) && trim((string) $request->query('person')) !== '') {
+            return response()->json(['people' => $this->person(trim((string) $request->query('person')))], 200, [], JSON_UNESCAPED_UNICODE);
+        }
 
         return response()->json([
             'state' => $overview->state(),
@@ -82,6 +91,66 @@ final class AiReportController extends Controller
                 'with_profile' => OperationUser::query()->whereNotNull('ai_profile')->where('ai_profile', '!=', '')->count(),
                 'active' => OperationUser::query()->where('is_active', true)->count(),
             ];
+        } catch (Throwable $e) {
+            return ['error' => $e->getMessage()];
+        }
+    }
+
+    /**
+     * Everyone whose id is $find or whose CRM name holds it (at most 5): what
+     * the base keeps on them, how the AI calls them, the card it reads, and
+     * their penalties of the last 7 days. No phone, no Telegram id.
+     *
+     * @return list<array<string, mixed>>|array{error: string}
+     */
+    private function person(string $find): array
+    {
+        try {
+            $people = OperationUser::query()
+                ->when(
+                    ctype_digit($find),
+                    fn ($query) => $query->whereKey((int) $find),
+                    fn ($query) => $query->where('name', 'like', '%' . str_replace(['%', '_'], ['\%', '\_'], $find) . '%'),
+                )
+                ->limit(5)
+                ->get();
+
+            return $people->map(fn (OperationUser $person): array => [
+                'base' => collect($person->only([
+                    'id', 'name', 'role', 'language', 'respectful', 'older', 'younger', 'address', 'personal_answers',
+                    'ai_profile', 'telegram_username', 'is_active', 'dm_enabled', ...OperationUser::MESSAGE_SWITCHES,
+                    'dm_last_sent_at', 'dm_last_error', 'last_private_message_at', 'owner_wrote_at', 'quiet_until',
+                    'created_at', 'updated_at',
+                ]))->all(),
+                'message_language' => $person->messageLanguage(),
+                'ai_sees' => [
+                    'woman' => AiAddress::isWoman($person),
+                    'older' => AiAddress::older($person),
+                    'respectful' => AiAddress::respectful($person),
+                    'younger' => AiAddress::younger($person),
+                    'call' => AiAddress::callName($person),
+                    'card' => app(AiChat::class)->person($person),
+                ],
+                'penalties_7d' => TelegramClientCheck::query()
+                    ->where('operation_user_id', $person->id)
+                    ->where('created_at', '>=', now()->subDays(7))
+                    ->latest('id')
+                    ->limit(100)
+                    ->get(['id', 'request_number', 'repeat_number', 'crm_status', 'status', 'reason', 'comment', 'ping_text', 'sent_at', 'created_at'])
+                    ->map(fn (TelegramClientCheck $check): array => [
+                        'id' => $check->id,
+                        'request' => $check->request_number,
+                        'repeat' => $check->repeat_number,
+                        'crm_status' => $check->crm_status,
+                        'status' => $check->status instanceof \BackedEnum ? $check->status->value : $check->status,
+                        'reason' => $check->reason,
+                        'comment' => $check->comment,
+                        'ping' => $check->ping_text,
+                        'sent_at' => $check->sent_at?->toIso8601String(),
+                        'created_at' => $check->created_at?->toIso8601String(),
+                    ])
+                    ->all(),
+            ])->all();
         } catch (Throwable $e) {
             return ['error' => $e->getMessage()];
         }
