@@ -199,8 +199,8 @@ final class AiReplier
         $lines[] = 'Сегодня уже здоровались: ' . ($greetedToday ? 'да' : 'нет');
         $lines[] = 'Сейчас: ' . now()->format('d.m H:i');
         $lines[] = '';
-        $lines[] = 'Переписка (старые сверху, последнее — его новое сообщение; «Система» — наши автоматические сообщения, их слова не показаны):';
-        $lines[] = $this->chat->history($telegram, $peer, $person);
+        $lines[] = 'Переписка за последние дни (старые сверху, последнее — его новое сообщение; только живые слова — его и Шохруха, наши автоматические сообщения убраны):';
+        $lines[] = $this->chat->history($telegram, $peer, $person, hours: (int) config('ai.history_hours', 48));
         $lines[] = '';
 
         $examples = $this->examples->for($person, 'reply');

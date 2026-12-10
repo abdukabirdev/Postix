@@ -65,8 +65,16 @@ return [
      */
     'owner_quiet_minutes' => (int) env('AI_OWNER_QUIET_MINUTES', 180),
 
-    /* Messages of the private chat the AI reads before it writes or answers. */
-    'history_messages' => 12,
+    /*
+     * The private chat the AI reads before it writes or answers: only the
+     * living words (the person's and Shohruh's own, never our automatic
+     * messages), at most history_messages of them, none older than
+     * history_hours; history_fetch messages are read from Telegram to find
+     * them (owner, 2026-12-09: only what is related, no penalty noise).
+     */
+    'history_messages' => 8,
+    'history_hours' => 48,
+    'history_fetch' => 40,
 
     /* The longest text the AI may send, characters; a longer one is not sent. */
     'text_limit' => 160,
@@ -290,7 +298,7 @@ TXT,
 
         /* One-off: the profile of a person from the chat history. */
         'profile' => <<<'TXT'
-Перед тобой переписка Шохруха с сотрудником. «Шохрух сам» — то, что он написал или наговорил сам; «Система» — наши автоматические сообщения (напоминания, короткие фразы), их слова не показаны — не суди по ним о Шохрухе.
+Перед тобой переписка Шохруха с сотрудником. «Шохрух сам» — то, что он написал или наговорил сам. Наши автоматические сообщения (напоминания, короткие фразы) из переписки убраны.
 
 Опиши коротко, до 400 символов, по-русски:
 - роль и как пишет сам человек: язык (узбекский или русский), кириллица или латиница, коротко или подробно, чем обычно отвечает («+», «хоп», объясняет причины, спорит, жалуется);

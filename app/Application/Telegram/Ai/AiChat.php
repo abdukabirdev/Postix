@@ -16,12 +16,15 @@ use Throwable;
  * described. Never throws: a chat that cannot be read is said to be so, and
  * the AI writes without it.
  *
- * Only Shohruh's own words are shown as words (OwnerMessageLog, his voices
- * with what was written down for them). What our system sent - the
- * penalty, the report copy, the AI's and the free rules' phrases - is named,
- * not quoted (owner, 2026-11-27): the AI took its own earlier texts for his
- * and copied them, so one slip ("Нима гап?" to a Russian speaker, "Умида
- * опа") came back again and again.
+ * Only living words are shown: the person's and Shohruh's own
+ * (OwnerMessageLog, his voices with what was written down for them). What
+ * our system sent - the penalties, the report copies, the AI's and the free
+ * rules' phrases - is left out altogether (owner, 2026-12-09: "не загружай
+ * бота лишними сообщениями о штрафе"; before, each was a "[напоминание по
+ * #...]" line and they filled the whole history). The requests of the
+ * moment are told apart, above the chat. For a penalty or an answer only
+ * the last `ai.history_hours` count ("только связанное"), at most
+ * `ai.history_messages` of them.
  */
 final class AiChat
 {
@@ -29,16 +32,24 @@ final class AiChat
 
     /**
      * @param list<array<string, mixed>>|null $messages messages.getHistory()['messages'] when already fetched
+     * @param int|null                        $hours    only messages this fresh; null = any age
      */
-    public function history(SimpleEventHandler $telegram, int|string $peer, OperationUser $person, ?array $messages = null, ?int $limit = null): string
-    {
-        $limit = max(1, $limit ?? (int) config('ai.history_messages', 12));
+    public function history(
+        SimpleEventHandler $telegram,
+        int|string $peer,
+        OperationUser $person,
+        ?array $messages = null,
+        ?int $limit = null,
+        ?int $hours = null,
+    ): string {
+        $limit = max(1, $limit ?? (int) config('ai.history_messages', 8));
 
         if ($messages === null) {
             try {
                 $messages = (array) ($telegram->messages->getHistory([
                     'peer' => $peer,
-                    'limit' => $limit,
+                    /* Our own messages are most of a chat: read more to find the living ones. */
+                    'limit' => max($limit, (int) config('ai.history_fetch', 40)),
                 ])['messages'] ?? []);
             } catch (Throwable $e) {
                 return '(переписку прочитать не удалось)';
@@ -46,18 +57,29 @@ final class AiChat
         }
 
         $name = $this->shortName($person);
+        $since = $hours !== null && $hours > 0 ? now()->subHours($hours)->getTimestamp() : null;
         $lines = [];
         $messages = array_values(array_filter(
-            array_slice($messages, 0, $limit),
+            $messages,
             static fn (mixed $message): bool => is_array($message) && ($message['_'] ?? 'message') === 'message',
         ));
         $kept = $this->kept($person, $messages);
 
+        /* Newest first, as Telegram gives them. */
         foreach ($messages as $message) {
+            if ($since !== null && (int) ($message['date'] ?? 0) < $since) {
+                break;
+            }
+
             $out = (bool) ($message['out'] ?? false);
             $own = $kept[(int) ($message['id'] ?? 0)] ?? null;
 
-            $text = $out && $own === null ? $this->ours($message) : $this->spoken($own, $this->text($message));
+            /* Ours, not his: left out. */
+            if ($out && $own === null) {
+                continue;
+            }
+
+            $text = $this->spoken($own, $this->text($message));
 
             if ($text === '') {
                 continue;
@@ -65,17 +87,15 @@ final class AiChat
 
             $at = isset($message['date']) ? Carbon::createFromTimestamp((int) $message['date'])->timezone(config('app.timezone'))->format('d.m H:i') : '';
 
-            $who = match (true) {
-                $out && $own !== null => 'Шохрух сам',
-                $out => 'Система',
-                default => $name,
-            };
+            $lines[] = '[' . $at . '] ' . ($out ? 'Шохрух сам' : $name) . ': ' . $text;
 
-            $lines[] = '[' . $at . '] ' . $who . ': ' . $text;
+            if (count($lines) >= $limit) {
+                break;
+            }
         }
 
         if ($lines === []) {
-            return '(переписки ещё нет)';
+            return $since !== null ? '(живой переписки за последние ' . $hours . ' ч нет)' : '(переписки ещё нет)';
         }
 
         return implode("\n", array_reverse($lines));
@@ -204,33 +224,6 @@ final class AiChat
         }
 
         return ($row->kind === TelegramOwnerMessage::KIND_VOICE ? '[голосовое] ' : '[видео] ') . '«' . mb_substr($words, 0, self::MESSAGE_LIMIT) . '»';
-    }
-
-    /**
-     * What our system sent, named rather than quoted: the AI must not take
-     * these words for Shohruh's and repeat them.
-     *
-     * @param array<string, mixed> $message
-     */
-    private function ours(array $message): string
-    {
-        $raw = trim((string) ($message['message'] ?? ''));
-
-        if (preg_match('/^(?:🆘|⚠)/u', $raw) === 1 && preg_match('/#([A-Z]{2,5}\d{3,})/u', $raw, $m) === 1) {
-            return '[напоминание по #' . $m[1] . ']';
-        }
-
-        if (str_starts_with($raw, '📨')) {
-            return '[копия отчёта о водителе]';
-        }
-
-        $label = $this->text($message);
-
-        if ($label === '') {
-            return '';
-        }
-
-        return $raw === '' ? $label : '[короткая фраза системы]';
     }
 
     /**

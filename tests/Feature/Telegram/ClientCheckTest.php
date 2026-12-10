@@ -4296,9 +4296,11 @@ class ClientCheckTest extends TestCase
         $this->assertStringContainsString('запрос #TLS04834', $question);
         $this->assertStringContainsString('3-й раз подряд', $question);
         $this->assertStringContainsString('«Afzal aka»', $question);
-        /* the chat, oldest first: his own words as his, ours named but not quoted (2026-11-27) */
-        $this->assertMatchesRegularExpression('/Система: \[короткая фраза системы\].*\n.*Шохрух сам: Тез бер, жигар.*\n.*Afzal: Mashina qidiryapman/u', $question);
+        /* the chat, oldest first: his own words as his, ours left out altogether (2026-12-09) */
+        $this->assertMatchesRegularExpression('/\n\[[^\]]+\] Шохрух сам: Тез бер, жигар\n\[[^\]]+\] Afzal: Mashina qidiryapman/u', $question);
         $this->assertStringNotContainsString('Narx bering', $question);
+        $this->assertStringNotContainsString('Система', $question);
+        $this->assertStringContainsString('Отметки в карточке: Старше — нет, Уважительно — нет, Младше (свой) — нет', $question);
         /* never the penalty itself */
         $this->assertStringNotContainsString('штраф', mb_strtolower($question));
 

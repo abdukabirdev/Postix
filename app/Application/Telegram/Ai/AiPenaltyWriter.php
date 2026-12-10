@@ -187,8 +187,8 @@ final class AiPenaltyWriter
         }
 
         $lines[] = '';
-        $lines[] = 'Переписка (старые сверху; «Система» — наши автоматические сообщения, их слова не показаны):';
-        $lines[] = $this->chat->history($telegram, $peer, $person);
+        $lines[] = 'Переписка за последние дни (старые сверху; только живые слова — его и Шохруха, наши автоматические сообщения убраны):';
+        $lines[] = $this->chat->history($telegram, $peer, $person, hours: (int) config('ai.history_hours', 48));
 
         $examples = $this->examples->for($person, $kind);
 
