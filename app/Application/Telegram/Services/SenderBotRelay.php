@@ -83,6 +83,9 @@ final class SenderBotRelay
     /** A request older than this is not posted any more, seconds. */
     private const MAX_AGE = 7200;
 
+    /** The "✍️ Telegram: @username" line in a request (false since 12-07: buttons only, no links in the text). */
+    private const TEXT_LINE = false;
+
     /** The same request code is posted once in this, hours. */
     private const REPEAT_HOURS = 24;
 
@@ -507,7 +510,9 @@ final class SenderBotRelay
      * since 12-02); the green button under the post leads to them.
      *
      * The name not found in the text: a "✍️ Telegram: @username" line
-     * under the phone (else at the end). No link: the text as it is.
+     * under the phone (else at the end) - only while TEXT_LINE is on
+     * (off since 12-07: buttons only, no links in the text). No link: the
+     * text as it is.
      *
      * @return array{kind: string, text: string, entities: list<array<string, mixed>>}
      */
@@ -515,7 +520,7 @@ final class SenderBotRelay
     {
         $username = ltrim(trim((string) $username), '@');
 
-        if ($username === '') {
+        if ($username === '' || ! self::TEXT_LINE) {
             return ['kind' => 'text', 'text' => $text, 'entities' => []];
         }
 
@@ -590,6 +595,37 @@ final class SenderBotRelay
 
             return $collapse($part) !== $collapse($name);
         }));
+
+        return $payload;
+    }
+
+    /**
+     * A kept request without any link in its text (queued before 12-07):
+     * the "✍️ Telegram: @username" line and every text link are taken off,
+     * the green button still leads to the manager.
+     *
+     * @template T of array|null
+     *
+     * @param T $payload
+     *
+     * @return T
+     */
+    public static function withoutLinks(?array $payload): ?array
+    {
+        if ($payload === null || self::TEXT_LINE) {
+            return $payload;
+        }
+
+        $text = (string) ($payload['text'] ?? '');
+        $plain = preg_replace('/\R✍️ Telegram: @\S*/u', '', $text) ?? $text;
+        $entities = is_array($payload['entities'] ?? null) ? $payload['entities'] : [];
+
+        /* The line gone: the offsets after it are off, so the request's own entities go too (it had none but the link). */
+        $payload['entities'] = $plain !== $text ? [] : array_values(array_filter(
+            $entities,
+            static fn (mixed $entity): bool => ! is_array($entity) || ($entity['type'] ?? null) !== 'text_link',
+        ));
+        $payload['text'] = $plain;
 
         return $payload;
     }

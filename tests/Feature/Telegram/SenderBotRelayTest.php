@@ -280,12 +280,11 @@ final class SenderBotRelayTest extends TestCase
         /* The manager's name is plain text, no link on it (the owner, 12-03), and no "✍️ Telegram" line. */
         $this->assertStringContainsString("+998933891467\nMUSAYEV ISMOIL DILSHOD O'G'LI", $sent['text']);
         $this->assertStringNotContainsString('Telegram:', $sent['text']);
-        $group = TelegramSenderBotGroup::query()->where('chat_id', -1001)->value('id');
-        $tag = '&p=' . $post->id . '&g=' . $group;
         $nameAt = intdiv(strlen(mb_convert_encoding(mb_substr($sent['text'], 0, mb_strpos($sent['text'], 'MUSAYEV')), 'UTF-16LE', 'UTF-8')), 2);
         $this->assertNull(collect($sent['entities'] ?? [])->first(fn (array $e) => $e['type'] === 'text_link' && $e['offset'] === $nameAt), 'no link on the name');
         $this->assertStringNotContainsString('t.me', json_encode($sent['entities'] ?? []), 'no t.me link anywhere in the text');
-        $this->assertSame('https://postixai.uz/t/ismoil_m?k=a' . $tag, $sent['reply_markup']['inline_keyboard'][0][0]['url'], 'the button opens our site');
+        $this->assertStringNotContainsString('ismoil_m', json_encode($sent['entities'] ?? []), 'no link to the manager in the text (12-07)');
+        $this->assertSame('https://t.me/ismoil_m', $sent['reply_markup']['inline_keyboard'][0][0]['url'], 'the button opens Telegram straight (12-07)');
         $this->assertSame('success', $sent['reply_markup']['inline_keyboard'][0][0]['style']);
 
         /* 5 times, an hour apart (the owner, 12-02): the first round went, 4 are queued. */

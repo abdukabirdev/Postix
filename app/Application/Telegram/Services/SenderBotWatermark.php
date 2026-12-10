@@ -13,8 +13,11 @@ use App\Models\Telegram\TelegramSenderBotUser;
  *   <the author's own text>
  *
  *   ➖➖➖➖➖➖➖➖➖➖
- *   👤 E'lon egasi: <the author, a link to their profile>   (AUTHOR_LINE)
+ *   👤 E'lon egasi: <the author's name>   (AUTHOR_LINE)
  *   <our channel line, a link to the channel>
+ *
+ * The author's name is no link (the owner, 12-07: users by the button
+ * only); TEXT_LINKS true puts the link back on it.
  *
  * and the coloured buttons: write to the author (green), our channel (blue),
  * post your own (red). The text goes to the groups' readers, so it is in
@@ -34,6 +37,9 @@ final class SenderBotWatermark
      * their name a link under it). false takes it away again.
      */
     private const AUTHOR_LINE = true;
+
+    /** The author's name as a link (false since 12-07: users by the button only, the channel line stays a link). */
+    private const TEXT_LINKS = false;
 
     private const LOCALE = 'uz';
 
@@ -83,9 +89,9 @@ final class SenderBotWatermark
             $add('👤 ');
             $add(__('sender_bot.wm_author', [], self::LOCALE), ['type' => 'bold']);
             $add(' ');
-            $add($author->name(), $author->username
+            $add($author->name(), ! self::TEXT_LINKS ? null : ($author->username
                 ? ['type' => 'text_link', 'url' => SenderBotLinks::site('https://t.me/' . $author->username, 'a')]
-                : ['type' => 'text_mention', 'user' => ['id' => (int) $author->telegram_user_id, 'is_bot' => false, 'first_name' => $author->first_name ?: $author->name()]]);
+                : ['type' => 'text_mention', 'user' => ['id' => (int) $author->telegram_user_id, 'is_bot' => false, 'first_name' => $author->first_name ?: $author->name()]]));
             $add("\n");
         }
 
@@ -101,7 +107,7 @@ final class SenderBotWatermark
     }
 
     /**
-     * The buttons under a copy, each through our site (SenderBotLinks). Watermark on: author / channel / post your
+     * The buttons under a copy (straight to t.me, or through our site: SenderBotLinks). Watermark on: author / channel / post your
      * own, coloured. Off: the old "Write to the author" one when the panel
      * turned it on. Null: none.
      */

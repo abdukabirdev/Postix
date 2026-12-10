@@ -33,8 +33,17 @@ final class TelegramGoPageTest extends TestCase
         (include database_path('migrations/2026_12_02_140000_create_telegram_link_clicks_table.php'))->up();
     }
 
+    public function test_links_go_straight_to_telegram_while_the_site_is_off(): void
+    {
+        /* 12-07: the site's SSL certificate died. */
+        $this->assertSame('https://t.me/egs_channel', SenderBotLinks::site('https://t.me/egs_channel', 'c'));
+        $this->assertSame('', SenderBotLinks::base());
+        $this->assertSame(['url' => 'https://t.me/x'], SenderBotLinks::tag(['url' => 'https://t.me/x'], 1, 1));
+    }
+
     public function test_links_go_through_our_site(): void
     {
+        config(['services.telegram.sender_bot_via_site' => true]);
         $this->assertSame('https://postixai.uz/t/egs_channel?k=c', SenderBotLinks::site('https://t.me/egs_channel', 'c'));
         $this->assertSame('https://postixai.uz/t/our_bot?k=p&start=p12', SenderBotLinks::site('https://t.me/our_bot?start=p12', 'p'));
         $this->assertSame('https://postixai.uz/t/our_bot?k=b&start=', SenderBotLinks::site('https://t.me/our_bot?start', 'b'));
@@ -44,6 +53,7 @@ final class TelegramGoPageTest extends TestCase
 
     public function test_each_copy_tags_our_links_with_the_post_and_the_group(): void
     {
+        config(['services.telegram.sender_bot_via_site' => true]);
         $tagged = SenderBotLinks::tag([
             'entities' => [['type' => 'text_link', 'url' => 'https://postixai.uz/t/ali_uz?k=a'], ['type' => 'bold']],
             'inline_keyboard' => [[['url' => 'https://postixai.uz/t/our_bot?k=b&start='], ['url' => 'https://t.me/x_chan']]],
@@ -71,8 +81,13 @@ final class TelegramGoPageTest extends TestCase
         ]];
         $this->assertSame([['type' => 'bold', 'offset' => 0, 'length' => 4]], SenderBotRelay::unlinkName($kept, 'MUSAYEV  ISMOIL')['entities']);
 
+        /* The name not in the text: no "✍️ Telegram" line any more (12-07, buttons only). */
         $none = SenderBotRelay::withLink("EGS1\n📞💬 +998933891467", 'NOT IN TEXT', 'ismoil_m');
-        $this->assertStringEndsWith("+998933891467\n✍️ Telegram: @ismoil_m", $none['text'], 'the name not in the text: the old line under the phone');
+        $this->assertSame(['kind' => 'text', 'text' => "EGS1\n📞💬 +998933891467", 'entities' => []], $none);
+
+        /* One queued with that line: the line and its link go. */
+        $queued = ['kind' => 'text', 'text' => "EGS1\n📞💬 +998933891467\n✍️ Telegram: @ismoil_m\nyuk", 'entities' => [['type' => 'text_link', 'offset' => 30, 'length' => 9, 'url' => 'https://postixai.uz/t/ismoil_m?k=a']]];
+        $this->assertSame(['kind' => 'text', 'text' => "EGS1\n📞💬 +998933891467\nyuk", 'entities' => []], SenderBotRelay::withoutLinks($queued));
     }
 
     public function test_the_page_shows_who_and_its_button_goes_on_to_telegram(): void

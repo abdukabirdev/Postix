@@ -391,8 +391,9 @@ final class SenderBotDelivery
     {
         /* Every link to our site says which post and which group it was opened from: the panel counts the visits. */
         /* A channel request queued while the manager's name was a link: the name goes plain (the owner, 12-03). */
+        /* Since 12-07 no link at all in a request's text, the queued ones too: buttons only. */
         $tag = static fn (?array $value): ?array => SenderBotLinks::tag(
-            $post->isRelay() ? SenderBotRelay::unlinkName($value, $post->author_name) : $value,
+            $post->isRelay() ? SenderBotRelay::withoutLinks(SenderBotRelay::unlinkName($value, $post->author_name)) : $value,
             $post->id,
             $group->id,
         );

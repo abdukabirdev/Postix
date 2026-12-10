@@ -15,12 +15,20 @@ namespace App\Application\Telegram\Services;
  *
  * Anything that is not a plain t.me/<name> link (tg://user?id=...) stays as it is.
  *
+ * 12-07: the site's SSL certificate died - the links go straight to t.me
+ * again (VIA_SITE false, buttons only, no links in the text: see
+ * SenderBotWatermark). VIA_SITE true (or the config
+ * services.telegram.sender_bot_via_site) brings our site back.
+ *
  * Each copy's links also carry the post and the group (&p=12&g=3, see tag()):
  * the page counts who opened it and who went on to Telegram (TelegramLinkClick).
  */
 final class SenderBotLinks
 {
     public const SITE = 'https://postixai.uz';
+
+    /** Links through our site (true) or straight to t.me (false, 12-07: the SSL certificate died). */
+    private const VIA_SITE = false;
 
     /** What the button is about: the page says it in its heading. */
     public const KINDS = ['a', 'c', 'b', 'p'];
@@ -66,7 +74,7 @@ final class SenderBotLinks
             return null;
         }
 
-        $site = rtrim((string) config('services.telegram.sender_bot_site', self::SITE), '/');
+        $site = self::base();
 
         if ($site === '') {
             return $value;
@@ -81,9 +89,13 @@ final class SenderBotLinks
         return $value;
     }
 
-    /** Our site, '' when none is set. */
+    /** Our site, '' when none is set or the links go straight to t.me. */
     public static function base(): string
     {
+        if (! (bool) config('services.telegram.sender_bot_via_site', self::VIA_SITE)) {
+            return '';
+        }
+
         return rtrim((string) config('services.telegram.sender_bot_site', self::SITE), '/');
     }
 

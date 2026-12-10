@@ -971,37 +971,34 @@ final class SenderBotTest extends TestCase
 
         $this->assertSame([], collect($this->sent)->where('method', 'copyMessage')->all());
         $sent = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', -1001)['params'];
-        /* The person's text as it is, their name a link under the line (the owner, 12-02). */
+        /* The person's text as it is, their name under the line (the owner, 12-02). */
         $this->assertSame("Нужны водители 🚛\n\n" . SenderBotWatermark::LINE . "\n👤 E'lon egasi: " . $operator->name() . "\n" . SenderBotSettings::DEFAULT_OPTIONS['channel_text'], $sent['text']);
 
+        /* The person's own entities stay; their name is no link, the button leads to them (the owner, 12-07: our site's SSL died). */
         $entities = collect($sent['entities']);
         $this->assertSame(['type' => 'bold', 'offset' => 0, 'length' => 5], $entities->first());
-        /* Each link says which post and group it was in: the panel counts the visits (the owner, 12-02). */
-        $tag = '&p=' . $post->id . '&g=' . $group->id;
-        /* Their name opens our site as well, no straight t.me anywhere (the owner, 12-03). */
-        $name = $entities->firstWhere('url', 'https://postixai.uz/t/ali_uz?k=a' . $tag);
-        $this->assertSame($operator->name(), $this->cut($sent['text'], $name['offset'], $name['length']));
-        $this->assertStringNotContainsString('https://t.me/', json_encode($sent, JSON_UNESCAPED_SLASHES));
-
-        /* The channel line opens our site too (the owner, 12-02). */
-        $channel = $entities->firstWhere('url', 'https://postixai.uz/t/egsgrouplogisticsrequest?k=c' . $tag);
+        $this->assertNull($entities->firstWhere('type', 'text_mention'));
+        $this->assertSame(['https://t.me/egsgrouplogisticsrequest'], $entities->where('type', 'text_link')->pluck('url')->values()->all(), 'only the channel line is a link, straight to t.me');
+        $channel = $entities->firstWhere('type', 'text_link');
         $this->assertSame(SenderBotSettings::DEFAULT_OPTIONS['channel_text'], $this->cut($sent['text'], $channel['offset'], $channel['length']));
+        $this->assertStringNotContainsString('postixai.uz', json_encode($sent, JSON_UNESCAPED_SLASHES));
 
         /* No link cards under a post (the owner, 12-02). */
         $this->assertSame(['is_disabled' => true], $sent['link_preview_options']);
 
         $rows = $sent['reply_markup']['inline_keyboard'];
         $this->assertSame([['success'], ['primary', 'danger']], array_map(fn ($row) => array_column($row, 'style'), $rows));
-        /* Every button opens our site, not Telegram straight (the owner, 12-02). */
-        $this->assertSame('https://postixai.uz/t/ali_uz?k=a' . $tag, $rows[0][0]['url']);
-        $this->assertSame('https://postixai.uz/t/egsgrouplogisticsrequest?k=c' . $tag, $rows[1][0]['url']);
-        $this->assertSame('https://postixai.uz/t/our_sender_bot?k=b&start=' . $tag, $rows[1][1]['url']);
+        /* The buttons open Telegram straight (12-07). */
+        $this->assertSame('https://t.me/ali_uz', $rows[0][0]['url']);
+        $this->assertSame('https://t.me/egsgrouplogisticsrequest', $rows[1][0]['url']);
+        $this->assertSame('https://t.me/our_sender_bot?start', $rows[1][1]['url']);
         $this->assertSame(1, TelegramSenderBotSend::query()->whereNull('error')->count());
     }
 
-    public function test_a_saved_straight_links_switch_no_longer_counts(): void
+    public function test_links_go_through_our_site_when_it_is_switched_back_on(): void
     {
-        /* Saved while the "straight t.me" switch was there (12-02): the links go through our site all the same (the owner, 12-03). */
+        /* Off since 12-07 (the SSL certificate died); the code stays for when the site is back. */
+        config(['services.telegram.sender_bot_via_site' => true]);
         TelegramSetting::set(SenderBotSettings::OPTIONS_KEY, ['driver_contacts' => true, 'contact_button' => false, 'watermark' => true, 'via_site' => false]);
         $this->assertArrayNotHasKey('via_site', $this->app->make(SenderBotSettings::class)->options());
 
@@ -1014,8 +1011,11 @@ final class SenderBotTest extends TestCase
         $this->app->make(SenderBotDelivery::class)->dispatch($this->api, fn () => null);
 
         $sent = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', -1001)['params'];
-        $this->assertNotNull(collect($sent['entities'])->firstWhere('url', 'https://postixai.uz/t/egsgrouplogisticsrequest?k=c&p=' . $post->id . '&g=' . TelegramSenderBotGroup::query()->value('id')));
-        $this->assertStringStartsWith('https://postixai.uz/t/ali_uz?k=a', $sent['reply_markup']['inline_keyboard'][0][0]['url']);
+        $tag = '&p=' . $post->id . '&g=' . TelegramSenderBotGroup::query()->value('id');
+        $rows = $sent['reply_markup']['inline_keyboard'];
+        $this->assertSame('https://postixai.uz/t/ali_uz?k=a' . $tag, $rows[0][0]['url']);
+        $this->assertSame('https://postixai.uz/t/egsgrouplogisticsrequest?k=c' . $tag, $rows[1][0]['url']);
+        $this->assertSame('https://postixai.uz/t/our_sender_bot?k=b&start=' . $tag, $rows[1][1]['url']);
         $this->assertStringNotContainsString('https://t.me/', json_encode($sent, JSON_UNESCAPED_SLASHES));
     }
 
@@ -1030,9 +1030,9 @@ final class SenderBotTest extends TestCase
         $sent = $this->last('sendPhoto');
         $this->assertSame(-1001, $sent['chat_id']);
         $this->assertStringStartsWith("Фура на Москву\n\n" . SenderBotWatermark::LINE, $sent['caption']);
-        /* No @username: the name is a mention of the person by id. */
-        $this->assertSame(7001, collect($sent['caption_entities'])->firstWhere('type', 'text_mention')['user']['id']);
-        $this->assertSame('https://postixai.uz/t/our_sender_bot?k=p&start=p' . $post->id . '&p=' . $post->id . '&g=' . $group->id, $sent['reply_markup']['inline_keyboard'][0][0]['url']);
+        /* No @username: the name is plain text (12-07, no links in the text), the button opens the bot with the post. */
+        $this->assertNull(collect($sent['caption_entities'])->firstWhere('type', 'text_mention'));
+        $this->assertSame('https://t.me/our_sender_bot?start=p' . $post->id, $sent['reply_markup']['inline_keyboard'][0][0]['url']);
     }
 
     public function test_a_copy_telegram_refuses_with_the_watermark_goes_plain(): void
