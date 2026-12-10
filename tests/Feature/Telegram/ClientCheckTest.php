@@ -780,8 +780,9 @@ class ClientCheckTest extends TestCase
         $check = $this->penalty(text: str_replace('№7', '№1', self::SALES));
         $this->flushAfterQuiet();
 
-        $this->assertSame('R1 BELYAKOVA ANNA VLADIMIROVNA #LOG00663 1 ч', $this->messages->sent()[0]['message']);
-        $this->assertSame(['language' => 'ru', 'tone' => 'plain', 'phrase_level' => 0], $check->refresh()->metrics);
+        /* A woman with no mark is on «вы» (owner, 2026-12-09). */
+        $this->assertSame('R1R BELYAKOVA ANNA VLADIMIROVNA', $this->messages->sent()[0]['message']);
+        $this->assertSame(['language' => 'ru', 'tone' => 'respectful', 'phrase_level' => 0], $check->refresh()->metrics);
     }
 
     public function test_a_language_picked_on_the_card_beats_the_role(): void
@@ -4172,8 +4173,14 @@ class ClientCheckTest extends TestCase
         $this->assertFalse(AiAddress::respectful($person));
         $this->assertNull(AiAddress::callName($person));
 
-        /* The same woman unmarked is older: "Умида опа". */
+        /* The same woman unmarked is on «вы», but not older: no "опа" (owner, 2026-12-09). */
         $person->younger = false;
+        $this->assertFalse(AiAddress::older($person));
+        $this->assertTrue(AiAddress::respectful($person));
+        $this->assertNull(AiAddress::callName($person));
+
+        /* "Умида опа" only with the "Старше" mark. */
+        $person->older = true;
         $this->assertTrue(AiAddress::older($person));
         $this->assertSame('Умида опа', AiAddress::callName($person));
     }

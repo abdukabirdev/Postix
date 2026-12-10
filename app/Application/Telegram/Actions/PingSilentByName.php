@@ -284,6 +284,11 @@ final class PingSilentByName
      */
     private static function callFromName(OperationUser $person): ?string
     {
+        /* "Опа" / "ака" only to one marked "Старше" (owner, 2026-12-09). */
+        if (! AiAddress::older($person)) {
+            return null;
+        }
+
         $woman = AiAddress::isWoman($person);
         $given = AiAddress::givenName($person);
 

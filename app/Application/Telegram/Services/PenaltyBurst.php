@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Services;
 
+use App\Application\Telegram\Ai\AiAddress;
 use App\Application\Telegram\Ai\AiPenaltyWriter;
 use App\Enums\Telegram\TelegramClientCheckStatus;
 use App\Models\Telegram\OperationUser;
@@ -125,7 +126,7 @@ final class PenaltyBurst
         $texts = $rules->followUpAnswers(
             $last && $count >= self::MANY,
             $person->messageLanguage(),
-            $person->respectful ? ClientCheckRules::TONE_RESPECTFUL : ClientCheckRules::TONE_PLAIN,
+            AiAddress::respectful($person) ? ClientCheckRules::TONE_RESPECTFUL : ClientCheckRules::TONE_PLAIN,
         );
 
         if ($texts['answers'] === []) {

@@ -82,45 +82,63 @@ final class AiChat
     }
 
     /**
-     * The person as the AI must know them: role, language, tone, how they
-     * are called, and the profile written for them.
+     * The person as the AI must know them: everything the card in the base
+     * says (role, language, sex, the three marks, the address, the profile)
+     * and, from it, one exact rule for «ты» / «вы», for the name and for
+     * "опа" / "ака" (owner, 2026-12-09: "опа" to Shohsanam, whom nobody
+     * marked older - the rule must leave the AI nothing to guess).
      */
     public function person(OperationUser $person): string
     {
         $language = $person->messageLanguage();
         $address = $person->addressFor($language);
         $profile = trim((string) $person->ai_profile);
-        $woman = AiAddress::isWoman($person) === true;
+        $sex = AiAddress::isWoman($person);
+        $woman = $sex === true;
         $younger = AiAddress::younger($person);
-        $respectful = AiAddress::respectful($person);
         $older = AiAddress::older($person);
+        $respectful = AiAddress::respectful($person);
         $call = AiAddress::callName($person);
         $given = $younger ? AiAddress::givenName($person) : null;
+        $mark = static fn (bool $on): string => $on ? 'да' : 'нет';
+        $pet = '«жигар», «укажоним», «ука», «брат»';
 
         return implode("\n", array_filter([
             'Человек: ' . trim((string) $person->name) . ' (имя из базы, так к ' . ($woman ? 'ней' : 'нему') . ' не обращаются)',
             'Роль: ' . ($person->isSales() ? 'менеджер по продажам' : 'оператор (ищет машину и перевозчика)'),
             'Язык: ' . ($language === OperationUser::LANGUAGE_UZ ? 'узбекский, пиши кириллицей' : 'русский'),
-            match (true) {
-                $woman && $younger => 'Пол: женщина — никаких «жигар», «укажоним», «ука», «ака», «брат», «опа»',
-                $woman => 'Пол: женщина — только на «вы» / «сиз», никаких «жигар», «укажоним», «ука», «ака», «брат»',
-                default => null,
+            'Пол: ' . match ($sex) {
+                true => 'женщина',
+                false => 'мужчина',
+                default => 'не ясно',
             },
+            'Отметки в карточке: Старше — ' . $mark((bool) $person->older && ! $younger)
+                . ', Уважительно — ' . $mark((bool) $person->respectful && ! $younger)
+                . ', Младше (свой) — ' . $mark($younger),
             'Тон: ' . match (true) {
-                $younger => 'по-свойски, как к младшей сестре / младшему брату: на «ты» / «сен», коротко, без «опа» / «ака»',
-                $older => 'уважительно, на «вы» / «сиз» — человек старше; никаких «жигар», «укажоним», «ука», «брат»',
-                $respectful => 'уважительно, на «вы» / «сиз»; без «ака», «опа», «жигар», «укажоним» — просто вежливо на «вы»',
+                $younger => 'по-свойски, как к младшей сестре / младшему брату: на «ты» / «сен», коротко, по-доброму — не грубо и без приказов',
+                $older => 'на «вы» / «сиз» — человек старше',
+                $respectful && $woman && ! $person->respectful => 'на «вы» / «сиз», вежливо и коротко — женщина, никакой отметки нет',
+                $respectful => 'на «вы» / «сиз», вежливо и коротко',
                 default => 'как в профиле ниже; если там не сказано — просто, на «ты» / «сен» можно',
             },
             'Обращение: ' . match (true) {
                 $address !== null => '«' . $address . '» (не в каждом сообщении), другие формы имени не придумывай',
-                $given !== null => '«' . $given . '» (редко, не в каждом сообщении), без «опа» / «ака»',
+                $given !== null => '«' . $given . '» (редко, не в каждом сообщении)',
                 $call !== null => '«' . $call . '» (не в каждом сообщении); голое имя без «' . AiAddress::suffix($woman) . '» — никогда, уменьшительных нет',
-                $respectful => 'нет — по имени не называй совсем и без «ака» / «опа», просто на «вы»',
-                default => 'нет — не называй по имени совсем: ни полным, ни уменьшительным (никаких «Аня», «Фара»)',
+                default => 'нет — по имени не называй совсем: ни полным, ни уменьшительным (никаких «Аня», «Фара»)',
             },
+            'Нельзя: ' . match (true) {
+                $younger && $woman => '«опа», «ака», ' . $pet . ', грубость',
+                $younger => '«опа», «ака», грубость',
+                $older && $woman => $pet . ', «ака»; «опа» — только вместе с именем из строки «Обращение»',
+                $older => $pet . '; «ака» — только вместе с именем из строки «Обращение»',
+                $respectful && $woman => '«опа», «апа», «ака», ' . $pet . ', «ты» / «сен» — «Старше» не отмечено, значит «опа» нет',
+                $respectful => '«ака», «опа», ' . $pet . ', «ты» / «сен» — просто вежливо на «вы»',
+                default => '«ака», «опа» — «Старше» не отмечено',
+            } . ($address !== null ? ' (обращение «' . $address . '» из строки выше — можно)' : ''),
             ...$this->lately($person),
-            $profile !== '' ? 'Как Шохрух с ' . ($woman ? 'ней' : 'ним') . " общается (по их переписке; если расходится со строками выше — верь этому, но пол, «вы» и обращение из строк выше главнее):\n" . $profile : null,
+            $profile !== '' ? 'Как Шохрух с ' . ($woman ? 'ней' : 'ним') . " общается (по их переписке; если расходится со строками выше — строки выше главнее: пол, «ты» / «вы», обращение и «Нельзя»):\n" . $profile : null,
         ]));
     }
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Actions;
 
+use App\Application\Telegram\Ai\AiAddress;
 use App\Application\Telegram\Ai\AiDraft;
 use App\Application\Telegram\Ai\AiReplier;
 use App\Application\Telegram\Services\AutoReplyDelivery;
@@ -263,7 +264,7 @@ final class ProcessAutoReply
         }
 
         $language = $person->messageLanguage();
-        $tone = $person->respectful ? ClientCheckRules::TONE_RESPECTFUL : ClientCheckRules::TONE_PLAIN;
+        $tone = AiAddress::respectful($person) ? ClientCheckRules::TONE_RESPECTFUL : ClientCheckRules::TONE_PLAIN;
 
         /*
          * With the person's own answers to this kind (PersonalAnswers).

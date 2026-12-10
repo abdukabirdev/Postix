@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Actions;
 
+use App\Application\Telegram\Ai\AiAddress;
 use App\Application\Telegram\Ai\AiPenaltyWriter;
 use App\Application\Telegram\Services\AutoReplyDelivery;
 use App\Application\Telegram\Services\AutoReplyRules;
@@ -248,7 +249,7 @@ final class NudgeSilentClientChecks
             $rules->choices(
                 'silence',
                 $person->messageLanguage(),
-                $person->respectful ? ClientCheckRules::TONE_RESPECTFUL : ClientCheckRules::TONE_PLAIN,
+                AiAddress::respectful($person) ? ClientCheckRules::TONE_RESPECTFUL : ClientCheckRules::TONE_PLAIN,
             ),
             $person,
             PersonalAnswers::SILENCE,

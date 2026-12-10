@@ -12,11 +12,14 @@ use App\Models\Telegram\OperationUser;
  *
  * The owner's rules (2026-11-24): "older" is «вы» and "Зухра опа" /
  * "Ойбек ака"; "respectful" alone is «вы» and nothing more - no "ака",
- * no "опа", no name ("Суннатилла не ака, а с уважением"). A woman with
- * neither is taken as older: women are written to with "опа". None of
- * them gets "жигар", "укажоним" (Haiku wrote "..., жигар" to Odila). The
- * sex comes from the CRM name: "QIZI", "-OVNA", "-OVA" are a woman.
+ * no "опа", no name ("Суннатилла не ака, а с уважением"). None of them
+ * gets "жигар", "укажоним" (Haiku wrote "..., жигар" to Odila). The sex
+ * comes from the CRM name: "QIZI", "-OVNA", "-OVA" are a woman.
  * "Younger" (2026-11-27) overrides all of it: his own people, on «ты».
+ *
+ * A woman with no mark is written to on «вы» and nothing more, like
+ * "respectful" (owner, 2026-12-09: the AI called Shohsanam "опа" though
+ * nobody marked her older). "Опа" / "ака" only with the "Старше" mark.
  */
 final class AiAddress
 {
@@ -68,7 +71,7 @@ final class AiAddress
     }
 
     /**
-     * Called "Имя ака" / "Имя опа": marked older, or a woman marked neither.
+     * Called "Имя ака" / "Имя опа": only one marked "Старше".
      */
     public static function older(OperationUser $person): bool
     {
@@ -76,12 +79,12 @@ final class AiAddress
             return false;
         }
 
-        return (bool) $person->older
-            || (! $person->respectful && self::isWoman($person) === true);
+        return (bool) $person->older;
     }
 
     /**
-     * Written to on «вы» / «сиз»: respectful or older, never the younger.
+     * Written to on «вы» / «сиз»: respectful, older, or a woman with no
+     * mark; never the younger.
      */
     public static function respectful(OperationUser $person): bool
     {
@@ -89,7 +92,9 @@ final class AiAddress
             return false;
         }
 
-        return (bool) $person->respectful || self::older($person);
+        return (bool) $person->respectful
+            || self::older($person)
+            || self::isWoman($person) === true;
     }
 
     /**

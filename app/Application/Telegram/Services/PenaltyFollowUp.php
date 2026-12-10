@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Services;
 
+use App\Application\Telegram\Ai\AiAddress;
 use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramClientCheck;
 use Illuminate\Support\Collection;
@@ -74,7 +75,7 @@ final class PenaltyFollowUp
         $texts = $this->store->current()->followUpAnswers(
             $batch->count() > 1,
             $person->messageLanguage(),
-            $person->respectful ? ClientCheckRules::TONE_RESPECTFUL : ClientCheckRules::TONE_PLAIN,
+            AiAddress::respectful($person) ? ClientCheckRules::TONE_RESPECTFUL : ClientCheckRules::TONE_PLAIN,
         );
 
         if ($texts['answers'] === []) {

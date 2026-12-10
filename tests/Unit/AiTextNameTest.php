@@ -11,9 +11,9 @@ use Tests\TestCase;
 
 final class AiTextNameTest extends TestCase
 {
-    private static function person(string $name, ?array $address = null, string $language = 'ru'): OperationUser
+    private static function person(string $name, ?array $address = null, string $language = 'ru', array $marks = []): OperationUser
     {
-        return new OperationUser(['name' => $name, 'address' => $address, 'language' => $language, 'role' => 'sales']);
+        return new OperationUser(['name' => $name, 'address' => $address, 'language' => $language, 'role' => 'sales', ...$marks]);
     }
 
     public function test_no_name_goes_to_a_person_without_an_address(): void
@@ -37,8 +37,8 @@ final class AiTextNameTest extends TestCase
 
     public function test_a_woman_is_called_with_opa_never_by_the_bare_name(): void
     {
-        $zukhra = self::person('ABDURAKHMANOVA ZUKHRA XABIBULLAEVNA');
-        $odila = self::person('ADILOVA ODILA MAQSUD QIZI', null, 'uz');
+        $zukhra = self::person('ABDURAKHMANOVA ZUKHRA XABIBULLAEVNA', marks: ['older' => true]);
+        $odila = self::person('ADILOVA ODILA MAQSUD QIZI', null, 'uz', ['older' => true]);
         $anna = self::person('BELYAKOVA ANNA VLADIMIROVNA');
 
         $this->assertTrue(AiAddress::isWoman($zukhra));
@@ -48,8 +48,9 @@ final class AiTextNameTest extends TestCase
 
         $this->assertSame('Зухра опа, вы там? Статус по #EGS21823 пока не меняли', AiText::check('Зухра, вы там? Статус по #EGS21823 пока не меняли', $zukhra)[0]);
         $this->assertSame('И по #EGS21822 тоже, Зухра опа.', AiText::check('И по #EGS21822 тоже, Зухра.', $zukhra)[0]);
-        $this->assertSame('Анна опа, по #LOG00747 статус поменяйте', AiText::check('Аня, по #LOG00747 статус поменяйте', $anna)[0]);
-        $this->assertSame('Шахло опа, доброе утро! Как вы?', AiText::check('Шахло опа, доброе утро! Как вы?', self::person('ASHUROVA SHAXLO ABDURAXMONOVNA'))[0]);
+        /* Anna has no mark: no name and no "опа" (2026-12-09). */
+        $this->assertSame('По #LOG00747 статус поменяйте', AiText::check('Аня, по #LOG00747 статус поменяйте', $anna)[0]);
+        $this->assertSame('Шахло опа, доброе утро! Как вы?', AiText::check('Шахло опа, доброе утро! Как вы?', self::person('ASHUROVA SHAXLO ABDURAXMONOVNA', marks: ['older' => true]))[0]);
 
         /* No "жигар" to a woman, "ака" to her is "опа". */
         $this->assertSame('Буларга ҳам статус керак', AiText::check('Буларга ҳам статус керак, жигар', $odila)[0]);
@@ -89,10 +90,34 @@ final class AiTextNameTest extends TestCase
         $this->assertSame('Тез топ жигар', AiText::check('Тез топ жигар', $jahongir)[0]);
     }
 
+    public function test_a_woman_with_no_mark_is_on_vy_without_opa_and_without_the_name(): void
+    {
+        /* Shohsanam: nobody marked her older, the AI wrote "опа" (owner, 2026-12-09). */
+        $shohsanam = self::person('DJURAYEVA SHOXSANAM MANSURJON QIZI', null, 'uz');
+
+        $this->assertTrue(AiAddress::isWoman($shohsanam));
+        $this->assertTrue(AiAddress::respectful($shohsanam));
+        $this->assertFalse(AiAddress::older($shohsanam));
+        $this->assertNull(AiAddress::callName($shohsanam));
+
+        $this->assertSame('Статусни ўзгартиринг', AiText::check('Шохсанам опа, статусни ўзгартиринг', $shohsanam)[0]);
+        $this->assertSame('Бунга ҳам нарх керак', AiText::check('Бунга ҳам нарх керак, опа', $shohsanam)[0]);
+        $this->assertNull(AiText::check('Статусни ўзгартир', $shohsanam)[0]);
+
+        /* Tarasova, no mark either: "Анастасия опа, по #TLS05632 ..." went out (owner, 2026-12-10). */
+        $tarasova = self::person('TARASOVA ANASTASIYA ANATOLEVNA');
+
+        $this->assertFalse(AiAddress::older($tarasova));
+        $this->assertTrue(AiAddress::respectful($tarasova));
+        $this->assertNull(AiAddress::callName($tarasova));
+        $this->assertSame('По #TLS05632 статус уже поменяли?', AiText::check('Анастасия опа, по #TLS05632 статус уже поменяли?', $tarasova)[0]);
+        $this->assertSame('По запросу #TLS05632 статус пока не обновлён', AiText::check('Анастасия, по запросу #TLS05632 статус пока не обновлён', $tarasova)[0]);
+    }
+
     public function test_ty_never_goes_to_a_person_on_vy(): void
     {
         /* Sevinch, a woman with no flags: "Сев, ... глянь" went out (2026-11-24). */
-        $sevinch = self::person("O'KTAMOVA SEVINCH UYG'UNOVNA");
+        $sevinch = self::person("O'KTAMOVA SEVINCH UYG'UNOVNA", marks: ['older' => true]);
 
         $this->assertSame('Севинч опа', AiAddress::callName($sevinch));
         $this->assertSame([null, 'На «ты» человеку на «вы»: «глянь»'], AiText::check('Сев, и по #EGS21642 тоже глянь, статус тот же', $sevinch));
@@ -144,7 +169,7 @@ final class AiTextNameTest extends TestCase
 
     public function test_no_emoji_in_the_ai_text(): void
     {
-        $xosiyat = self::person('MAMADALIYEVA XOSIYAT KENJAYEVNA');
+        $xosiyat = self::person('MAMADALIYEVA XOSIYAT KENJAYEVNA', marks: ['older' => true]);
 
         $this->assertSame('Здесь тоже, пожалуйста, гляньте', AiText::check('Здесь тоже, пожалуйста, гляньте 🙈', $xosiyat)[0]);
         $this->assertSame('Хосият опа, доброе утро!', AiText::check('Хосият опа, доброе утро ☀️!', $xosiyat)[0]);

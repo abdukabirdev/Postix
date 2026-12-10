@@ -78,7 +78,7 @@ final class PenaltyStreak
 
     /**
      * Never one marked "Уважение" (owner, 2026-11-27): the penalties alone,
-     * no words. The older (women by default too) get a light one on «вы»,
+     * no words. The older and women with no mark get a light one on «вы»,
      * like Bakhtiyor and Oybek did.
      */
     public static function mayBeScolded(OperationUser $person): bool

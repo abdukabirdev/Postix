@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Services;
 
+use App\Application\Telegram\Ai\AiAddress;
 use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramClientCheck;
 use Illuminate\Support\Collection;
@@ -86,7 +87,7 @@ final class ClientCheckEscalation
             $role,
             $level,
             $person->messageLanguage(),
-            $person->respectful ? ClientCheckRules::TONE_RESPECTFUL : ClientCheckRules::TONE_PLAIN,
+            AiAddress::respectful($person) ? ClientCheckRules::TONE_RESPECTFUL : ClientCheckRules::TONE_PLAIN,
         );
 
         if ($variant['phrases'] === []) {
@@ -152,7 +153,7 @@ final class ClientCheckEscalation
                 $role,
                 $level,
                 $person->messageLanguage(),
-                $person->respectful ? ClientCheckRules::TONE_RESPECTFUL : ClientCheckRules::TONE_PLAIN,
+                AiAddress::respectful($person) ? ClientCheckRules::TONE_RESPECTFUL : ClientCheckRules::TONE_PLAIN,
             )['phrases']);
 
             if (random_int(0, $shared + count($own['items']) - 1) < $shared) {

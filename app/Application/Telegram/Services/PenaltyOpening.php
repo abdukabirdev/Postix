@@ -29,9 +29,9 @@ use function Amp\delay;
  * Not every day: auto_replies.send_chance.opening - a day without it starts
  * with the penalty, and stays so.
  *
- * Only to the older (AiAddress::older - marked "Старше", or a woman not
- * marked younger): Shohruh does not greet the younger ones first (owner,
- * 2026-11-27). Their own greeting is still answered.
+ * Only to the older (AiAddress::older - marked "Старше"): Shohruh does not
+ * greet the younger ones first (owner, 2026-11-27). Their own greeting is
+ * still answered.
  */
 final class PenaltyOpening
 {
@@ -140,7 +140,7 @@ final class PenaltyOpening
                 return;
             }
 
-            $tone = $person->respectful ? ClientCheckRules::TONE_RESPECTFUL : ClientCheckRules::TONE_PLAIN;
+            $tone = AiAddress::respectful($person) ? ClientCheckRules::TONE_RESPECTFUL : ClientCheckRules::TONE_PLAIN;
 
             $choices = $this->personal->merge(
                 self::friday($rules->choices('opening', $person->messageLanguage(), $tone), $person->messageLanguage(), $tone, self::wishesFriday($person)),

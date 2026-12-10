@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Services;
 
+use App\Application\Telegram\Ai\AiAddress;
 use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramClientCheck;
 use App\Models\Telegram\TelegramSetting;
@@ -245,7 +246,7 @@ final class UntrackedOrdersReminder
         }
 
         $level = $levels[min(max(1, $row->level), count($levels)) - 1];
-        $tones = $person->respectful ? [ClientCheckRules::TONE_RESPECTFUL, ClientCheckRules::TONE_PLAIN] : [ClientCheckRules::TONE_PLAIN];
+        $tones = AiAddress::respectful($person) ? [ClientCheckRules::TONE_RESPECTFUL, ClientCheckRules::TONE_PLAIN] : [ClientCheckRules::TONE_PLAIN];
 
         $list = [];
 
