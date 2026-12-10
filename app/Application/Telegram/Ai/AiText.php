@@ -338,26 +338,24 @@ final class AiText
     /**
      * No "жигар", "укажоним", "ука" to a woman or to one written to with
      * respect, and no "ака" to a woman: Haiku wrote "Буларга ҳам статус
-     * керак, жигар" to Odila (2026-11-24). Respectful but not older is
-     * «вы» without "ака" / "опа" at all. The word goes, the text stays.
+     * керак, жигар" to Odila (2026-11-24). "Ака" / "опа" only to one marked
+     * "Старше" (owner, 2026-12-09) - also not to a man on «ты»: "#EGS22489
+     * да машина топдингми ака?" went to Zubayr (2026-12-09). The word goes,
+     * the text stays.
      */
     public static function withoutPetWords(string $text, OperationUser $person): string
     {
-        if (! AiAddress::respectful($person)) {
-            return $text;
-        }
-
         $set = (string) $person->addressFor($person->messageLanguage());
         $words = AiAddress::PET_WORDS;
-
-        if ($set !== '' && preg_match('/(?<!\p{L})(?:' . $words . ')(?!\p{L})/iu', $set) === 1) {
-            return $text;
-        }
+        $petSet = $set !== '' && preg_match('/(?<!\p{L})(?:' . $words . ')(?!\p{L})/iu', $set) === 1;
 
         /* The address set for them stays as it is ("Ali aka" to one marked only respectful). */
         $keep = $set !== '' ? "\u{E000}" : null;
         $clean = $keep !== null ? str_ireplace($set, $keep, $text) : $text;
-        $clean = preg_replace('/(?<!\p{L})(?:' . $words . ')(?!\p{L})/iu', '', $clean) ?? $clean;
+
+        if (AiAddress::respectful($person) && ! $petSet) {
+            $clean = preg_replace('/(?<!\p{L})(?:' . $words . ')(?!\p{L})/iu', '', $clean) ?? $clean;
+        }
 
         if (! AiAddress::older($person)) {
             $clean = preg_replace('/(?<!\p{L})(?:ака(?:жон)?|aka(?:jon)?|опа(?:жон)?|апа|opa(?:jon)?)(?!\p{L})/iu', '', $clean) ?? $clean;
@@ -413,11 +411,19 @@ final class AiText
                 : mb_strtoupper(mb_substr($rest, 0, 1)) . mb_substr($rest, 1);
         }
 
-        if (preg_match('/[,]\s*' . $word . '\s*([.!?)]*)$/u', $text, $m) === 1 && self::isName($m[1], $stems)) {
-            $text = rtrim(mb_substr($text, 0, mb_strlen($text) - mb_strlen($m[0])))
-                . ($call !== null ? ', ' . self::called($m[1], $call) : '')
-                . $m[2];
-        }
+        /*
+         * After a comma, at the end ("..., Аня.") or in the middle: "Хорошо,
+         * Хосият опа, подождём" lost its "опа" to the once-in-four rule and
+         * went as "Хорошо, Хосият, подождём"; "Доброе утро, Шохсанам. ..."
+         * the same (2026-12-09).
+         */
+        $text = preg_replace_callback(
+            '/,\s*' . $word . '(?=\s*(?:[,.!?)]|$))/u',
+            static fn (array $m): string => self::isName($m[1], $stems)
+                ? ($call !== null ? ', ' . self::called($m[1], $call) : '')
+                : $m[0],
+            $text,
+        ) ?? $text;
 
         return trim($text);
     }
@@ -453,8 +459,8 @@ final class AiText
                 continue;
             }
 
-            $stems[] = mb_substr($part, 0, 2);
-            $stems[] = mb_substr(mb_strtolower(UzbekScript::toCyrillic($part)), 0, 2);
+            $stems[] = self::stem($part);
+            $stems[] = self::stem(UzbekScript::toCyrillic($part));
         }
 
         return array_values(array_unique($stems));
@@ -469,6 +475,15 @@ final class AiText
 
         return mb_strlen($word) >= 3
             && ! in_array($word, self::NOT_CALLING, true)
-            && in_array(mb_substr($word, 0, 2), $stems, true);
+            && in_array(self::stem($word), $stems, true);
+    }
+
+    /**
+     * The first two letters, "э" and "е" alike: ELENA is "Элена" in our
+     * Cyrillic, the AI wrote "Елена, ..." and it went out (2026-12-09).
+     */
+    private static function stem(string $word): string
+    {
+        return strtr(mb_substr(mb_strtolower($word), 0, 2), ['э' => 'е', 'ё' => 'е', 'ў' => 'у', 'қ' => 'к', 'ҳ' => 'х', 'ғ' => 'г']);
     }
 }

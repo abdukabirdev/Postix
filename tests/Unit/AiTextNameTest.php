@@ -114,6 +114,30 @@ final class AiTextNameTest extends TestCase
         $this->assertSame('По запросу #TLS05632 статус пока не обновлён', AiText::check('Анастасия, по запросу #TLS05632 статус пока не обновлён', $tarasova)[0]);
     }
 
+    public function test_the_texts_that_went_wrong_on_prod_2026_12_09(): void
+    {
+        /* "Елена, ..." went out: ELENA is "Элена" in our Cyrillic, the name was not known. */
+        $elena = self::person('KIM ELENA GEORGIEVNA');
+        $this->assertSame('По #EGS22484 статус пока прежний. Посмотрите, пожалуйста.', AiText::check('Елена, по #EGS22484 статус пока прежний. Посмотрите, пожалуйста.', $elena)[0]);
+        $this->assertSame('Добрый день. По запросу #EGS22447 статус не менялся', AiText::check('Елена, добрый день. По запросу #EGS22447 статус не менялся', $elena)[0]);
+        $this->assertSame('Елена опа, посмотрите #EGS22447', AiText::check('Елена, посмотрите #EGS22447', self::person('KIM ELENA GEORGIEVNA', marks: ['older' => true]))[0]);
+
+        /* The name in the middle, its "опа" taken off: "Хорошо, Хосият, подождём", "Доброе утро, Шохсанам. ...". */
+        $shohsanam = self::person('DJURAYEVA SHOXSANAM MANSURJON QIZI');
+        $this->assertSame('Доброе утро. Подскажите, пожалуйста, по запросу #EGS22456 статус сейчас актуален?', AiText::check('Доброе утро, Шохсанам опа. Подскажите, пожалуйста, по запросу #EGS22456 статус сейчас актуален?', $shohsanam)[0]);
+        $this->assertSame('Хорошо, подождём', AiText::check('Хорошо, Хосият опа, подождём', self::person('MAMADALIYEVA XOSIYAT KENJAYEVNA'))[0]);
+
+        $xosiyat = self::person('MAMADALIYEVA XOSIYAT KENJAYEVNA', marks: ['older' => true]);
+        $this->assertSame('Хорошо, Хосият опа, подождём', AiText::check('Хорошо, Хосият, подождём', $xosiyat)[0]);
+        /* Called lately: the whole call goes, not only "опа". */
+        $this->assertSame('Хорошо, подождём', AiText::check('Хорошо, Хосият опа, подождём', $xosiyat, ['Хосият опа, добрый день'])[0]);
+
+        /* "ака" to a man on «ты» nobody marked older. */
+        $zubayr = self::person("HUSANOV ZUBAYR BOBIR O'G'LI", null, 'uz');
+        $this->assertSame('#EGS22489 да машина топдингми?', AiText::check('#EGS22489 да машина топдингми ака?', $zubayr)[0]);
+        $this->assertSame('Нарх бер', AiText::check('Ака, нарх бер', $zubayr)[0]);
+    }
+
     public function test_ty_never_goes_to_a_person_on_vy(): void
     {
         /* Sevinch, a woman with no flags: "Сев, ... глянь" went out (2026-11-24). */
