@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Support;
 
+use GuzzleHttp\Handler\CurlHandler;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 
@@ -18,7 +20,22 @@ final class BotApi
     /** Told of every call that went through: fn (string $method, array $params, mixed $result). */
     private ?\Closure $observer = null;
 
+    /**
+     * One curl handler for every call of this process: its connection to
+     * api.telegram.org stays open and is used again (keep-alive), as the
+     * Telegram Bot SDK's one Guzzle client does, instead of a new TCP and
+     * TLS connection for each message. Prod 12-11: hundreds of new
+     * connections a minute (copies deleted) and the server started to
+     * refuse them ("cURL error 7 ... Connection refused after 0 ms").
+     */
+    private static ?CurlHandler $handler = null;
+
     public function __construct(private readonly string $token) {}
+
+    private static function http(): PendingRequest
+    {
+        return Http::setHandler(self::$handler ??= new CurlHandler());
+    }
 
     /** The same bot, with every successful call told to $observer (it must never break a call). */
     public function observed(\Closure $observer): self
@@ -44,7 +61,7 @@ final class BotApi
     public function call(string $method, array $params = [], int $timeout = 15): mixed
     {
         try {
-            $response = Http::timeout($timeout)
+            $response = self::http()->timeout($timeout)
                 ->connectTimeout(10)
                 ->asJson()
                 ->post("https://api.telegram.org/bot{$this->token}/{$method}", $params);
@@ -74,7 +91,7 @@ final class BotApi
         $stream = fopen($path, 'r');
 
         try {
-            $response = Http::timeout($timeout)
+            $response = self::http()->timeout($timeout)
                 ->connectTimeout(10)
                 ->attach($field, $stream, $name)
                 ->post("https://api.telegram.org/bot{$this->token}/{$method}", $fields);
@@ -103,7 +120,7 @@ final class BotApi
         }
 
         try {
-            $response = Http::timeout($timeout)->connectTimeout(10)->sink($target)->get("https://api.telegram.org/file/bot{$this->token}/{$path}");
+            $response = self::http()->timeout($timeout)->connectTimeout(10)->sink($target)->get("https://api.telegram.org/file/bot{$this->token}/{$path}");
         } catch (ConnectionException $e) {
             @unlink($target);
 
