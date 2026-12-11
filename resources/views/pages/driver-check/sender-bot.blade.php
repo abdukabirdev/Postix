@@ -550,9 +550,9 @@
                                                 <div class="h-1.5 flex-1 overflow-hidden rounded-full bg-gray-100 dark:bg-white/[0.07]">
                                                     <div class="h-full rounded-full" :class="post.status === 'failed' ? 'bg-error-500' : (post.status === 'paused' ? 'bg-warning-500' : 'bg-brand-500')" :style="`width: ${progress(post)}%`"></div>
                                                 </div>
-                                                <span class="text-[12px] tabular-nums text-gray-600 dark:text-gray-300" x-text="post.sent_times + ' / ' + post.times"></span>
+                                                <span class="text-[12px] tabular-nums text-gray-600 dark:text-gray-300" x-text="post.sent_times + ' / ' + (post.endless ? '∞' : post.times)"></span>
                                             </div>
-                                            <span x-show="post.times > 1" class="dc-sub2 tabular-nums" x-text="'⏱ ' + interval(post.interval_minutes)"></span>
+                                            <span x-show="post.times > 1 || post.endless" class="dc-sub2 tabular-nums" x-text="'⏱ ' + interval(post.interval_minutes)"></span>
                                         </td>
                                         <td class="tabular-nums text-gray-600 dark:text-gray-300" x-text="post.status === 'active' && post.next_at ? time(post.next_at) : '—'"></td>
                                         <td class="dc-num">

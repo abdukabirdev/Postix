@@ -334,9 +334,11 @@ final class SenderBotCargo
         $lines = [$tr('cargo_title')];
         $lines[] = $shown === 0 ? $tr('cargo_none') : $tr('cargo_open', ['count' => $open]);
         $lines[] = '';
-        $lines[] = $user->cargo_off
-            ? $tr('cargo_auto_off')
-            : $tr('cargo_auto_on', ['times' => $options['times'], 'interval' => SenderBotDialog::interval($options['interval'], $locale)]);
+        $lines[] = match (true) {
+            (bool) $user->cargo_off => $tr('cargo_auto_off'),
+            app(CrmApiClient::class)->configured() => $tr('cargo_auto_on_crm', ['interval' => SenderBotDialog::interval($options['interval'], $locale)]),
+            default => $tr('cargo_auto_on', ['times' => $options['times'], 'interval' => SenderBotDialog::interval($options['interval'], $locale)]),
+        };
 
         $rows = [];
 
@@ -370,6 +372,12 @@ final class SenderBotCargo
         $this->tellOwners($post, 'cargo_done');
     }
 
+    /** A request the CRM says is not actual any more: taken out of the groups (SenderBotCrm). */
+    public function removed(TelegramSenderBotPost $post, string $status): void
+    {
+        $this->tellOwners($post, 'cargo_crm_off', ['status' => SenderBotCards::e($status)]);
+    }
+
     /** The "4 times in 4 hours" button's words. */
     public static function quickLabel(string $locale): string
     {
@@ -381,7 +389,10 @@ final class SenderBotCargo
         ], $locale);
     }
 
-    private function tellOwners(TelegramSenderBotPost $post, string $key): void
+    /**
+     * @param array<string, string> $replace more words of $key, HTML-escaped
+     */
+    private function tellOwners(TelegramSenderBotPost $post, string $key, array $replace = []): void
     {
         if (! SenderBotRelay::options()['notify_authors'] || ! $post->isRelay()) {
             return;
@@ -397,7 +408,7 @@ final class SenderBotCargo
             try {
                 $locale = $owner->locale();
                 $card = $this->cards->post($post->fresh() ?? $post, $locale, 'c');
-                $card['text'] = __('sender_bot.' . $key, ['ref' => SenderBotCards::e((string) $post->relay_ref)], $locale) . "\n\n" . $card['text'];
+                $card['text'] = __('sender_bot.' . $key, ['ref' => SenderBotCards::e((string) $post->relay_ref), ...$replace], $locale) . "\n\n" . $card['text'];
 
                 $api->call('sendMessage', ['chat_id' => $owner->telegram_user_id, ...$card]);
             } catch (Throwable $e) {

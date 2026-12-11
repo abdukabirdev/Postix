@@ -8,6 +8,7 @@ use App\Application\Telegram\Services\JoinBotSettings;
 use App\Application\Telegram\Services\SenderBotDialog;
 use App\Application\Telegram\Services\SenderBotCards;
 use App\Application\Telegram\Services\SenderBotChat;
+use App\Application\Telegram\Services\SenderBotCrm;
 use App\Application\Telegram\Services\SenderBotHistory;
 use App\Application\Telegram\Services\SenderBotLinkClicks;
 use App\Application\Telegram\Services\SenderBotLinks;
@@ -714,6 +715,8 @@ final class SenderBotController extends Controller
                 'kind' => $p->kind,
                 'text' => $p->text,
                 'times' => $p->times,
+                /* A cargo request that goes while the CRM says it is actual: no set number of times. */
+                'endless' => SenderBotCrm::endless($p),
                 'sent_times' => $p->sent_times,
                 'interval_minutes' => $p->interval_minutes,
                 'next_at' => $p->next_at,

@@ -48,11 +48,7 @@ final class SenderBotCards
 
         $lines[] = '«' . self::e(SenderBotDialog::preview($post, $locale, 200)) . '»';
         $lines[] = '';
-        $lines[] = $tr('card_progress', [
-            'sent' => $post->sent_times,
-            'times' => $post->times,
-            'interval' => $post->times > 1 ? SenderBotDialog::interval($post->interval_minutes, $locale) : $tr('interval_none'),
-        ]);
+        $lines[] = $this->progress($post, $locale);
         $lines[] = $this->groupsLine($post->chosenGroups(), $locale);
 
         if ($post->status === TelegramSenderBotPost::STATUS_ACTIVE && $post->next_at !== null) {
@@ -85,6 +81,23 @@ final class SenderBotCards
         ];
     }
 
+    /** "Sent 2 of 5 · every 1 h", or for a cargo request under the CRM "sent 7 times · every 1 h · while actual in the CRM". */
+    private function progress(TelegramSenderBotPost $post, string $locale): string
+    {
+        if (SenderBotCrm::endless($post)) {
+            return __('sender_bot.card_progress_endless', [
+                'sent' => $post->sent_times,
+                'interval' => SenderBotDialog::interval(max(1, $post->interval_minutes), $locale),
+            ], $locale);
+        }
+
+        return __('sender_bot.card_progress', [
+            'sent' => $post->sent_times,
+            'times' => $post->times,
+            'interval' => $post->times > 1 ? SenderBotDialog::interval($post->interval_minutes, $locale) : __('sender_bot.interval_none', [], $locale),
+        ], $locale);
+    }
+
     /**
      * The card of a cargo request from the channel, for its manager
      * ("c:<act>:<id>"): Pause / Now / Stop while it goes, and "4 times in
@@ -100,11 +113,7 @@ final class SenderBotCards
         $lines = [$tr('cargo_card_title', ['ref' => self::e((string) $post->relay_ref), 'status' => $tr('cargo_status_' . $post->status)])];
         $lines[] = '«' . self::e(SenderBotDialog::preview($post, $locale, 120)) . '»';
         $lines[] = '';
-        $lines[] = $tr('card_progress', [
-            'sent' => $post->sent_times,
-            'times' => $post->times,
-            'interval' => $post->times > 1 ? SenderBotDialog::interval($post->interval_minutes, $locale) : $tr('interval_none'),
-        ]);
+        $lines[] = $this->progress($post, $locale);
 
         if ($post->status === TelegramSenderBotPost::STATUS_ACTIVE && $post->next_at !== null) {
             $lines[] = $tr('card_next', ['next' => self::when($post->next_at, $locale)]);
@@ -211,7 +220,7 @@ final class SenderBotCards
                 'status' => $tr('status_' . $post->status),
                 'time' => self::when($post->created_at, $locale),
             ]);
-            $lines[] = '«' . self::e(SenderBotDialog::preview($post, $locale, 80)) . '» · 🔁 ' . $post->sent_times . '/' . $post->times;
+            $lines[] = '«' . self::e(SenderBotDialog::preview($post, $locale, 80)) . '» · 🔁 ' . $post->sent_times . '/' . (SenderBotCrm::endless($post) ? '∞' : $post->times);
         }
 
         $rows = $posts->map(fn (TelegramSenderBotPost $post) => [[

@@ -128,6 +128,7 @@ final class SenderBotRelayTest extends TestCase
         (include database_path('migrations/2026_12_01_100000_add_control_to_telegram_sender_bot_users_table.php'))->up();
         (include database_path('migrations/2026_12_01_120000_add_relay_to_telegram_sender_bot.php'))->up();
         (include database_path('migrations/2026_12_02_120000_add_operators_to_telegram_sender_bot.php'))->up();
+        (include database_path('migrations/2026_12_10_120000_add_crm_check_to_telegram_sender_bot.php'))->up();
 
         Schema::create('telegram_listeners', function (Blueprint $table): void {
             $table->id();
@@ -265,6 +266,7 @@ final class SenderBotRelayTest extends TestCase
         $post = TelegramSenderBotPost::query()->sole();
         $this->assertNull($post->sender_bot_user_id);
         $this->assertSame('EGS22142', $post->relay_ref);
+        $this->assertTrue($post->until_crm, 'goes while the CRM says it is actual (12-10); no CRM login here, so its 5 times');
         $this->assertSame('https://t.me/ismoil_m', $post->author_url);
         $this->assertSame(self::CHANNEL, $post->source_chat_id);
         $this->assertSame([], $this->contacts->asked, 'found in our people: Telegram is not asked');
@@ -351,6 +353,7 @@ final class SenderBotRelayTest extends TestCase
 
         /* The same code twice: a test may repeat. */
         $this->assertSame(['EGS1', 'EGS1'], TelegramSenderBotPost::query()->orderBy('id')->pluck('relay_ref')->all());
+        $this->assertSame([false, false], TelegramSenderBotPost::query()->orderBy('id')->pluck('until_crm')->all(), 'a test request is not asked of the CRM');
         $this->assertSame(2, SenderBotRelay::cursor(test: true)['last_id']);
 
         /* Emptied in the panel: off, and the real channel is untouched. */

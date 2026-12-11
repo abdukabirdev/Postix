@@ -29,6 +29,10 @@ use Throwable;
  *
  * Also: the quiet hours put the rounds off, and the copies a person or the
  * admin asked to take back are deleted from the groups here.
+ *
+ * A cargo request from the channel goes while the CRM says it is actual
+ * (SenderBotCrm, the owner, 12-10): asked before each round, it goes again
+ * and again; once it is not, it stops and its copies are deleted.
  */
 final class SenderBotDelivery
 {
@@ -71,6 +75,7 @@ final class SenderBotDelivery
         private readonly SenderBotCards $cards,
         private readonly SenderBotWatermark $watermark,
         private readonly SenderBotCargo $cargo,
+        private readonly SenderBotCrm $crm,
     ) {
         $this->groupGap = (float) config('services.telegram.sender_bot_group_gap', self::GROUP_GAP);
         $this->pause = (float) config('services.telegram.sender_bot_pause', self::PAUSE);
@@ -103,6 +108,9 @@ final class SenderBotDelivery
      */
     public function dispatch(BotApi $api, callable $say): int
     {
+        /* Cargo requests the CRM no longer calls actual: their copies are deleted right below. */
+        $this->crm->sweep($say);
+
         $this->deletions($api, $say);
 
         if (($expired = $this->cargo->expire()) > 0) {
@@ -156,6 +164,13 @@ final class SenderBotDelivery
 
     private function round(BotApi $api, TelegramSenderBotPost $post, callable $say): int
     {
+        $endless = SenderBotCrm::endless($post);
+
+        /* Before a cargo request goes, the CRM is asked: only an actual one goes. */
+        if ($endless && ! $this->actualInCrm($post, $say)) {
+            return 0;
+        }
+
         if ($post->user !== null && ! $post->isRelay() && $this->posts->dayFull($post->user)) {
             $this->putOffTillTomorrow($api, $post, $say);
 
@@ -208,10 +223,11 @@ final class SenderBotDelivery
             }
         }
 
-        $say(sprintf('post #%d round %d/%d: %d of %d groups', $post->id, $round, $post->times, $copied, $groups->count()));
+        $say(sprintf('post #%d round %d/%s: %d of %d groups', $post->id, $round, $endless ? 'until the CRM says no' : $post->times, $copied, $groups->count()));
+        $this->crm->recordRound($post, $round, $groups->count(), $copied);
         SenderBotHistory::add('round', post: $post, data: array_filter([
             'round' => $round,
-            'times' => $post->times,
+            'times' => $endless ? '∞' : $post->times,
             'ok' => $copied,
             'groups' => $groups->count(),
             'errors' => $errors === [] ? null : array_slice($errors, 0, 5),
@@ -231,7 +247,7 @@ final class SenderBotDelivery
 
         $post->last_error = $errors === [] ? null : mb_substr(implode(' | ', $errors), 0, 500);
 
-        if ($round >= $post->times) {
+        if (! $endless && $round >= $post->times) {
             $this->finish($post, TelegramSenderBotPost::STATUS_DONE, $post->last_error, $round);
             SenderBotHistory::add('post_done', post: $post, data: ['times' => $post->times, 'groups' => $groups->count()]);
             $this->tellDone($api, $post, $groups->count());
@@ -243,19 +259,63 @@ final class SenderBotDelivery
             return $copied;
         }
 
+        /* A request under the CRM that was set to go once has no pause of its own: the channel's one. */
+        $interval = $endless && $post->interval_minutes < 1 ? SenderBotRelay::options()['interval'] : max(1, $post->interval_minutes);
+
         /* From the time the round was due, so the pauses do not creep; never in the past. */
-        $next = ($post->next_at ?? now())->copy()->addMinutes(max(1, $post->interval_minutes));
+        $next = ($post->next_at ?? now())->copy()->addMinutes($interval);
 
         if ($next->lte(now())) {
-            $next = now()->addMinutes(max(1, $post->interval_minutes));
+            $next = now()->addMinutes($interval);
+        }
+
+        $changes = ['next_at' => $next, 'last_error' => $post->last_error];
+
+        /* Endless: `times` kept one ahead, so whatever counts the rounds left sees one more. */
+        if ($endless && $round >= $post->times) {
+            $changes['times'] = $round + 1;
+        }
+
+        if ($endless && $post->interval_minutes < 1) {
+            $changes['interval_minutes'] = $interval;
         }
 
         TelegramSenderBotPost::query()
             ->whereKey($post->id)
             ->where('status', TelegramSenderBotPost::STATUS_ACTIVE)
-            ->update(['next_at' => $next, 'last_error' => $post->last_error]);
+            ->update($changes);
 
         return $copied;
+    }
+
+    /**
+     * A cargo request under the CRM, right before its round: actual - it
+     * goes; not - it is taken out of the groups; the CRM cannot say - the
+     * round waits a few minutes.
+     */
+    private function actualInCrm(TelegramSenderBotPost $post, callable $say): bool
+    {
+        $verdict = $this->crm->beforeRound($post);
+
+        if ($verdict === SenderBotCrm::ACTUAL) {
+            return true;
+        }
+
+        if ($verdict === SenderBotCrm::OFF) {
+            $this->crm->takeOut((string) $post->relay_ref, $say);
+
+            return false;
+        }
+
+        TelegramSenderBotPost::query()
+            ->whereKey($post->id)
+            ->where('status', TelegramSenderBotPost::STATUS_ACTIVE)
+            ->where('sent_times', $post->sent_times)
+            ->update(['next_at' => now()->addMinutes(SenderBotCrm::RETRY_MINUTES)]);
+
+        $say(sprintf('post #%d: the CRM did not say if %s is actual, tried again in %d min', $post->id, $post->relay_ref, SenderBotCrm::RETRY_MINUTES));
+
+        return false;
     }
 
     /**
@@ -517,7 +577,12 @@ final class SenderBotDelivery
             $deleted = 0;
             $failed = 0;
 
-            foreach ($post->deletableCopies()->with('group')->orderBy('id')->get() as $i => $send) {
+            /* A cargo request has many copies (every hour while it is actual): by the hundred. */
+            if ($post->isRelay()) {
+                [$deleted, $failed] = $this->deleteInBulk($api, $post);
+            }
+
+            foreach ($post->isRelay() ? [] : $post->deletableCopies()->with('group')->orderBy('id')->get() as $i => $send) {
                 if ($i > 0) {
                     usleep((int) ($this->pause * 1_000_000));
                 }
@@ -552,6 +617,76 @@ final class SenderBotDelivery
                 ]);
             }
         }
+    }
+
+    /**
+     * Every copy of a cargo request still in the groups, deleted by up to
+     * 100 a call (deleteMessages) for each group. The ones Telegram lets a
+     * bot delete (younger than 48 h): one by one when the lot is refused;
+     * the older ones are tried once, in the lot.
+     *
+     * @return array{0: int, 1: int} deleted, not
+     */
+    private function deleteInBulk(BotApi $api, TelegramSenderBotPost $post): array
+    {
+        $since = now()->subHours(TelegramSenderBotPost::DELETE_HOURS);
+        $deleted = 0;
+        $failed = 0;
+        $calls = 0;
+
+        $copies = $post->sends()
+            ->with('group')
+            ->whereNotNull('message_id')
+            ->whereNull('deleted_at')
+            ->orderBy('id')
+            ->get();
+
+        foreach ($copies->groupBy('sender_bot_group_id') as $sends) {
+            $chatId = (int) ($sends->first()->group?->chat_id ?? 0);
+            [$fresh, $old] = $sends->partition(fn (TelegramSenderBotSend $send) => $send->created_at === null || $send->created_at->gte($since));
+
+            foreach ([[$fresh, true], [$old, false]] as [$part, $oneByOne]) {
+                foreach ($part->chunk(100) as $chunk) {
+                    if ($calls++ > 0) {
+                        usleep((int) ($this->pause * 1_000_000));
+                    }
+
+                    try {
+                        $api->call('deleteMessages', ['chat_id' => $chatId, 'message_ids' => $chunk->pluck('message_id')->values()->all()]);
+                        TelegramSenderBotSend::query()->whereKey($chunk->pluck('id')->all())->update(['deleted_at' => now()]);
+                        $deleted += $chunk->count();
+
+                        continue;
+                    } catch (BotApiError $e) {
+                        if (! $oneByOne || preg_match(self::GROUP_REFUSES, $e->getMessage()) === 1) {
+                            $failed += $chunk->count();
+
+                            continue;
+                        }
+                    }
+
+                    foreach ($chunk as $send) {
+                        usleep((int) ($this->pause * 1_000_000));
+
+                        try {
+                            $api->call('deleteMessage', ['chat_id' => $chatId, 'message_id' => $send->message_id]);
+                            $gone = true;
+                        } catch (BotApiError $e) {
+                            $gone = str_contains(mb_strtolower($e->getMessage()), 'not found');
+                        }
+
+                        if ($gone) {
+                            $send->forceFill(['deleted_at' => now()])->save();
+                            $deleted++;
+                        } else {
+                            $failed++;
+                        }
+                    }
+                }
+            }
+        }
+
+        return [$deleted, $failed];
     }
 
     private function finish(TelegramSenderBotPost $post, string $status, ?string $error, int $sent): void

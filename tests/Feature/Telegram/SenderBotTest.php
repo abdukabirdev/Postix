@@ -54,6 +54,7 @@ final class SenderBotTest extends TestCase
         (include database_path('migrations/2026_12_01_100000_add_control_to_telegram_sender_bot_users_table.php'))->up();
         (include database_path('migrations/2026_12_01_120000_add_relay_to_telegram_sender_bot.php'))->up();
         (include database_path('migrations/2026_12_02_120000_add_operators_to_telegram_sender_bot.php'))->up();
+        (include database_path('migrations/2026_12_10_120000_add_crm_check_to_telegram_sender_bot.php'))->up();
         (include database_path('migrations/2026_12_02_180000_create_telegram_sender_bot_messages_table.php'))->up();
         (include database_path('migrations/2026_12_04_120000_add_whole_dialog_to_telegram_sender_bot_messages.php'))->up();
         (include database_path('migrations/2026_12_04_180000_add_chat_extras_to_telegram_sender_bot_messages.php'))->up();

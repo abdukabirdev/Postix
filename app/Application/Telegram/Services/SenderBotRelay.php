@@ -45,7 +45,10 @@ use Throwable;
  * found older than MAX_AGE (Driver Check was down) is passed by.
  *
  * Each request goes `times` rounds `interval` minutes apart (the owner,
- * 12-02: 5 times, every hour). Its manager, when they are in the bot,
+ * 12-02: 5 times, every hour). With the CRM's login in .env it goes every
+ * `interval` minutes for as long as the CRM calls it actual, and is taken
+ * out of the groups once it is not (SenderBotCrm, the owner, 12-10); a
+ * request of the test channel still goes `times` rounds. Its manager, when they are in the bot,
  * gets its card there and may stop it (SenderBotCargo); one who turned
  * their cargo off finds it waiting paused.
  */
@@ -437,6 +440,13 @@ final class SenderBotRelay
             return;
         }
 
+        /* Still going (under the CRM a request may go for days): not a second time. */
+        if (! $test && TelegramSenderBotPost::query()->where('relay_ref', $ref)->whereIn('status', TelegramSenderBotPost::OPEN)->exists()) {
+            return;
+        }
+
+        $untilCrm = ! $test && SenderBotCrm::knowsNumber($request['ref'] ?? null);
+
         $author = $this->author($telegram, $request['phone'], $request['name']);
         $url = $author->url();
         $payload = self::withLink($text, $request['name'], $url !== null ? (string) $author->username : null);
@@ -454,12 +464,13 @@ final class SenderBotRelay
             'group_ids' => null,
             'payload' => $payload,
             'times' => $options['times'],
-            'interval_minutes' => $options['times'] > 1 ? $options['interval'] : 0,
+            'interval_minutes' => $untilCrm || $options['times'] > 1 ? $options['interval'] : 0,
             'sent_times' => 0,
             'next_at' => now(),
             'status' => $held ? TelegramSenderBotPost::STATUS_PAUSED : TelegramSenderBotPost::STATUS_ACTIVE,
             'paused_at' => $held ? now() : null,
             'relay_ref' => $ref,
+            'until_crm' => $untilCrm,
             'author_name' => $request['name'],
             'author_phone' => $request['phone'],
             'author_url' => $url,

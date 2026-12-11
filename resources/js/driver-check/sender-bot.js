@@ -32,7 +32,7 @@ const EVENT_TONES = {
     approved: 'ok', approved_auto: 'ok', cargo_on: 'ok', unblocked: 'ok', post_done: 'ok', lead_link: 'ok', lead_contact: 'ok', group_joined: 'ok', group_on: 'ok',
     rejected: 'bad', blocked: 'bad', post_failed: 'bad', lead_not_found: 'bad', group_left: 'bad',
     requested: 'warn', post_paused: 'warn', post_day_full: 'warn', lead_asked: 'warn', cargo_off: 'warn', cargo_stopped_all: 'warn',
-    post_created: 'run', post_now: 'run', round: 'run', relay_post: 'run', cargo_quick: 'run',
+    post_created: 'run', post_now: 'run', round: 'run', relay_post: 'run', cargo_quick: 'run', cargo_crm_off: 'warn',
     admin_message: 'run', chat_in: 'warn', broadcast: 'run', user_stopped_all: 'warn', user_updated: undefined,
 };
 
