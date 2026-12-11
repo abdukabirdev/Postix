@@ -15,15 +15,15 @@ use RuntimeException;
  * The CRM's own API (config/services.php "crm"): POST /v1/login with the
  * email and password from .env, then bearer requests.
  *
- * The token is cached for a month. A CRM that drops it earlier answers
- * 401: the cached token is forgotten, a new one is logged in once and the
- * request is repeated.
+ * The token is logged in anew every day (the owner, 12-10: "daily
+ * login"). A CRM that drops it earlier answers 401: the cached token is
+ * forgotten, a new one is logged in once and the request is repeated.
  */
 final class CrmApiClient
 {
     private const TOKEN_KEY = 'crm_api_token';
 
-    private const TOKEN_TTL_DAYS = 30;
+    private const TOKEN_TTL_DAYS = 1;
 
     /*
      * Asked from inside the listener: a slow CRM must not hold it up.
@@ -45,6 +45,32 @@ final class CrmApiClient
         return (array) $response->json();
     }
 
+    /**
+     * The request with this number (custom_id, e.g. EGS22552):
+     * GET /v1/queries?sort=-id&filter[custom_id]=… The filter may match
+     * a part of the number, so only the very same number is taken.
+     *
+     * @return array<string, mixed>|null null when the CRM has no such request
+     */
+    public function findQuery(string $customId): ?array
+    {
+        $body = (array) $this->get('v1/queries', [
+            'sort' => '-id',
+            'filter[custom_id]' => $customId,
+        ], log: false)->json();
+
+        $rows = $body['data']['data'] ?? $body['data'] ?? [];
+        $wanted = mb_strtoupper(trim($customId));
+
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            if (is_array($row) && mb_strtoupper(trim((string) ($row['custom_id'] ?? ''))) === $wanted) {
+                return $row;
+            }
+        }
+
+        return null;
+    }
+
     public function configured(): bool
     {
         return $this->baseUrl() !== ''
@@ -54,30 +80,36 @@ final class CrmApiClient
 
     /**
      * @param array<string, mixed> $query
+     * @param bool $log every request and answer in the log (the sender bot
+     *        asks often: only a failure is written for it)
      */
-    private function get(string $path, array $query): Response
+    private function get(string $path, array $query, bool $log = true): Response
     {
-        Log::info('Sales turn: CRM request', [
-            'url' => $this->baseUrl() . '/' . $path,
-            'query' => $query,
-            'token_cached' => Cache::has(self::TOKEN_KEY),
-        ]);
+        if ($log) {
+            Log::info('Sales turn: CRM request', [
+                'url' => $this->baseUrl() . '/' . $path,
+                'query' => $query,
+                'token_cached' => Cache::has(self::TOKEN_KEY),
+            ]);
+        }
 
         $response = $this->request()->get($path, $query);
 
         if ($response->status() === 401) {
-            Log::info('Sales turn: CRM answered 401, logging in again');
+            Log::info('CRM API answered 401, logging in again', ['path' => $path]);
 
             Cache::forget(self::TOKEN_KEY);
 
             $response = $this->request()->get($path, $query);
         }
 
-        Log::info('Sales turn: CRM response', [
-            'url' => (string) $response->effectiveUri(),
-            'status' => $response->status(),
-            'body_start' => mb_substr($response->body(), 0, 500),
-        ]);
+        if ($log || $response->failed()) {
+            Log::info('Sales turn: CRM response', [
+                'url' => (string) $response->effectiveUri(),
+                'status' => $response->status(),
+                'body_start' => mb_substr($response->body(), 0, 500),
+            ]);
+        }
 
         if ($response->failed()) {
             throw new RuntimeException("CRM API {$path} failed with status {$response->status()}");
