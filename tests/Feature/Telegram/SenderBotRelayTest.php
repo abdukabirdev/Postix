@@ -129,6 +129,7 @@ final class SenderBotRelayTest extends TestCase
         (include database_path('migrations/2026_12_01_120000_add_relay_to_telegram_sender_bot.php'))->up();
         (include database_path('migrations/2026_12_02_120000_add_operators_to_telegram_sender_bot.php'))->up();
         (include database_path('migrations/2026_12_10_120000_add_crm_check_to_telegram_sender_bot.php'))->up();
+        (include database_path('migrations/2026_12_11_100000_add_network_retries_to_telegram_sender_bot.php'))->up();
 
         Schema::create('telegram_listeners', function (Blueprint $table): void {
             $table->id();

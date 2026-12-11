@@ -222,6 +222,7 @@ final class SenderBotCrm
                     'delete_asked_at' => now(),
                     'delete_asked_by' => TelegramSenderBotEvent::ACTOR_SYSTEM,
                     'copies_deleted_at' => null,
+                    'delete_tries' => 0,
                 ]);
             }
 
@@ -282,6 +283,31 @@ final class SenderBotCrm
             ]);
         } catch (Throwable $e) {
             Log::warning('Sender bot: a cargo round was not kept', ['post' => $post->id, 'ref' => $post->relay_ref, 'error' => $e->getMessage()]);
+        }
+    }
+
+    /** A copy put off for the network got there later: counted with its round. */
+    public function copyRetried(TelegramSenderBotPost $post, int $round): void
+    {
+        if (! $post->isRelay()) {
+            return;
+        }
+
+        try {
+            $cargo = TelegramSenderBotCargo::query()->where('custom_id', (string) $post->relay_ref)->first();
+
+            if ($cargo === null) {
+                return;
+            }
+
+            $cargo->increment('copies');
+            TelegramSenderBotCargoRound::query()
+                ->where('cargo_id', $cargo->id)
+                ->where('sender_bot_post_id', $post->id)
+                ->where('round', $round)
+                ->increment('copies');
+        } catch (Throwable $e) {
+            Log::warning('Sender bot: a late copy of a cargo request was not counted', ['post' => $post->id, 'error' => $e->getMessage()]);
         }
     }
 

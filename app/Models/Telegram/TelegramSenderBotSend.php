@@ -22,6 +22,8 @@ class TelegramSenderBotSend extends Model
         'message_id',
         'error',
         'deleted_at',
+        'retry_at',
+        'tries',
     ];
 
     protected function casts(): array
@@ -30,6 +32,8 @@ class TelegramSenderBotSend extends Model
             'round' => 'integer',
             'message_id' => 'integer',
             'deleted_at' => 'datetime',
+            'retry_at' => 'datetime',
+            'tries' => 'integer',
         ];
     }
 

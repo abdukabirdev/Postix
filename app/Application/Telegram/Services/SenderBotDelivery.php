@@ -52,6 +52,16 @@ final class SenderBotDelivery
     /** Tries of one copy while Telegram says "wait" (429). */
     private const TRIES = 3;
 
+    /**
+     * No connection to Telegram at all: a copy, or the deletion of a
+     * request's copies, is put off a minute, this many times at most (the
+     * owner, 12-11).
+     */
+    private const NETWORK_TRIES = 3;
+
+    /** Deleting copies in one look takes no more than this (one post at least), seconds: the due rounds wait meanwhile. */
+    private const DELETE_BUDGET = 20;
+
     /** What Telegram says when the person's message itself cannot be copied. */
     private const NOT_COPYABLE = '/can.?t be copied|to copy not found|message not found|MESSAGE_ID_INVALID|protected/i';
 
@@ -86,19 +96,20 @@ final class SenderBotDelivery
      */
     public function dueIn(int $cap): int
     {
-        if (TelegramSenderBotPost::query()->whereNotNull('delete_asked_at')->whereNull('copies_deleted_at')->exists()) {
-            return 1;
-        }
+        $times = array_filter([
+            /* Copies to delete (a deletion put off for the network waits its minute). */
+            TelegramSenderBotPost::query()->whereNotNull('delete_asked_at')->whereNull('copies_deleted_at')->min('delete_asked_at'),
+            TelegramSenderBotSend::query()->whereNotNull('retry_at')->min('retry_at'),
+            TelegramSenderBotPost::query()->where('status', TelegramSenderBotPost::STATUS_ACTIVE)->min('next_at'),
+        ]);
 
-        $next = TelegramSenderBotPost::query()
-            ->where('status', TelegramSenderBotPost::STATUS_ACTIVE)
-            ->min('next_at');
-
-        if ($next === null) {
+        if ($times === []) {
             return $cap;
         }
 
-        return max(1, min($cap, (int) ceil(now()->diffInSeconds(Carbon::parse($next), false))));
+        $next = min(array_map(static fn ($at) => Carbon::parse($at)->getTimestamp(), $times));
+
+        return max(1, min($cap, $next - now()->getTimestamp()));
     }
 
     /**
@@ -117,11 +128,12 @@ final class SenderBotDelivery
             $say("{$expired} cargo request(s) paused for a day stopped");
         }
 
-        if ($this->holdForQuiet($say)) {
-            return 0;
-        }
+        /* Copies put off a minute because Telegram could not be reached. */
+        $copied = $this->retries($api, $say);
 
-        $copied = 0;
+        if ($this->holdForQuiet($say)) {
+            return $copied;
+        }
 
         $due = TelegramSenderBotPost::query()
             ->with('user')
@@ -233,8 +245,10 @@ final class SenderBotDelivery
             'errors' => $errors === [] ? null : array_slice($errors, 0, 5),
         ], static fn ($v) => $v !== null));
 
-        /* The very first round got nowhere: the message itself is the trouble (deleted, too big...). */
-        if ($copied === 0 && $round === 1) {
+        /* The very first round got nowhere: the message itself is the trouble (deleted, too big...). Not when the copies only wait for the network. */
+        $waiting = TelegramSenderBotSend::query()->where('sender_bot_post_id', $post->id)->where('round', $round)->whereNotNull('retry_at')->count();
+
+        if ($copied === 0 && $round === 1 && $waiting === 0) {
             $this->finish($post, TelegramSenderBotPost::STATUS_FAILED, $errors[0] ?? null, 0);
             SenderBotHistory::add('post_failed', post: $post, data: ['error' => $errors[0] ?? null]);
 
@@ -389,9 +403,11 @@ final class SenderBotDelivery
     }
 
     /**
+     * @param TelegramSenderBotSend|null $again the copy put off for the network, tried now
+     *
      * @return string|null why the copy did not get there
      */
-    private function copy(BotApi $api, TelegramSenderBotPost $post, TelegramSenderBotGroup $group, int $round): ?string
+    private function copy(BotApi $api, TelegramSenderBotPost $post, TelegramSenderBotGroup $group, int $round, ?TelegramSenderBotSend $again = null): ?string
     {
         $this->waitForGroup($group->chat_id);
 
@@ -412,13 +428,27 @@ final class SenderBotDelivery
 
         $reason = $error?->reason();
 
-        TelegramSenderBotSend::query()->create([
-            'sender_bot_post_id' => $post->id,
-            'sender_bot_group_id' => $group->id,
-            'round' => $round,
+        /* No connection to Telegram at all: this copy is tried again in a minute, up to 3 times (the owner, 12-11). */
+        $tries = $again?->tries ?? 0;
+        $later = $error !== null && self::notConnected($error) && $tries < self::NETWORK_TRIES;
+
+        $values = [
             'message_id' => $messageId ?: null,
             'error' => $reason !== null ? mb_substr($reason, 0, 500) : null,
-        ]);
+            'retry_at' => $later ? now()->addMinute() : null,
+            'tries' => $later ? $tries + 1 : $tries,
+        ];
+
+        if ($again !== null) {
+            $again->forceFill($values)->save();
+        } else {
+            TelegramSenderBotSend::query()->create([
+                'sender_bot_post_id' => $post->id,
+                'sender_bot_group_id' => $group->id,
+                'round' => $round,
+                ...$values,
+            ]);
+        }
 
         $group->forceFill($reason === null
             ? ['last_sent_at' => now(), 'last_error' => null]
@@ -523,6 +553,16 @@ final class SenderBotDelivery
     }
 
     /**
+     * No connection to Telegram at all (cURL 6/7; prod 12-11: "Connection
+     * refused" for whole minutes): nothing went, so trying again cannot
+     * post twice - unlike a timeout, after which the message may be there.
+     */
+    private static function notConnected(BotApiError $e): bool
+    {
+        return $e->transient && $e->getCode() === 0 && preg_match('/cURL error (6|7):/', $e->getMessage()) === 1;
+    }
+
+    /**
      * The message sent anew from what was kept of it: the text with its
      * formatting, or the file with its caption.
      */
@@ -568,18 +608,41 @@ final class SenderBotDelivery
         $asked = TelegramSenderBotPost::query()
             ->with('user')
             ->whereNotNull('delete_asked_at')
+            ->where('delete_asked_at', '<=', now())
             ->whereNull('copies_deleted_at')
             ->orderBy('delete_asked_at')
             ->limit(5)
             ->get();
 
-        foreach ($asked as $post) {
+        $started = microtime(true);
+
+        foreach ($asked as $i => $post) {
+            /* Many cargo requests taken out at once: the due rounds go in between (prod 12-11: they were 5 min late). */
+            if ($i > 0 && microtime(true) - $started > self::DELETE_BUDGET) {
+                break;
+            }
+
             $deleted = 0;
             $failed = 0;
 
             /* A cargo request has many copies (every hour while it is actual): by the hundred. */
             if ($post->isRelay()) {
-                [$deleted, $failed] = $this->deleteInBulk($api, $post);
+                $network = $this->deleteInBulk($api, $post);
+
+                /* Telegram could not be reached: the rest are tried again in a minute, up to 3 times (the owner, 12-11). */
+                if ($network > 0 && $post->delete_tries < self::NETWORK_TRIES) {
+                    TelegramSenderBotPost::query()->whereKey($post->id)->update([
+                        'delete_asked_at' => now()->addMinute(),
+                        'delete_tries' => $post->delete_tries + 1,
+                    ]);
+                    $say("post #{$post->id}: {$network} copies not deleted, no connection to Telegram - again in a minute");
+
+                    continue;
+                }
+
+                /* What all the tries came to. */
+                $deleted = $post->sends()->whereNotNull('deleted_at')->count();
+                $failed = $post->sends()->whereNotNull('message_id')->whereNull('deleted_at')->count();
             }
 
             foreach ($post->isRelay() ? [] : $post->deletableCopies()->with('group')->orderBy('id')->get() as $i => $send) {
@@ -625,13 +688,12 @@ final class SenderBotDelivery
      * bot delete (younger than 48 h): one by one when the lot is refused;
      * the older ones are tried once, in the lot.
      *
-     * @return array{0: int, 1: int} deleted, not
+     * @return int copies left because Telegram could not be reached
      */
-    private function deleteInBulk(BotApi $api, TelegramSenderBotPost $post): array
+    private function deleteInBulk(BotApi $api, TelegramSenderBotPost $post): int
     {
         $since = now()->subHours(TelegramSenderBotPost::DELETE_HOURS);
-        $deleted = 0;
-        $failed = 0;
+        $network = 0;
         $calls = 0;
 
         $copies = $post->sends()
@@ -651,18 +713,32 @@ final class SenderBotDelivery
                         usleep((int) ($this->pause * 1_000_000));
                     }
 
-                    try {
-                        $api->call('deleteMessages', ['chat_id' => $chatId, 'message_ids' => $chunk->pluck('message_id')->values()->all()]);
+                    $error = $this->deleteLot($api, $chatId, $chunk->pluck('message_id')->values()->all());
+
+                    if ($error === null) {
                         TelegramSenderBotSend::query()->whereKey($chunk->pluck('id')->all())->update(['deleted_at' => now()]);
-                        $deleted += $chunk->count();
 
                         continue;
-                    } catch (BotApiError $e) {
-                        if (! $oneByOne || preg_match(self::GROUP_REFUSES, $e->getMessage()) === 1) {
-                            $failed += $chunk->count();
+                    }
 
-                            continue;
-                        }
+                    if (self::notConnected($error)) {
+                        $network += $chunk->count();
+
+                        continue;
+                    }
+
+                    /* The group or the network, not the messages: one by one would fail the same way. */
+                    if (! $oneByOne || $error->transient || preg_match(self::GROUP_REFUSES, $error->getMessage()) === 1) {
+                        Log::info('Sender bot: copies of a cargo request were not deleted', [
+                            'post' => $post->id,
+                            'ref' => $post->relay_ref,
+                            'group' => $sends->first()->group?->label(),
+                            'copies' => $chunk->count(),
+                            'older_than_48h' => ! $oneByOne,
+                            'error' => $error->getMessage(),
+                        ]);
+
+                        continue;
                     }
 
                     foreach ($chunk as $send) {
@@ -677,16 +753,86 @@ final class SenderBotDelivery
 
                         if ($gone) {
                             $send->forceFill(['deleted_at' => now()])->save();
-                            $deleted++;
-                        } else {
-                            $failed++;
                         }
                     }
                 }
             }
         }
 
-        return [$deleted, $failed];
+        return $network;
+    }
+
+    /**
+     * One deleteMessages, tried again while Telegram asks to wait (429).
+     *
+     * @param list<int> $messageIds
+     *
+     * @return BotApiError|null why the lot was not deleted
+     */
+    private function deleteLot(BotApi $api, int $chatId, array $messageIds): ?BotApiError
+    {
+        for ($try = 1; ; $try++) {
+            try {
+                $api->call('deleteMessages', ['chat_id' => $chatId, 'message_ids' => $messageIds]);
+
+                return null;
+            } catch (BotApiError $e) {
+                if ($try < self::TRIES && $e->getCode() === 429 && $e->retryAfter <= self::MAX_RETRY_AFTER) {
+                    sleep(max(1, $e->retryAfter));
+
+                    continue;
+                }
+
+                return $e;
+            }
+        }
+    }
+
+    /**
+     * The copies put off a minute because Telegram could not be reached:
+     * each tried again into its group (not when its post was stopped,
+     * paused or is being taken back, or the group is off meanwhile).
+     *
+     * @return int copies that got there
+     */
+    private function retries(BotApi $api, callable $say): int
+    {
+        $due = TelegramSenderBotSend::query()
+            ->with(['post', 'group'])
+            ->whereNotNull('retry_at')
+            ->where('retry_at', '<=', now())
+            ->orderBy('retry_at')
+            ->limit(50)
+            ->get();
+
+        $copied = 0;
+
+        foreach ($due as $i => $send) {
+            $post = $send->post;
+            $group = $send->group;
+
+            if ($post === null || $group === null || ! $group->is_active || $post->delete_asked_at !== null
+                || ! in_array($post->status, [TelegramSenderBotPost::STATUS_ACTIVE, TelegramSenderBotPost::STATUS_DONE], true)) {
+                $send->forceFill(['retry_at' => null])->save();
+
+                continue;
+            }
+
+            if ($i > 0) {
+                usleep((int) ($this->pause * 1_000_000));
+            }
+
+            $error = $this->copy($api, $post, $group, $send->round, $send);
+
+            if ($error === null) {
+                $copied++;
+                $this->crm->copyRetried($post, $send->round);
+            }
+
+            $say(sprintf('post #%d round %d into "%s", try %d after no connection: %s', $post->id, $send->round, $group->label(), $send->tries + 1, $error ?? 'went'));
+        }
+
+        return $copied;
     }
 
     private function finish(TelegramSenderBotPost $post, string $status, ?string $error, int $sent): void

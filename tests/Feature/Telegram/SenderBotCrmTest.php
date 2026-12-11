@@ -40,6 +40,9 @@ final class SenderBotCrmTest extends TestCase
 
     private bool $crmDown = false;
 
+    /** Telegram calls the server cannot connect for (cURL error 7), the next ones go. */
+    private int $telegramRefuses = 0;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -51,6 +54,7 @@ final class SenderBotCrmTest extends TestCase
         (include database_path('migrations/2026_12_01_120000_add_relay_to_telegram_sender_bot.php'))->up();
         (include database_path('migrations/2026_12_02_120000_add_operators_to_telegram_sender_bot.php'))->up();
         (include database_path('migrations/2026_12_10_120000_add_crm_check_to_telegram_sender_bot.php'))->up();
+        (include database_path('migrations/2026_12_11_100000_add_network_retries_to_telegram_sender_bot.php'))->up();
 
         config([
             'services.telegram.sender_bot_group_gap' => 0,
@@ -87,6 +91,12 @@ final class SenderBotCrmTest extends TestCase
                 $rows[] = ['id' => 502, 'custom_id' => $id . '9', 'query_status_id' => 11, 'cancelled_at' => null];
 
                 return Http::response(['success' => true, 'data' => ['current_page' => 1, 'data' => $rows, 'total' => count($rows)]]);
+            }
+
+            if ($this->telegramRefuses > 0) {
+                $this->telegramRefuses--;
+
+                return Http::failedConnection('cURL error 7: Failed to connect to api.telegram.org port 443 after 0 ms: Connection refused');
             }
 
             $this->sent[] = ['method' => basename(parse_url($url, PHP_URL_PATH)), 'params' => $request->data()];
@@ -175,6 +185,76 @@ final class SenderBotCrmTest extends TestCase
         $this->assertSame(TelegramSenderBotPost::STATUS_STOPPED, $post->refresh()->status);
         $this->assertSame([], $this->groupsSent());
         $this->assertCount(1, $this->asked, 'asked once more, not on every look');
+    }
+
+    public function test_copies_not_deleted_for_a_moment_of_no_network_are_tried_again(): void
+    {
+        $this->crm['EGS22552'] = [11];
+        $post = $this->cargo('EGS22552');
+        $this->dispatch();
+
+        $this->crm['EGS22552'] = [16];
+        $this->sent = [];
+        $this->telegramRefuses = 1;
+        $this->travel(6)->minutes();
+        $this->dispatch();
+
+        /* One group's lot refused: put off a minute, the other one gone. */
+        $post->refresh();
+        $this->assertNull($post->copies_deleted_at);
+        $this->assertSame(1, $post->delete_tries);
+        $this->assertSame(1, TelegramSenderBotSend::query()->whereNull('deleted_at')->count());
+        $this->assertFalse(TelegramSenderBotEvent::query()->where('type', 'copies_deleted')->exists());
+
+        $this->travel(61)->seconds();
+        $this->dispatch();
+
+        $this->assertNotNull($post->refresh()->copies_deleted_at);
+        $this->assertSame(0, TelegramSenderBotSend::query()->whereNull('deleted_at')->count(), 'the lot refused once went a minute later');
+        $this->assertSame(['deleted' => 2, 'failed' => 0], TelegramSenderBotEvent::query()->where('type', 'copies_deleted')->sole()->data);
+        $this->assertFalse(collect($this->sent)->contains('method', 'deleteMessage'), 'never one by one for the network');
+    }
+
+    public function test_a_copy_the_server_could_not_connect_for_goes_a_minute_later(): void
+    {
+        $this->crm['EGS22552'] = [11];
+        $post = $this->cargo('EGS22552');
+        $this->telegramRefuses = 1;
+
+        $this->dispatch();
+
+        $this->assertSame([-1002], $this->groupsSent(), 'the round does not wait for the group without connection');
+        $waiting = TelegramSenderBotSend::query()->whereNotNull('retry_at')->sole();
+        $this->assertSame(1, $waiting->tries);
+        $this->assertEqualsWithDelta(now()->addMinute()->getTimestamp(), $waiting->retry_at->getTimestamp(), 2);
+
+        $this->travel(61)->seconds();
+        $this->dispatch();
+
+        $this->assertSame([-1002, -1001], $this->groupsSent());
+        $this->assertSame(0, TelegramSenderBotSend::query()->where(fn ($q) => $q->whereNotNull('error')->orWhereNotNull('retry_at'))->count());
+        $this->assertSame(1, $post->refresh()->sent_times, 'still one round');
+        $this->assertSame([2, 2], [TelegramSenderBotCargo::query()->sole()->copies, TelegramSenderBotCargoRound::query()->sole()->copies]);
+    }
+
+    public function test_a_copy_is_put_off_three_times_at_most(): void
+    {
+        $this->crm['EGS22552'] = [11];
+        $post = $this->cargo('EGS22552');
+        $this->telegramRefuses = 100;
+
+        $this->dispatch();
+        $this->assertSame(TelegramSenderBotPost::STATUS_ACTIVE, $post->refresh()->status, 'not failed while its copies wait for the network');
+
+        foreach ([1, 2, 3] as $minute) {
+            $this->travel(61)->seconds();
+            $this->dispatch();
+        }
+
+        $this->assertSame([3, 3], TelegramSenderBotSend::query()->pluck('tries')->all());
+        $this->assertSame(0, TelegramSenderBotSend::query()->whereNotNull('retry_at')->count(), 'given up after 3 times');
+        $this->assertSame(2, TelegramSenderBotSend::query()->whereNotNull('error')->count());
+        $this->assertSame([], $this->groupsSent());
     }
 
     public function test_a_cancelled_request_or_one_not_actual_never_goes(): void
