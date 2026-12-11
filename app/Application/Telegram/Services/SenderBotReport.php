@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Application\Telegram\Services;
 
 use App\Console\Commands\Telegram\TelegramSenderBotCommand;
+use App\Models\Telegram\TelegramSenderBotCargo;
 use App\Models\Telegram\TelegramSenderBotEvent;
 use App\Models\Telegram\TelegramSenderBotGroup;
 use App\Models\Telegram\TelegramSenderBotLead;
@@ -17,6 +18,7 @@ use App\Telegram\TelegramProcessLock;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Throwable;
 
 /**
@@ -128,6 +130,29 @@ final class SenderBotReport
             'relay' => [
                 'options' => SenderBotRelay::options(),
                 'cursor' => SenderBotRelay::cursor(),
+                /* The requests by their CRM status (SenderBotCrm): the last 50 asked. */
+                'crm' => [
+                    'on' => app(CrmApiClient::class)->configured(),
+                    'cargos' => Schema::hasTable('telegram_sender_bot_cargos')
+                        ? TelegramSenderBotCargo::query()
+                            ->latest('updated_at')
+                            ->limit(50)
+                            ->get()
+                            ->map(fn (TelegramSenderBotCargo $c) => [
+                                'custom_id' => $c->custom_id,
+                                'post' => $c->sender_bot_post_id,
+                                'crm_status' => $c->crm_status,
+                                'status' => $c->status()?->label(),
+                                'checked_at' => $c->crm_checked_at?->toIso8601String(),
+                                'error' => $c->crm_error,
+                                'rounds' => $c->rounds,
+                                'copies' => $c->copies,
+                                'first_sent_at' => $c->first_sent_at?->toIso8601String(),
+                                'last_sent_at' => $c->last_sent_at?->toIso8601String(),
+                                'removed_at' => $c->removed_at?->toIso8601String(),
+                            ])
+                        : null,
+                ],
                 'posts_today' => TelegramSenderBotPost::query()->whereNotNull('relay_ref')->where('created_at', '>=', SenderBotStats::today())->count(),
                 'without_link_today' => TelegramSenderBotPost::query()->whereNotNull('relay_ref')->whereNull('author_url')->where('created_at', '>=', SenderBotStats::today())->count(),
                 /* Phones masked: the report never carries a whole number. */
