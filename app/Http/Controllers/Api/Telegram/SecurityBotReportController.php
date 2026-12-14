@@ -17,6 +17,8 @@ use Illuminate\Http\Request;
  * wrong token gets a 404.
  *
  * ?lines=0..200 (40): how many log lines about the bot.
+ * ?ping=1: a test update sent to the izicrm address, which izicrm hands
+ * back here: whether the chain Telegram -> izicrm -> postix works.
  */
 final class SecurityBotReportController extends Controller
 {
@@ -28,6 +30,6 @@ final class SecurityBotReportController extends Controller
 
         $lines = max(0, min(200, (int) $request->query('lines', 40)));
 
-        return response()->json($report->build($lines), 200, [], JSON_UNESCAPED_UNICODE);
+        return response()->json($report->build($lines, $request->boolean('ping')), 200, [], JSON_UNESCAPED_UNICODE);
     }
 }

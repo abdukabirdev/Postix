@@ -7,6 +7,7 @@ namespace App\Application\Telegram\SecurityBot;
 use App\Application\Telegram\Services\JoinBotSettings;
 use App\Application\Telegram\Services\SenderBotReport;
 use App\Application\Telegram\Support\BotApiError;
+use App\Models\Telegram\TelegramSecurityBotBurst;
 use App\Models\Telegram\TelegramSecurityBotConnection;
 use App\Models\Telegram\TelegramSecurityBotUpdate;
 use Illuminate\Support\Facades\DB;
@@ -25,9 +26,10 @@ final class SecurityBotReport
     public function __construct(
         private readonly SecurityBotSettings $settings,
         private readonly SecurityBotService $bot,
+        private readonly SecurityBotPrefs $prefs,
     ) {}
 
-    public function build(int $lines): array
+    public function build(int $lines, bool $ping = false): array
     {
         $current = $this->settings->current();
 
@@ -55,9 +57,14 @@ final class SecurityBotReport
             'state' => $this->settings->state(),
             'webhook' => $webhook === null ? null : [...$webhook, 'expected' => SecurityBotService::webhookUrl()],
             'webhook_error' => $webhookError,
+            /* ?ping=1: a test update through izicrm and back (SecurityBotService::ping). */
+            'ping' => $ping ? $this->bot->ping() : null,
+            'last_ping' => $this->settings->lastPing(),
             'updates' => $this->updates(),
             'profiles' => $this->profiles(),
             'deletions' => $this->deletions(),
+            'bursts' => $this->bursts(),
+            'media' => SecurityBotMedia::stats(),
             'recent' => $this->recent(),
             'log' => [
                 'laravel' => SenderBotReport::grep(storage_path('logs/laravel.log'), '/security[ _-]?bot/i', $lines),
@@ -81,6 +88,19 @@ final class SecurityBotReport
                 ->groupBy('state')
                 ->pluck('cnt', 'state')
                 ->map(fn ($n) => (int) $n),
+            /* Who deleted, as far as it can be told: owner = the owner's own messages. */
+            'deleted_by' => TelegramSecurityBotUpdate::query()
+                ->where('type', TelegramSecurityBotUpdate::BUSINESS_DELETED)
+                ->select(DB::raw("COALESCE(deleted_by, 'unknown') as who"), DB::raw('COUNT(*) as cnt'))
+                ->groupBy('who')
+                ->pluck('cnt', 'who')
+                ->map(fn ($n) => (int) $n),
+            'warned' => TelegramSecurityBotUpdate::query()
+                ->whereNotNull('warned')
+                ->select('warned', DB::raw('COUNT(*) as cnt'))
+                ->groupBy('warned')
+                ->pluck('cnt', 'warned')
+                ->map(fn ($n) => (int) $n),
         ];
     }
 
@@ -90,9 +110,17 @@ final class SecurityBotReport
             ->orderByDesc('id')
             ->limit(100)
             ->get()
-            ->map(static fn (TelegramSecurityBotConnection $row): array => [
+            ->map(fn (TelegramSecurityBotConnection $row): array => [
                 'id' => $row->id,
                 'user_id' => $row->user_id,
+                'access' => $row->access,
+                'access_at' => $row->access_at?->toIso8601String(),
+                'request_notified_at' => $row->request_notified_at?->toIso8601String(),
+                'request_error' => $row->request_error,
+                'prefs' => $this->prefs->all($row),
+                'muted' => count($this->prefs->muted($row)),
+                'locale' => $row->locale(),
+                'disconnected_at' => $row->disconnected_at?->toIso8601String(),
                 'name' => $row->name,
                 'username' => $row->username,
                 'enabled' => $row->is_enabled,
@@ -137,8 +165,28 @@ final class SecurityBotReport
                     'notified_at' => $row->notified_at?->toIso8601String(),
                     'notify_error' => $row->notify_error,
                     'notify_tries' => $row->notify_tries,
+                    'deleted_by' => $row->deleted_by,
+                    'burst_id' => $row->burst_id,
                 ];
             })
+            ->all();
+    }
+
+    private function bursts(): array
+    {
+        return TelegramSecurityBotBurst::query()
+            ->orderByDesc('id')
+            ->limit(20)
+            ->get()
+            ->map(static fn (TelegramSecurityBotBurst $row): array => [
+                'id' => $row->id,
+                'connection_id' => $row->connection_id,
+                'started_at' => $row->started_at?->toIso8601String(),
+                'last_at' => $row->last_at?->toIso8601String(),
+                'messages' => $row->messages,
+                'sent_at' => $row->sent_at?->toIso8601String(),
+                'error' => $row->error,
+            ])
             ->all();
     }
 
@@ -147,7 +195,7 @@ final class SecurityBotReport
         return TelegramSecurityBotUpdate::query()
             ->orderByDesc('id')
             ->limit(30)
-            ->get(['id', 'update_id', 'type', 'connection_id', 'outgoing', 'kind', 'text', 'created_at', 'deleted_at', 'notice'])
+            ->get(['id', 'update_id', 'type', 'connection_id', 'outgoing', 'kind', 'text', 'created_at', 'deleted_at', 'deleted_by', 'notice', 'warned', 'media_path', 'media_error'])
             ->map(static fn (TelegramSecurityBotUpdate $row): array => [
                 'id' => $row->id,
                 'update_id' => $row->update_id,
@@ -159,6 +207,9 @@ final class SecurityBotReport
                 'created_at' => $row->created_at?->toIso8601String(),
                 'deleted_at' => $row->deleted_at?->toIso8601String(),
                 'notice' => $row->notice,
+                'deleted_by' => $row->deleted_by,
+                'warned' => $row->warned,
+                'media' => $row->media_path !== null ? 'saved' : $row->media_error,
             ])
             ->all();
     }
