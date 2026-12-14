@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\SecurityBot;
 
-use App\Application\Telegram\Support\BotApi;
 use App\Application\Telegram\Support\BotApiError;
 use App\Models\Telegram\TelegramSecurityBotConnection;
 use App\Models\Telegram\TelegramSecurityBotUpdate;
@@ -17,19 +16,24 @@ use Throwable;
  * with the bot:
  *
  *   - a message deleted in one of their chats: who it was from and what it
- *     said - the text, the photo, the voice... sent again by its file_id
- *     (the owner, 12-14);
- *   - the bot added to their profile: a greeting, so they know where the
- *     notices come;
- *   - /start in the bot: whether their profile is connected, and how.
+ *     said - the text, the photo, the voice... sent again by its file_id,
+ *     or from our disk (the owner, 12-14); many at once: a mass deletion,
+ *     one file (SecurityBotBursts);
+ *   - a message edited: what it was and what it is now;
+ *   - the bot added to their profile: a greeting, or - not let in yet - the
+ *     request to the admin; taken off: what happens to what was kept.
  *
- * Runs after the webhook has answered (Telegram and izicrm do not wait for
- * it); a notice Telegram could not take is tried again by
+ * The owner's own deletions and edits only when asked for (/settings); a
+ * silenced chat and a pause tell nothing. Runs after the webhook has
+ * answered; a deletion's notice Telegram could not take is tried again by
  * telegram:security-bot-notices, at most TRIES times, for a day.
  */
 final class SecurityBotNotifier
 {
     public const TRIES = 3;
+
+    /** Telegram's profile settings, where «Автоматизация чатов» is (the owner, 12-14). */
+    public const SETTINGS_LINK = 'tg://settings/edit';
 
     /** A text message's room, a little under Telegram's 4096. */
     private const TEXT_LIMIT = 3800;
@@ -37,8 +41,8 @@ final class SecurityBotNotifier
     /** A caption's room, a little under Telegram's 1024. */
     private const CAPTION_LIMIT = 1000;
 
-    /** Files sent again of one deletion; the rest only counted (a whole chat cleared). */
-    private const MEDIA_LIMIT = 10;
+    /** Files sent again of one deletion; the rest only counted. */
+    private const MEDIA_LIMIT = 20;
 
     /** Media sent again with the words under them: kind => [method, field]. */
     private const CAPTIONED = [
@@ -56,22 +60,13 @@ final class SecurityBotNotifier
         'video_note' => ['sendVideoNote', 'video_note'],
     ];
 
-    public function __construct(private readonly SecurityBotSettings $settings) {}
-
-    /** What the owner is told of an update just kept; never throws. */
-    public function handle(TelegramSecurityBotUpdate $row): void
-    {
-        try {
-            match (true) {
-                $row->type === TelegramSecurityBotUpdate::BUSINESS_DELETED => $this->deletion($row),
-                $row->type === TelegramSecurityBotUpdate::BUSINESS_CONNECTION => $this->welcome($row),
-                $row->type === 'message' && self::isStart($row) => $this->start($row),
-                default => null,
-            };
-        } catch (Throwable $e) {
-            Log::error('Security bot notice failed', ['update_id' => $row->update_id, 'type' => $row->type, 'error' => $e->getMessage()]);
-        }
-    }
+    public function __construct(
+        private readonly SecurityBotSettings $settings,
+        private readonly SecurityBotOut $out,
+        private readonly SecurityBotPrefs $prefs,
+        private readonly SecurityBotAccess $access,
+        private readonly SecurityBotBursts $bursts,
+    ) {}
 
     /**
      * The deletions whose notice did not go (Telegram unreachable, or the
@@ -86,8 +81,15 @@ final class SecurityBotNotifier
             ->whereNull('notice')
             ->where('notify_tries', '<', self::TRIES)
             ->where('created_at', '>=', now()->subDay())
-            /* A fresh one untried is still being sent after the webhook. */
-            ->where(fn ($q) => $q->where('notify_tries', '>', 0)->orWhere('created_at', '<', now()->subMinutes(2)))
+            /*
+             * Only what is not being sent right now: one Telegram turned
+             * down for a while (an error kept), or one left behind - not
+             * tried after the webhook, or a run that died midway.
+             */
+            ->where(fn ($q) => $q
+                ->where(fn ($failed) => $failed->where('notify_tries', '>', 0)->whereNotNull('notify_error'))
+                ->orWhere(fn ($left) => $left->where('notify_tries', 0)->where('created_at', '<', now()->subMinutes(2)))
+                ->orWhere('created_at', '<', now()->subMinutes(10)))
             ->orderBy('id')
             ->limit(50)
             ->get();
@@ -111,7 +113,8 @@ final class SecurityBotNotifier
 
     /**
      * A deletion: the messages it took away, as the base has them, to the
-     * owner. One message: one notice; several: a head and then each one.
+     * owner. One message: one notice; several: a head and then each one;
+     * many one after another: a mass deletion.
      */
     public function deletion(TelegramSecurityBotUpdate $row): void
     {
@@ -129,41 +132,51 @@ final class SecurityBotNotifier
         }
 
         $tries++;
-        $options = $this->settings->options();
+        $connection = $this->connectionOf($row);
 
-        if (! $options['deleted']) {
-            $this->settle($row, TelegramSecurityBotUpdate::NOTICE_OFF);
-
-            return;
-        }
-
-        $api = $this->settings->api();
-        $connection = $row->connection_id !== null
-            ? TelegramSecurityBotConnection::query()->where('connection_id', $row->connection_id)->first()
-            : null;
-
-        if ($api === null || $connection === null) {
-            $this->failed($row, $tries, $api === null ? 'no bot' : 'no profile', false);
+        if ($this->settings->api() === null || $connection === null) {
+            $this->failed($row, $tries, $connection === null ? 'no profile' : 'no bot', false);
 
             return;
         }
 
-        $ids = SecurityBotService::deletedIds((array) ($row->payload[TelegramSecurityBotUpdate::BUSINESS_DELETED] ?? []));
+        $silent = match (true) {
+            ! SecurityBotAccess::granted($connection->access) => TelegramSecurityBotUpdate::NOTICE_OFF,
+            $this->prefs->on($connection, 'paused') => TelegramSecurityBotUpdate::NOTICE_PAUSED,
+            $this->prefs->isMuted($connection, $row->chat_id) => TelegramSecurityBotUpdate::NOTICE_MUTED,
+            default => null,
+        };
+
+        if ($silent !== null) {
+            $this->settle($row, $silent);
+
+            return;
+        }
+
+        $prefs = $this->prefs->all($connection);
+        $ids = SecurityBotService::deletedIds($row->body());
         $messages = $this->messages($row, $ids);
-        $unknown = count($ids) - count($messages);
-        $shown = array_values(array_filter($messages, static fn (array $m) => $m['row']->outgoing !== true || $options['own']));
+        $unknown = $prefs['deleted'] ? max(0, count($ids) - count($messages)) : 0;
+        $shown = array_values(array_filter($messages, static fn (array $m) => $m['row']->outgoing === true ? $prefs['own'] : $prefs['deleted']));
 
-        if ($shown === [] && $unknown <= 0) {
-            $this->settle($row, TelegramSecurityBotUpdate::NOTICE_OWN);
+        if ($shown === [] && $unknown === 0) {
+            $this->settle($row, $prefs['deleted'] ? TelegramSecurityBotUpdate::NOTICE_OWN : TelegramSecurityBotUpdate::NOTICE_OFF);
+
+            return;
+        }
+
+        if ($this->bursts->take($connection, $row, count($shown) + $unknown)) {
+            $this->settle($row, TelegramSecurityBotUpdate::NOTICE_BURST);
 
             return;
         }
 
         $locale = $connection->locale();
-        $who = $this->who($row);
+        $who = SecurityBotOut::person($row->chat_id, $row->chat_name);
+        $buttons = $this->chatButtons($row, $locale, $row->body()['chat']['username'] ?? null);
 
         try {
-            $this->send($api, $connection->ownerChat(), $locale, $who, $shown, max(0, $unknown));
+            $this->send($connection->ownerChat(), $locale, $who, $shown, $unknown, $row->created_at, $buttons);
         } catch (BotApiError $e) {
             $this->failed($row, $tries, $e->reason(), $e->transient);
 
@@ -179,6 +192,166 @@ final class SecurityBotNotifier
         if ($connection->welcomed_at === null || $connection->welcome_error !== null) {
             $connection->forceFill(['welcomed_at' => now(), 'welcome_error' => null])->save();
         }
+    }
+
+    /** An edited message: what it said before, what it says now. */
+    public function edit(TelegramSecurityBotUpdate $row): void
+    {
+        $connection = $this->connectionOf($row);
+
+        if ($connection === null
+            || $row->chat_id === null
+            || ! SecurityBotAccess::granted($connection->access)
+            || $this->prefs->on($connection, 'paused')
+            || ! $this->prefs->on($connection, 'edits')
+            || ($row->outgoing === true && ! $this->prefs->on($connection, 'own'))
+            || $this->prefs->isMuted($connection, $row->chat_id)) {
+            return;
+        }
+
+        $before = TelegramSecurityBotUpdate::query()
+            ->where('connection_id', $row->connection_id)
+            ->where('chat_id', $row->chat_id)
+            ->where('message_id', $row->message_id)
+            ->whereIn('type', [TelegramSecurityBotUpdate::BUSINESS_MESSAGE, TelegramSecurityBotUpdate::BUSINESS_EDITED])
+            ->where('id', '<', $row->id)
+            ->orderByDesc('id')
+            ->first();
+
+        $old = $before?->words() ?? '';
+        $new = $row->words();
+
+        /* A reaction, a button, the same words: nothing to tell. */
+        if ($before !== null && $old === $new && $before->file_uid === $row->file_uid) {
+            return;
+        }
+
+        $locale = $connection->locale();
+        $label = fn (TelegramSecurityBotUpdate $version) => '<i>' . __('security_bot.kinds.' . (in_array($version->kind, [null, '', 'text'], true) ? 'other' : $version->kind), [], $locale) . '</i>';
+        $body = $row->body();
+        $editedAt = isset($body['edit_date']) ? Carbon::createFromTimestamp((int) $body['edit_date']) : $row->created_at;
+
+        $html = SecurityBotOut::join([
+            __('security_bot.edit_head', ['who' => SecurityBotOut::person($row->chat_id, $row->chat_name)], $locale),
+            '<i>' . __('security_bot.edit_before', [], $locale) . '</i>',
+            match (true) {
+                $before === null => '<i>' . __('security_bot.edit_unknown', [], $locale) . '</i>',
+                $old !== '' => SecurityBotOut::quote(SecurityBotOut::cut($old, 1600)),
+                default => $label($before),
+            },
+            '<i>' . __('security_bot.edit_after', [], $locale) . '</i>',
+            $new !== '' ? SecurityBotOut::quote(SecurityBotOut::cut($new, 1600)) : $label($row),
+            '<i>' . self::stamp($this->written($row), $locale) . ' · ✏️ ' . self::stamp($editedAt, $locale, bare: true) . ($row->outgoing === true ? ' · ' . __('security_bot.own', [], $locale) : '') . '</i>',
+        ]);
+
+        try {
+            $this->out->text($connection->ownerChat(), $html, $this->chatButtons($row, $locale, $body['chat']['username'] ?? null));
+            $row->forceFill(['notice' => TelegramSecurityBotUpdate::NOTICE_SENT, 'notified_at' => now()])->save();
+        } catch (BotApiError $e) {
+            $row->forceFill(['notice' => TelegramSecurityBotUpdate::NOTICE_FAILED, 'notified_at' => now(), 'notify_error' => mb_substr($e->reason(), 0, 255)])->save();
+            Log::warning('Security bot edit notice not sent', ['update_id' => $row->update_id, 'error' => $e->reason()]);
+        }
+    }
+
+    /**
+     * The bot added, changed or taken off: a greeting for one let in, the
+     * request to the admin for one not yet, a goodbye when taken off.
+     */
+    public function connectionChanged(TelegramSecurityBotUpdate $row): void
+    {
+        $connection = $this->connectionOf($row);
+
+        if ($connection === null) {
+            return;
+        }
+
+        if (! $connection->is_enabled) {
+            $this->goodbye($connection);
+
+            return;
+        }
+
+        if (SecurityBotAccess::granted($connection->access)) {
+            if ($connection->welcomed_at === null) {
+                $this->welcome($connection);
+            }
+
+            return;
+        }
+
+        if ($connection->access === SecurityBotAccess::PENDING) {
+            $this->requestAccess($connection);
+        }
+    }
+
+    /** The greeting: the bot works for this profile now. */
+    public function welcome(TelegramSecurityBotConnection $connection, bool $allowedNow = false): void
+    {
+        $locale = $connection->locale();
+        $text = __('security_bot.welcome', [], $locale);
+
+        if ($allowedNow) {
+            $text = __('security_bot.allowed', [], $locale) . "\n\n" . $text;
+        }
+
+        try {
+            $this->out->text($connection->ownerChat(), $text);
+            $connection->forceFill(['welcomed_at' => now(), 'welcome_error' => null])->save();
+        } catch (BotApiError $e) {
+            $connection->forceFill(['welcome_error' => mb_substr($e->reason(), 0, 255)])->save();
+        }
+    }
+
+    /** Not let in yet: the owner told to wait, the admin asked (once). */
+    public function requestAccess(TelegramSecurityBotConnection $connection): void
+    {
+        if ($connection->request_notified_at !== null) {
+            return;
+        }
+
+        $locale = $connection->locale();
+        $error = null;
+
+        try {
+            $this->out->text($connection->ownerChat(), __('security_bot.pending', [], $locale));
+        } catch (BotApiError $e) {
+            $error = 'owner: ' . $e->reason();
+        }
+
+        $admin = $this->access->adminId();
+
+        if ($admin !== null) {
+            try {
+                $this->out->text($admin, __('security_bot.request', [
+                    'who' => SecurityBotOut::person($connection->user_id, $connection->name),
+                    'username' => $connection->username !== null ? '@' . SecurityBotOut::e($connection->username) : '',
+                    'id' => $connection->user_id,
+                ], 'ru'), SecurityBotOut::keyboard([[
+                    SecurityBotOut::button(__('security_bot.buttons.allow', [], 'ru'), 'sb:acc:' . $connection->id . ':1'),
+                    SecurityBotOut::button(__('security_bot.buttons.deny', [], 'ru'), 'sb:acc:' . $connection->id . ':0'),
+                ]]));
+            } catch (BotApiError $e) {
+                $error = trim(($error ?? '') . ' admin: ' . $e->reason());
+            }
+        }
+
+        $connection->forceFill(['request_notified_at' => now(), 'request_error' => $error !== null ? mb_substr($error, 0, 255) : null])->save();
+    }
+
+    /** Taken off the profile: what happens to what was kept (once). */
+    private function goodbye(TelegramSecurityBotConnection $connection): void
+    {
+        if ($connection->welcomed_at === null) {
+            return;
+        }
+
+        try {
+            $this->out->text($connection->ownerChat(), __('security_bot.goodbye', [], $connection->locale()));
+        } catch (BotApiError) {
+            /* The owner may have blocked the bot as well. */
+        }
+
+        $connection->forceFill(['welcomed_at' => null])->save();
     }
 
     /**
@@ -220,36 +393,31 @@ final class SecurityBotNotifier
      *
      * @throws BotApiError when a notice could not go at all
      */
-    private function send(BotApi $api, int $chat, string $locale, string $who, array $shown, int $unknown): void
+    private function send(int $chat, string $locale, string $who, array $shown, int $unknown, ?Carbon $deletedAt, ?array $buttons): void
     {
         if (count($shown) === 1 && $unknown === 0) {
-            $head = __('security_bot.deleted_one', ['who' => $who], $locale) . "\n" . $this->label($shown[0], $locale, null);
-            $this->item($api, $chat, $locale, $head, $shown[0]);
+            $this->item($chat, $locale, __('security_bot.deleted_one', ['who' => $who], $locale), $shown[0], $deletedAt, $buttons);
 
             return;
         }
 
-        $head = [__('security_bot.deleted_many', ['count' => count($shown) + $unknown, 'who' => $who], $locale)];
+        $head = trans_choice('security_bot.deleted_many', count($shown) + $unknown, ['who' => $who], $locale);
 
         if ($unknown > 0) {
-            $head[] = __('security_bot.unknown', ['count' => $unknown], $locale);
+            $head .= "\n<i>" . __('security_bot.unknown', ['count' => $unknown], $locale) . '</i>';
         }
 
-        $this->text($api, $chat, implode("\n", $head));
+        $this->out->text($chat, $head, $buttons);
 
         $buffer = '';
         $files = 0;
         $skipped = 0;
 
-        foreach ($shown as $n => $message) {
-            $label = $this->label($message, $locale, $n + 1);
-
+        foreach ($shown as $message) {
             if (self::isText($message['row'])) {
-                foreach (self::pieces(self::words($message['row']), self::TEXT_LIMIT - 200) as $piece) {
-                    $part = $label . "\n" . self::quote($piece);
-
+                foreach ($this->textParts(null, $message, $locale, self::TEXT_LIMIT - 200, $deletedAt) as $part) {
                     if ($buffer !== '' && mb_strlen($buffer) + mb_strlen($part) > self::TEXT_LIMIT) {
-                        $this->text($api, $chat, $buffer);
+                        $this->out->text($chat, $buffer);
                         $buffer = '';
                     }
 
@@ -261,7 +429,7 @@ final class SecurityBotNotifier
 
             /* The words so far first, so the order stays the chat's own. */
             if ($buffer !== '') {
-                $this->text($api, $chat, $buffer);
+                $this->out->text($chat, $buffer);
                 $buffer = '';
             }
 
@@ -271,39 +439,41 @@ final class SecurityBotNotifier
                 continue;
             }
 
-            $this->item($api, $chat, $locale, $label, $message);
+            $this->item($chat, $locale, null, $message, $deletedAt, null);
             $files++;
         }
 
         if ($buffer !== '') {
-            $this->text($api, $chat, $buffer);
+            $this->out->text($chat, $buffer);
         }
 
         if ($skipped > 0) {
-            $this->text($api, $chat, __('security_bot.more_files', ['count' => $skipped], $locale));
+            $this->out->text($chat, '<i>' . trans_choice('security_bot.more_files', $skipped, [], $locale) . '</i>');
         }
     }
 
     /**
-     * One message under $head: the text in a quote, a file sent again by
-     * its file_id with the words under it.
+     * One message, under $head when it comes alone: the words in a quote,
+     * a file sent again (by its file_id, else from our disk) with the
+     * words under it, and a small line of when it was written and deleted.
      *
      * @param array{row: TelegramSecurityBotUpdate, edited: bool} $message
      *
      * @throws BotApiError
      */
-    private function item(BotApi $api, int $chat, string $locale, string $head, array $message): void
+    private function item(int $chat, string $locale, ?string $head, array $message, ?Carbon $deletedAt, ?array $buttons): void
     {
         $row = $message['row'];
-        $body = (array) ($row->payload[$row->type] ?? []);
-        $words = self::words($row);
+        $body = $row->body();
+        $words = $row->words();
         $kind = (string) $row->kind;
+        $meta = '<i>' . $this->meta($message, $locale, $deletedAt) . '</i>';
 
         if (self::isText($row)) {
-            $pieces = self::pieces($words, self::TEXT_LIMIT - mb_strlen($head) - 50);
+            $parts = $this->textParts($head, $message, $locale, self::TEXT_LIMIT, $deletedAt);
 
-            foreach ($pieces as $i => $piece) {
-                $this->text($api, $chat, ($i === 0 ? $head . "\n" : '') . self::quote($piece));
+            foreach ($parts as $i => $part) {
+                $this->out->text($chat, $part, $i === count($parts) - 1 ? $buttons : null);
             }
 
             return;
@@ -311,50 +481,65 @@ final class SecurityBotNotifier
 
         if (isset(self::CAPTIONED[$kind])) {
             [$method, $field] = self::CAPTIONED[$kind];
-            $room = self::CAPTION_LIMIT - mb_strlen($head) - 40;
-            $caption = $head . ($words !== '' ? "\n" . self::quote(self::cut($words, max(0, $room))) : '');
+            $room = self::CAPTION_LIMIT - mb_strlen((string) $head) - mb_strlen($meta) - 60;
+            $params = [
+                'chat_id' => $chat,
+                'caption' => SecurityBotOut::join([$head, $words !== '' ? SecurityBotOut::quote(SecurityBotOut::cut($words, max(0, $room))) : null, $meta]),
+                'parse_mode' => 'HTML',
+                'reply_markup' => $buttons,
+            ];
 
             try {
-                $this->call($api, $method, ['chat_id' => $chat, $field => self::fileId($body, $kind), 'caption' => $caption, 'parse_mode' => 'HTML']);
+                $this->out->call($method, [...$params, $field => SecurityBotService::file($body)['id']]);
             } catch (BotApiError $e) {
                 if ($e->transient) {
                     throw $e;
                 }
 
-                $this->notForwarded($api, $chat, $locale, $head, $kind, $e, $words);
+                /* Telegram will not send it again by its id: our copy, if kept. */
+                $path = SecurityBotMedia::path($row);
 
-                return;
+                if ($path === null || ! $this->uploaded($method, $params, $field, $path)) {
+                    $this->notForwarded($chat, $locale, $head, $kind, $e, $words, $meta, $buttons);
+
+                    return;
+                }
             }
 
             /* A long caption: the rest of the words after the file. */
-            if (mb_strlen($words) > $room && $room > 0) {
-                foreach (self::pieces(mb_substr($words, $room), self::TEXT_LIMIT) as $piece) {
-                    $this->text($api, $chat, self::quote($piece));
+            if ($room > 0 && mb_strlen($words) > $room) {
+                foreach (SecurityBotOut::pieces(mb_substr($words, $room - 1), self::TEXT_LIMIT) as $piece) {
+                    $this->out->text($chat, SecurityBotOut::quote($piece));
                 }
             }
 
             return;
         }
 
-        $this->text($api, $chat, $head . ($words !== '' ? "\n" . self::quote(self::cut($words, self::TEXT_LIMIT - mb_strlen($head) - 50)) : self::described($body, $kind, $locale)));
+        /* A sticker, a round video, a contact, a place: the words first, then the thing itself. */
+        $this->out->text($chat, SecurityBotOut::join([
+            $head,
+            $words !== '' ? SecurityBotOut::quote(SecurityBotOut::cut($words, self::TEXT_LIMIT - 300)) : self::described($body, $kind, $locale),
+            $meta,
+        ]), $buttons);
 
         try {
             match (true) {
-                isset(self::BARE[$kind]) => $this->call($api, self::BARE[$kind][0], ['chat_id' => $chat, self::BARE[$kind][1] => self::fileId($body, $kind)]),
-                $kind === 'contact' => $this->call($api, 'sendContact', array_filter([
+                isset(self::BARE[$kind]) => $this->out->call(self::BARE[$kind][0], ['chat_id' => $chat, self::BARE[$kind][1] => SecurityBotService::file($body)['id']]),
+                $kind === 'contact' => $this->out->call('sendContact', [
                     'chat_id' => $chat,
                     'phone_number' => (string) ($body['contact']['phone_number'] ?? ''),
                     'first_name' => (string) ($body['contact']['first_name'] ?? '?'),
                     'last_name' => $body['contact']['last_name'] ?? null,
-                ], static fn ($value) => $value !== null)),
-                $kind === 'venue' => $this->call($api, 'sendVenue', [
+                ]),
+                $kind === 'venue' => $this->out->call('sendVenue', [
                     'chat_id' => $chat,
                     'latitude' => $body['venue']['location']['latitude'] ?? 0,
                     'longitude' => $body['venue']['location']['longitude'] ?? 0,
                     'title' => (string) ($body['venue']['title'] ?? '?'),
                     'address' => (string) ($body['venue']['address'] ?? ''),
                 ]),
-                $kind === 'location' => $this->call($api, 'sendLocation', [
+                $kind === 'location' => $this->out->call('sendLocation', [
                     'chat_id' => $chat,
                     'latitude' => $body['location']['latitude'] ?? 0,
                     'longitude' => $body['location']['longitude'] ?? 0,
@@ -366,108 +551,125 @@ final class SecurityBotNotifier
                 throw $e;
             }
 
-            $this->notForwarded($api, $chat, $locale, null, $kind, $e, '');
+            $this->notForwarded($chat, $locale, null, $kind, $e, '', null, null);
         }
+    }
+
+    /** Our copy of the file sent instead. */
+    private function uploaded(string $method, array $params, string $field, string $path): bool
+    {
+        try {
+            $this->out->upload($method, $params, $field, $path, basename($path));
+
+            return true;
+        } catch (BotApiError $e) {
+            if ($e->transient) {
+                throw $e;
+            }
+
+            return false;
+        }
+    }
+
+    /**
+     * A text message as one or more messages of at most $size: the head
+     * (when alone), the words in a quote, the time line under the last.
+     *
+     * @param array{row: TelegramSecurityBotUpdate, edited: bool} $message
+     *
+     * @return list<string>
+     */
+    private function textParts(?string $head, array $message, string $locale, int $size, ?Carbon $deletedAt): array
+    {
+        $words = $message['row']->words();
+        $meta = '<i>' . $this->meta($message, $locale, $deletedAt) . '</i>';
+        $room = $size - mb_strlen((string) $head) - mb_strlen($meta) - 60;
+        $pieces = SecurityBotOut::pieces($words, max(200, $room));
+
+        if ($pieces === []) {
+            return [SecurityBotOut::join([$head, self::described($message['row']->body(), (string) $message['row']->kind, $locale), $meta])];
+        }
+
+        $last = count($pieces) - 1;
+
+        return array_map(static fn (string $piece, int $i) => SecurityBotOut::join([
+            $i === 0 ? $head : null,
+            SecurityBotOut::quote($piece),
+            $i === $last ? $meta : null,
+        ]), $pieces, array_keys($pieces));
     }
 
     /** A file Telegram would not take (the owner forbids voices, say): said in words. */
-    private function notForwarded(BotApi $api, int $chat, string $locale, ?string $head, string $kind, BotApiError $e, string $words): void
+    private function notForwarded(int $chat, string $locale, ?string $head, string $kind, BotApiError $e, string $words, ?string $meta, ?array $buttons): void
     {
-        $line = __('security_bot.not_forwarded', [
-            'kind' => __('security_bot.kinds.' . $kind, [], $locale),
-            'reason' => e($e->reason()),
-        ], $locale);
+        Log::info('Security bot notice: a file not sent again', ['kind' => $kind, 'error' => $e->reason()]);
 
-        $this->text($api, $chat, implode("\n", array_filter([
+        $this->out->text($chat, SecurityBotOut::join([
             $head,
-            $line,
-            $words !== '' ? self::quote(self::cut($words, self::TEXT_LIMIT - 400)) : null,
-        ])));
+            __('security_bot.not_forwarded', ['kind' => __('security_bot.kinds.' . $kind, [], $locale)], $locale),
+            $words !== '' ? SecurityBotOut::quote(SecurityBotOut::cut($words, self::TEXT_LIMIT - 400)) : null,
+            $meta,
+        ]), $buttons);
     }
 
-    /** A message's line: its number in the list, when it was written, edited or the owner's own. */
-    private function label(array $message, string $locale, ?int $number): string
+    /** When the message was written and deleted; edited; the owner's own. */
+    private function meta(array $message, string $locale, ?Carbon $deletedAt): string
     {
         $row = $message['row'];
-        $date = (int) ($row->payload[$row->type]['date'] ?? 0);
-        $time = $date > 0
-            ? Carbon::createFromTimestamp($date)->timezone(config('app.timezone'))->format('d.m.Y H:i')
-            : $row->created_at?->timezone(config('app.timezone'))->format('d.m.Y H:i');
 
-        $parts = array_filter([
-            $number !== null ? '<b>' . $number . '.</b>' : null,
-            '🕓 ' . __('security_bot.written', ['time' => $time ?? '?'], $locale),
+        return implode(' · ', array_filter([
+            self::stamp($this->written($row), $locale),
+            $deletedAt !== null ? '🗑 ' . self::stamp($deletedAt, $locale, bare: true) : null,
             $message['edited'] ? __('security_bot.edited', [], $locale) : null,
             $row->outgoing === true ? __('security_bot.own', [], $locale) : null,
-        ]);
-
-        return implode(' · ', $parts);
-    }
-
-    /** The other side of the chat: name, @username, id. */
-    private function who(TelegramSecurityBotUpdate $deletion): string
-    {
-        $chat = (array) ($deletion->payload[TelegramSecurityBotUpdate::BUSINESS_DELETED]['chat'] ?? []);
-        $name = $deletion->chat_name ?? ('ID ' . ($deletion->chat_id ?? '?'));
-
-        return implode(' ', array_filter([
-            '<b>' . e($name) . '</b>',
-            isset($chat['username']) ? '@' . e((string) $chat['username']) : null,
-            $deletion->chat_id !== null ? '(ID ' . $deletion->chat_id . ')' : null,
         ]));
     }
 
-    /** The greeting when the bot is added to a profile: the owner learns where the notices come. */
-    private function welcome(TelegramSecurityBotUpdate $row): void
+    private function written(TelegramSecurityBotUpdate $row): ?Carbon
     {
-        $connection = $row->connection_id !== null
-            ? TelegramSecurityBotConnection::query()->where('connection_id', $row->connection_id)->first()
-            : null;
+        $date = (int) ($row->body()['date'] ?? 0);
 
-        if ($connection === null || ! $connection->is_enabled || $connection->welcomed_at !== null) {
-            return;
-        }
-
-        $api = $this->settings->api();
-
-        if ($api === null) {
-            return;
-        }
-
-        try {
-            $this->text($api, $connection->ownerChat(), __('security_bot.welcome', [], $connection->locale()));
-            $connection->forceFill(['welcomed_at' => now(), 'welcome_error' => null])->save();
-        } catch (BotApiError $e) {
-            $connection->forceFill(['welcome_error' => mb_substr($e->reason(), 0, 255)])->save();
-        }
+        return $date > 0 ? Carbon::createFromTimestamp($date) : $row->created_at;
     }
 
-    /** /start in the bot: connected or not, and how. */
-    private function start(TelegramSecurityBotUpdate $row): void
+    /** 12:03 today, 14.12, 12:03 this year, 14.12.2025, 12:03 before. */
+    private static function stamp(?Carbon $time, string $locale, bool $bare = false): ?string
     {
-        $api = $this->settings->api();
-
-        if ($api === null || $row->chat_id === null) {
-            return;
+        if ($time === null) {
+            return null;
         }
 
-        $connection = $row->from_id !== null
-            ? TelegramSecurityBotConnection::query()->where('user_id', $row->from_id)->where('is_enabled', true)->latest('id')->first()
+        $time = $time->copy()->timezone(config('app.timezone'));
+        $when = match (true) {
+            $time->isToday() => $time->format('H:i'),
+            $time->isCurrentYear() => $time->format('d.m, H:i'),
+            default => $time->format('d.m.Y, H:i'),
+        };
+
+        return $bare ? $when : '🕓 ' . $when;
+    }
+
+    /** Under a notice: the chat itself, the whole chat as a file, silence for it. */
+    private function chatButtons(TelegramSecurityBotUpdate $row, string $locale, ?string $username): ?array
+    {
+        if ($row->chat_id === null) {
+            return null;
+        }
+
+        return SecurityBotOut::keyboard([
+            [
+                SecurityBotOut::link(__('security_bot.buttons.open', [], $locale), SecurityBotOut::chatLink($row->chat_id, $username)),
+                SecurityBotOut::button(__('security_bot.buttons.export', [], $locale), 'sb:exp:' . $row->chat_id),
+            ],
+            [SecurityBotOut::button(__('security_bot.buttons.mute', [], $locale), 'sb:mute:' . $row->chat_id)],
+        ]);
+    }
+
+    private function connectionOf(TelegramSecurityBotUpdate $row): ?TelegramSecurityBotConnection
+    {
+        return $row->connection_id !== null
+            ? TelegramSecurityBotConnection::query()->where('connection_id', $row->connection_id)->first()
             : null;
-
-        $from = (array) ($row->payload['message']['from'] ?? []);
-        $locale = $connection?->locale() ?? (str_starts_with(strtolower((string) ($from['language_code'] ?? '')), 'uz') ? 'uz' : 'ru');
-        $username = $this->settings->current()['bot']['username'] ?? '';
-
-        try {
-            $this->text($api, $row->chat_id, $connection !== null
-                ? __('security_bot.start_on', [], $locale)
-                : __('security_bot.start_off', ['bot' => $username !== '' ? '@' . $username : ''], $locale));
-        } catch (BotApiError) {
-            return;
-        }
-
-        $connection?->forceFill(['welcomed_at' => now(), 'welcome_error' => null])->save();
     }
 
     private function settle(TelegramSecurityBotUpdate $row, string $notice): void
@@ -493,106 +695,20 @@ final class SecurityBotNotifier
         Log::warning('Security bot notice not sent', ['update_id' => $row->update_id, 'tries' => $tries, 'error' => $reason, 'again' => ! $over]);
     }
 
-    /** @throws BotApiError */
-    private function text(BotApi $api, int $chat, string $html): void
-    {
-        $this->call($api, 'sendMessage', [
-            'chat_id' => $chat,
-            'text' => $html,
-            'parse_mode' => 'HTML',
-            'link_preview_options' => ['is_disabled' => true],
-        ]);
-    }
-
-    /**
-     * One call, with a breath between two (one chat takes about a message
-     * a second).
-     *
-     * @throws BotApiError
-     */
-    private function call(BotApi $api, string $method, array $params): void
-    {
-        static $last = 0.0;
-
-        $gap = (int) config('services.telegram.security_bot_gap_ms', 350) / 1000;
-        $wait = $last + $gap - microtime(true);
-
-        if ($wait > 0) {
-            usleep((int) ($wait * 1_000_000));
-        }
-
-        try {
-            $api->call($method, $params);
-        } finally {
-            $last = microtime(true);
-        }
-    }
-
-    private static function isStart(TelegramSecurityBotUpdate $row): bool
-    {
-        return str_starts_with(trim((string) $row->text), '/start')
-            && ($row->payload['message']['chat']['type'] ?? null) === 'private';
-    }
-
     /** Only words to show (a text, or nothing that could be sent again). */
     private static function isText(TelegramSecurityBotUpdate $row): bool
     {
         return in_array($row->kind, ['text', null], true);
     }
 
-    /** The whole text or caption of a message (the row keeps only the start of a long one). */
-    private static function words(TelegramSecurityBotUpdate $row): string
-    {
-        $body = (array) ($row->payload[$row->type] ?? []);
-
-        return trim((string) ($body['text'] ?? $body['caption'] ?? $row->text ?? ''));
-    }
-
-    private static function fileId(array $body, string $kind): string
-    {
-        if ($kind === 'photo') {
-            $sizes = is_array($body['photo'] ?? null) ? $body['photo'] : [];
-
-            return (string) (end($sizes)['file_id'] ?? '');
-        }
-
-        return (string) ($body[$kind]['file_id'] ?? '');
-    }
-
     /** What a message without words or a file to send again was. */
     private static function described(array $body, string $kind, string $locale): string
     {
-        $line = match ($kind) {
-            'poll' => __('security_bot.poll', ['question' => e((string) ($body['poll']['question'] ?? ''))], $locale),
+        return match ($kind) {
+            'poll' => __('security_bot.poll', ['question' => SecurityBotOut::e((string) ($body['poll']['question'] ?? ''))], $locale),
             'dice' => (string) ($body['dice']['emoji'] ?? '🎲') . ' ' . (int) ($body['dice']['value'] ?? 0),
             'contact', 'location', 'venue', 'sticker', 'video_note' => '',
-            default => '[' . __('security_bot.kinds.' . ($kind !== '' ? $kind : 'other'), [], $locale) . ']',
+            default => '<i>' . __('security_bot.kinds.' . (in_array($kind, ['', 'text', 'other'], true) ? 'other' : $kind), [], $locale) . '</i>',
         };
-
-        return $line === '' ? '' : "\n" . $line;
-    }
-
-    private static function quote(string $text): string
-    {
-        return '<blockquote>' . htmlspecialchars($text, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</blockquote>';
-    }
-
-    private static function cut(string $text, int $length): string
-    {
-        return mb_strlen($text) > $length ? rtrim(mb_substr($text, 0, max(0, $length - 1))) . '…' : $text;
-    }
-
-    /**
-     * A long text in pieces that fit one message.
-     *
-     * @return list<string>
-     */
-    private static function pieces(string $text, int $size): array
-    {
-        if ($text === '') {
-            return [''];
-        }
-
-        return mb_str_split($text, max(200, $size));
     }
 }
