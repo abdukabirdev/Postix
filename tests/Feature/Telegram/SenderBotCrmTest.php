@@ -4,6 +4,8 @@ namespace Tests\Feature\Telegram;
 
 use App\Application\Telegram\Services\SenderBotCargo;
 use App\Application\Telegram\Services\SenderBotDelivery;
+use App\Application\Telegram\Services\SenderBotPosts;
+use App\Application\Telegram\Services\SenderBotRelay;
 use App\Application\Telegram\Services\SenderBotSettings;
 use App\Application\Telegram\Support\BotApi;
 use App\Models\Telegram\TelegramSenderBotCargo;
@@ -21,7 +23,8 @@ use Tests\TestCase;
 /**
  * The cargo requests from the channel go by their status in the CRM (the
  * owner, 12-10): asked before each round, an actual one goes again and
- * again; one that is not any more is stopped and its copies deleted.
+ * again; one that is not any more is stopped, its copies stay in the
+ * groups (12-14).
  */
 final class SenderBotCrmTest extends TestCase
 {
@@ -39,6 +42,9 @@ final class SenderBotCrmTest extends TestCase
     private array $crm = [];
 
     private bool $crmDown = false;
+
+    /** The CRM refuses our login (the password changed, 12-14 on prod). */
+    private bool $loginRefused = false;
 
     /** Telegram calls the server cannot connect for (cURL error 7), the next ones go. */
     private int $telegramRefuses = 0;
@@ -71,7 +77,9 @@ final class SenderBotCrmTest extends TestCase
             $url = $request->url();
 
             if (str_starts_with($url, 'https://crm.test/api/v1/login')) {
-                return Http::response(['token' => 'crm-token']);
+                return $this->loginRefused
+                    ? Http::response(['success' => false, 'message' => 'Invalid credentials', 'errors' => 401], 400)
+                    : Http::response(['token' => 'crm-token']);
             }
 
             if (str_starts_with($url, 'https://crm.test/api/v1/queries')) {
@@ -141,7 +149,7 @@ final class SenderBotCrmTest extends TestCase
         $this->assertSame([2, 2], [TelegramSenderBotCargoRound::query()->first()->groups, TelegramSenderBotCargoRound::query()->first()->copies]);
     }
 
-    public function test_a_request_that_is_no_longer_actual_is_stopped_and_its_copies_deleted_at_once(): void
+    public function test_a_request_that_is_no_longer_actual_is_stopped_and_its_copies_stay(): void
     {
         TelegramSenderBotUser::query()->create(['telegram_user_id' => self::MANAGER, 'language' => 'ru', 'status' => TelegramSenderBotUser::STATUS_APPROVED]);
         $this->crm['EGS22552'] = [11];
@@ -157,12 +165,13 @@ final class SenderBotCrmTest extends TestCase
 
         $post->refresh();
         $this->assertSame([TelegramSenderBotPost::STATUS_STOPPED, 'crm'], [$post->status, $post->stopped_by]);
-        $this->assertNotNull($post->copies_deleted_at);
         $this->assertSame([], $this->groupsSent(), 'nothing more goes');
 
-        $deletes = collect($this->sent)->where('method', 'deleteMessages')->values();
-        $this->assertSame([[-1001, [77]], [-1002, [77]]], $deletes->map(fn ($c) => [$c['params']['chat_id'], $c['params']['message_ids']])->all());
-        $this->assertSame(0, TelegramSenderBotSend::query()->whereNull('deleted_at')->count());
+        /* The owner, 12-14: what went stays in the groups. */
+        $this->assertNull($post->delete_asked_at);
+        $this->assertNull($post->copies_deleted_at);
+        $this->assertFalse(collect($this->sent)->contains(fn ($c) => str_starts_with($c['method'], 'deleteMessage')), 'nothing deleted');
+        $this->assertSame(2, TelegramSenderBotSend::query()->whereNotNull('message_id')->whereNull('deleted_at')->count());
 
         $cargo = TelegramSenderBotCargo::query()->sole();
         $this->assertNotNull($cargo->removed_at);
@@ -173,6 +182,7 @@ final class SenderBotCrmTest extends TestCase
         $this->assertNotNull($told, 'the manager in the bot is told');
         $this->assertStringContainsString('EGS22552', $told['params']['text']);
         $this->assertStringContainsString('Ставка перевозчика', $told['params']['text']);
+        $this->assertStringContainsString('остаются', $told['params']['text']);
 
         /* Its manager sends it again ("4 times in 4 hours"): the CRM still says no, it stops once more. */
         $this->sent = [];
@@ -185,6 +195,13 @@ final class SenderBotCrmTest extends TestCase
         $this->assertSame(TelegramSenderBotPost::STATUS_STOPPED, $post->refresh()->status);
         $this->assertSame([], $this->groupsSent());
         $this->assertCount(1, $this->asked, 'asked once more, not on every look');
+        $this->assertFalse(collect($this->sent)->contains(fn ($c) => str_starts_with($c['method'], 'deleteMessage')), 'still nothing deleted');
+
+        /* Stopped and left alone: the CRM is not asked about it any more. */
+        $this->asked = [];
+        $this->travel(10)->minutes();
+        $this->dispatch();
+        $this->assertSame([], $this->asked);
     }
 
     public function test_copies_not_deleted_for_a_moment_of_no_network_are_tried_again(): void
@@ -193,10 +210,10 @@ final class SenderBotCrmTest extends TestCase
         $post = $this->cargo('EGS22552');
         $this->dispatch();
 
-        $this->crm['EGS22552'] = [16];
+        /* The admin asks them back (the CRM no longer deletes anything, 12-14). */
+        $this->app->make(SenderBotPosts::class)->askDelete($post, TelegramSenderBotEvent::ACTOR_ADMIN);
         $this->sent = [];
         $this->telegramRefuses = 1;
-        $this->travel(6)->minutes();
         $this->dispatch();
 
         /* One group's lot refused: put off a minute, the other one gone. */
@@ -273,20 +290,68 @@ final class SenderBotCrmTest extends TestCase
         $this->assertSame([0, 0], TelegramSenderBotCargo::query()->orderBy('id')->pluck('rounds')->all());
     }
 
-    public function test_the_crm_down_or_not_knowing_the_request_holds_the_round(): void
+    public function test_the_crm_down_a_request_goes_as_before_its_times_then_waits_for_the_crm(): void
     {
+        SenderBotRelay::save(true, null, 3);
         $this->crmDown = true;
+        $post = $this->cargo('EGS22552');
+
+        /* The owner, 12-14: the CRM fails - it goes as it did before the CRM, the channel's times. */
+        for ($i = 0; $i < 4; $i++) {
+            $this->dispatch();
+            $this->travel(61)->minutes();
+        }
+
+        $post->refresh();
+        $this->assertSame([TelegramSenderBotPost::STATUS_ACTIVE, 3], [$post->status, $post->sent_times], 'not done: it waits for the CRM');
+        $this->assertSame(6, count($this->groupsSent()));
+        $this->assertNotNull($post->next_at);
+
+        /* The CRM is back and calls it actual: it goes on. */
+        $this->crmDown = false;
+        $this->crm['EGS22552'] = [11];
+        $this->dispatch();
+
+        $this->assertSame(4, $post->refresh()->sent_times);
+        $this->assertSame(8, count($this->groupsSent()));
+    }
+
+    public function test_the_crm_refusing_our_login_does_not_hold_the_cargo(): void
+    {
+        $this->loginRefused = true;
         $post = $this->cargo('EGS22552');
 
         $this->dispatch();
 
+        $this->assertSame([-1001, -1002], $this->groupsSent());
+        $this->assertSame(1, $post->refresh()->sent_times);
+        $this->assertStringContainsString('Invalid credentials', (string) TelegramSenderBotCargo::query()->sole()->crm_error);
+    }
+
+    public function test_the_crm_down_an_old_request_waits_for_it(): void
+    {
+        $post = $this->cargo('EGS22552');
+        $post->forceFill(['created_at' => now()->subHours(25)])->save();
+        $this->crmDown = true;
+
+        $this->dispatch();
+
         $post->refresh();
-        $this->assertSame([], $this->groupsSent());
+        $this->assertSame([], $this->groupsSent(), 'a day-old request does not go unchecked');
         $this->assertSame([TelegramSenderBotPost::STATUS_ACTIVE, 0], [$post->status, $post->sent_times]);
         $this->assertEqualsWithDelta(now()->addMinutes(5)->getTimestamp(), $post->next_at->getTimestamp(), 5);
+    }
 
-        /* Up again, but no such request yet: still waits. */
-        $this->crmDown = false;
+    public function test_the_crm_not_knowing_the_request_holds_the_round(): void
+    {
+        $post = $this->cargo('EGS22552');
+
+        /* The CRM answers, but no such request yet: it waits. */
+        $this->dispatch();
+        $this->assertSame([], $this->groupsSent());
+        $this->assertSame([TelegramSenderBotPost::STATUS_ACTIVE, 0], [$post->refresh()->status, $post->sent_times]);
+        $this->assertEqualsWithDelta(now()->addMinutes(5)->getTimestamp(), $post->next_at->getTimestamp(), 5);
+
         $this->travel(6)->minutes();
         $this->dispatch();
         $this->assertSame([TelegramSenderBotPost::STATUS_ACTIVE, 0], [$post->refresh()->status, $post->sent_times]);

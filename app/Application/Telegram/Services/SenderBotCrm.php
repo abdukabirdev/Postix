@@ -7,7 +7,6 @@ namespace App\Application\Telegram\Services;
 use App\Enums\QueryStatus;
 use App\Models\Telegram\TelegramSenderBotCargo;
 use App\Models\Telegram\TelegramSenderBotCargoRound;
-use App\Models\Telegram\TelegramSenderBotEvent;
 use App\Models\Telegram\TelegramSenderBotPost;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
@@ -22,15 +21,18 @@ use Throwable;
  *   (QueryStatus::isActual) goes, and it goes again and again, `interval`
  *   apart, for as long as it stays so;
  * - once it is not (another status, cancelled, gone from the CRM), it is
- *   stopped and every copy of it is deleted from the groups at once - the
- *   requests between their rounds are asked every CHECK_EVERY seconds for
- *   that;
+ *   stopped - the requests between their rounds are asked every
+ *   CHECK_EVERY seconds for that; its copies stay in the groups (the owner,
+ *   12-14: no more deleting them);
  * - each request is kept by its number (custom_id, what everything of ours
  *   goes by): its last status, how many times and when it went.
  *
- * The CRM cannot answer (down, slow): nothing is sent, the round is tried
- * again in RETRY_MINUTES. No CRM login in .env: the requests go as before,
- * `times` rounds.
+ * The CRM cannot answer (down, slow, our login refused): a request goes as
+ * before the CRM (the owner, 12-14: "при ошибке пусть отправит как раньше
+ * 8 раз") - up to the channel's `times` rounds, and only one younger than
+ * WITHOUT_CRM_HOURS; past that it waits for the CRM, tried again in
+ * RETRY_MINUTES, and goes on once the CRM calls it actual. No CRM login in
+ * .env: the requests go as before, `times` rounds.
  */
 final class SenderBotCrm
 {
@@ -38,8 +40,11 @@ final class SenderBotCrm
 
     public const OFF = 'off';
 
-    /** The CRM cannot say now: wait. */
+    /** The CRM does not know the request yet: wait. */
     public const UNKNOWN = 'unknown';
+
+    /** The CRM itself failed (login refused, down, slow): it may go the old way (goesWithoutCrm). */
+    public const DOWN = 'down';
 
     /** A request between its rounds is asked this often, seconds. */
     public const CHECK_EVERY = 300;
@@ -53,14 +58,11 @@ final class SenderBotCrm
     /** A request the CRM never knew is given up after this, hours. */
     private const MISSING_HOURS = 24;
 
+    /** While the CRM fails, only a request younger than this goes without it, hours: old ones wait for the CRM. */
+    private const WITHOUT_CRM_HOURS = 24;
+
     /** Requests asked in one look between the rounds. */
     private const SWEEP = 20;
-
-    /**
-     * A finished request whose copies may still stand is watched this long,
-     * hours: Telegram lets a bot delete its copies within 48 h.
-     */
-    private const WATCH_HOURS = 48;
 
     /** A request number the CRM knows (EGS22552); one without ("msg123") is not asked. */
     private const NUMBER = '/^[A-Z]{2,6}\d+$/';
@@ -72,6 +74,9 @@ final class SenderBotCrm
 
     /** Until when the CRM is taken for down (unix time). */
     private int $downUntil = 0;
+
+    /** Why it is: the requests not asked meanwhile keep the real reason, not "a moment ago". */
+    private string $downError = '';
 
     public function __construct(
         private readonly CrmApiClient $crm,
@@ -93,6 +98,18 @@ final class SenderBotCrm
             && app(CrmApiClient::class)->configured();
     }
 
+    /**
+     * The CRM failed for this request: does its round go all the same, as
+     * before the CRM - fewer than the channel's `times` rounds sent, and
+     * fresh?
+     */
+    public static function goesWithoutCrm(TelegramSenderBotPost $post): bool
+    {
+        return $post->sent_times < SenderBotRelay::options()['times']
+            && $post->created_at !== null
+            && $post->created_at->gt(now()->subHours(self::WITHOUT_CRM_HOURS));
+    }
+
     /** May a cargo request with this number be put under the CRM (a new one from the channel)? */
     public static function knowsNumber(?string $ref): bool
     {
@@ -102,7 +119,7 @@ final class SenderBotCrm
     /**
      * Right before a round: what the CRM says of the post's request now.
      *
-     * @return self::ACTUAL|self::OFF|self::UNKNOWN
+     * @return self::ACTUAL|self::OFF|self::UNKNOWN|self::DOWN
      */
     public function beforeRound(TelegramSenderBotPost $post): string
     {
@@ -117,7 +134,7 @@ final class SenderBotCrm
 
     /**
      * Between the rounds: the requests not asked for CHECK_EVERY are asked,
-     * and the ones that are no longer actual are taken out of the groups.
+     * and the ones that are no longer actual are stopped.
      *
      * @param callable(string): void $say
      *
@@ -180,12 +197,12 @@ final class SenderBotCrm
 
     /**
      * The request is not actual any more: each running or paused post of it
-     * is stopped and every copy of it still in the groups is queued to be
-     * deleted (SenderBotDelivery deletes them), its manager in the bot told.
+     * is stopped, its manager in the bot told. Its copies stay in the groups
+     * (the owner, 12-14: "пусть все останется").
      *
      * @param callable(string): void $say
      *
-     * @return bool anything was stopped or queued
+     * @return bool anything was stopped
      */
     public function takeOut(string $ref, callable $say): bool
     {
@@ -195,14 +212,12 @@ final class SenderBotCrm
         /* Not only the watched ones: a stopped request started again by its manager is stopped once more. */
         $posts = TelegramSenderBotPost::query()
             ->where('relay_ref', $ref)
-            ->where(fn (Builder $q) => $q
-                ->whereIn('status', TelegramSenderBotPost::OPEN)
-                ->orWhere('finished_at', '>=', now()->subHours(self::WATCH_HOURS)))
+            ->whereIn('status', TelegramSenderBotPost::OPEN)
             ->get();
         $changed = false;
 
         foreach ($posts as $post) {
-            $stopped = $post->isOpen() && TelegramSenderBotPost::query()
+            $stopped = TelegramSenderBotPost::query()
                 ->whereKey($post->id)
                 ->whereIn('status', TelegramSenderBotPost::OPEN)
                 ->update([
@@ -213,20 +228,7 @@ final class SenderBotCrm
                     'finished_at' => now(),
                 ]) > 0;
 
-            /* Copies left, and no deletion of them waiting already. */
-            $copies = ($post->delete_asked_at === null || $post->copies_deleted_at !== null)
-                && $post->sends()->whereNotNull('message_id')->whereNull('deleted_at')->exists();
-
-            if ($copies) {
-                TelegramSenderBotPost::query()->whereKey($post->id)->update([
-                    'delete_asked_at' => now(),
-                    'delete_asked_by' => TelegramSenderBotEvent::ACTOR_SYSTEM,
-                    'copies_deleted_at' => null,
-                    'delete_tries' => 0,
-                ]);
-            }
-
-            if (! $stopped && ! $copies) {
+            if (! $stopped) {
                 continue;
             }
 
@@ -234,7 +236,7 @@ final class SenderBotCrm
 
             SenderBotHistory::add('cargo_crm_off', post: $post, data: ['ref' => $ref, 'status' => $label]);
 
-            if ($stopped && $post->sent_times > 0) {
+            if ($post->sent_times > 0) {
                 $this->cargo->removed($post, $label);
             }
         }
@@ -244,8 +246,8 @@ final class SenderBotCrm
         }
 
         if ($changed) {
-            Log::info('Sender bot: a cargo request is not actual in the CRM, taken out of the groups', ['ref' => $ref, 'status' => $label]);
-            $say("cargo {$ref}: CRM says \"{$label}\", stopped, its copies go");
+            Log::info('Sender bot: a cargo request is not actual in the CRM, stopped, its copies stay', ['ref' => $ref, 'status' => $label]);
+            $say("cargo {$ref}: CRM says \"{$label}\", stopped, its copies stay");
         }
 
         return $changed;
@@ -312,8 +314,7 @@ final class SenderBotCrm
     }
 
     /**
-     * The cargo requests still to watch: running or paused under the CRM,
-     * or finished lately with copies that may still stand.
+     * The cargo requests still to watch: running or paused under the CRM.
      *
      * @return Builder<TelegramSenderBotPost>
      */
@@ -322,15 +323,14 @@ final class SenderBotCrm
         return TelegramSenderBotPost::query()
             ->whereNotNull('relay_ref')
             ->whereNull('delete_asked_at')
-            ->where(fn (Builder $q) => $q
-                ->where(fn (Builder $open) => $open->whereIn('status', TelegramSenderBotPost::OPEN)->where('until_crm', true))
-                ->orWhere('finished_at', '>=', now()->subHours(self::WATCH_HOURS)));
+            ->whereIn('status', TelegramSenderBotPost::OPEN)
+            ->where('until_crm', true);
     }
 
     private function ask(TelegramSenderBotCargo $cargo): void
     {
         if ($this->downUntil > now()->getTimestamp()) {
-            $cargo->forceFill(['crm_checked_at' => now(), 'crm_error' => 'CRM did not answer a moment ago'])->save();
+            $cargo->forceFill(['crm_checked_at' => now(), 'crm_error' => $this->downError !== '' ? $this->downError : 'CRM did not answer a moment ago'])->save();
 
             return;
         }
@@ -339,7 +339,8 @@ final class SenderBotCrm
             $row = $this->crm->findQuery($cargo->custom_id);
         } catch (Throwable $e) {
             Log::warning('Sender bot: the CRM did not say the status of a cargo request', ['ref' => $cargo->custom_id, 'error' => $e->getMessage()]);
-            $cargo->forceFill(['crm_checked_at' => now(), 'crm_error' => mb_substr($e->getMessage(), 0, 255)])->save();
+            $this->downError = mb_substr($e->getMessage(), 0, 255);
+            $cargo->forceFill(['crm_checked_at' => now(), 'crm_error' => $this->downError])->save();
             $this->downUntil = now()->getTimestamp() + self::DOWN_SECONDS;
 
             return;
@@ -371,7 +372,7 @@ final class SenderBotCrm
     }
 
     /**
-     * @return self::ACTUAL|self::OFF|self::UNKNOWN
+     * @return self::ACTUAL|self::OFF|self::UNKNOWN|self::DOWN
      */
     private function verdict(TelegramSenderBotCargo $cargo, TelegramSenderBotPost $post): string
     {
@@ -383,7 +384,7 @@ final class SenderBotCrm
         }
 
         if ($cargo->crm_error !== null) {
-            return self::UNKNOWN;
+            return self::DOWN;
         }
 
         return $cargo->status()?->isActual() ? self::ACTUAL : self::OFF;

@@ -46,8 +46,9 @@ use Throwable;
  *
  * Each request goes `times` rounds `interval` minutes apart (the owner,
  * 12-02: 5 times, every hour). With the CRM's login in .env it goes every
- * `interval` minutes for as long as the CRM calls it actual, and is taken
- * out of the groups once it is not (SenderBotCrm, the owner, 12-10); a
+ * `interval` minutes for as long as the CRM calls it actual, and is
+ * stopped once it is not, its copies left in the groups (SenderBotCrm, the
+ * owner, 12-10, 12-14); a
  * request of the test channel still goes `times` rounds. Its manager, when they are in the bot,
  * gets its card there and may stop it (SenderBotCargo); one who turned
  * their cargo off finds it waiting paused.

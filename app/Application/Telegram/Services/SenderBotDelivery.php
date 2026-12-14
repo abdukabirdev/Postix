@@ -32,7 +32,7 @@ use Throwable;
  *
  * A cargo request from the channel goes while the CRM says it is actual
  * (SenderBotCrm, the owner, 12-10): asked before each round, it goes again
- * and again; once it is not, it stops and its copies are deleted.
+ * and again; once it is not, it stops and its copies stay.
  */
 final class SenderBotDelivery
 {
@@ -304,8 +304,9 @@ final class SenderBotDelivery
 
     /**
      * A cargo request under the CRM, right before its round: actual - it
-     * goes; not - it is taken out of the groups; the CRM cannot say - the
-     * round waits a few minutes.
+     * goes; not - it is stopped; the CRM fails - it goes as before the CRM
+     * while it may (SenderBotCrm::goesWithoutCrm); otherwise the round
+     * waits a few minutes.
      */
     private function actualInCrm(TelegramSenderBotPost $post, callable $say): bool
     {
@@ -319,6 +320,13 @@ final class SenderBotDelivery
             $this->crm->takeOut((string) $post->relay_ref, $say);
 
             return false;
+        }
+
+        if ($verdict === SenderBotCrm::DOWN && SenderBotCrm::goesWithoutCrm($post)) {
+            Log::info('Sender bot: the CRM fails, a cargo round goes without it', ['post' => $post->id, 'ref' => $post->relay_ref, 'round' => $post->sent_times + 1]);
+            $say(sprintf('post #%d: the CRM fails, %s goes as before the CRM (round %d)', $post->id, $post->relay_ref, $post->sent_times + 1));
+
+            return true;
         }
 
         TelegramSenderBotPost::query()

@@ -372,7 +372,7 @@ final class SenderBotCargo
         $this->tellOwners($post, 'cargo_done');
     }
 
-    /** A request the CRM says is not actual any more: taken out of the groups (SenderBotCrm). */
+    /** A request the CRM says is not actual any more: stopped, its copies left (SenderBotCrm). */
     public function removed(TelegramSenderBotPost $post, string $status): void
     {
         $this->tellOwners($post, 'cargo_crm_off', ['status' => SenderBotCards::e($status)]);
