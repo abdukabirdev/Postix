@@ -10,6 +10,9 @@ use App\Models\Telegram\TelegramSecurityBotConnection;
 use App\Models\Telegram\TelegramSecurityBotUpdate;
 use DomainException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 /**
  * The profile bot (Zanjeer Security): a bot a person adds to their own
@@ -19,9 +22,10 @@ use Illuminate\Support\Carbon;
  *
  * The updates come by the webhook to izicrm.uz, which forwards them here
  * (our server does not get Telegram's webhooks); the webhook is set from
- * the panel when the token is connected. For now every update is only
- * kept (telegram_security_bot_updates) - what is done with a message
- * comes on top of this.
+ * the panel when the token is connected. Every update is kept
+ * (telegram_security_bot_updates) - of a profile without access only the
+ * profile itself (SecurityBotAccess); what the owner is told comes after
+ * (SecurityBotNotifier).
  */
 final class SecurityBotService
 {
@@ -56,7 +60,17 @@ final class SecurityBotService
 
     private const TEXT_LIMIT = 4000;
 
-    public function __construct(private readonly SecurityBotSettings $settings) {}
+    /** The business messages: kept only for a profile let in. */
+    private const PROFILE_MESSAGES = [
+        TelegramSecurityBotUpdate::BUSINESS_MESSAGE,
+        TelegramSecurityBotUpdate::BUSINESS_EDITED,
+        TelegramSecurityBotUpdate::BUSINESS_DELETED,
+    ];
+
+    public function __construct(
+        private readonly SecurityBotSettings $settings,
+        private readonly SecurityBotAccess $access,
+    ) {}
 
     /**
      * The token typed in the panel. Its webhook is pointed at izicrm.uz
@@ -147,6 +161,46 @@ final class SecurityBotService
      *
      * @throws BotApiError
      */
+    /**
+     * The chain Telegram -> izicrm -> postix, checked from this end: a
+     * test update to the izicrm address, which izicrm hands back here
+     * with the secret (the webhook takes it and keeps nothing). Telegram
+     * never sees izicrm's failures - izicrm answers it 200 whatever
+     * happens - so this is the only way to see them.
+     *
+     * @return array{url: string, status: int|null, location: string|null, body: string|null, error: string|null, came_back: bool, ms: int}
+     */
+    public function ping(): array
+    {
+        $id = Str::random(24);
+        $started = microtime(true);
+        $status = $location = $body = $error = null;
+
+        try {
+            $response = Http::timeout(20)
+                ->withOptions(['allow_redirects' => false])
+                ->acceptJson()
+                ->asJson()
+                ->post(self::webhookUrl(), ['update_id' => 0, 'postix_ping' => $id]);
+
+            $status = $response->status();
+            $location = $response->header('Location') ?: null;
+            $body = mb_substr($response->body(), 0, 300);
+        } catch (\Throwable $e) {
+            $error = mb_substr($e->getMessage(), 0, 300);
+        }
+
+        return [
+            'url' => self::webhookUrl(),
+            'status' => $status,
+            'location' => $location,
+            'body' => $body,
+            'error' => $error,
+            'came_back' => $this->settings->lastPing()['id'] === $id,
+            'ms' => (int) round((microtime(true) - $started) * 1000),
+        ];
+    }
+
     public function webhookInfo(): ?array
     {
         $api = $this->settings->api();
@@ -183,7 +237,7 @@ final class SecurityBotService
      * updates that profile; a deletion marks the messages it took away.
      * What the owner is told comes after (SecurityBotNotifier).
      *
-     * @return TelegramSecurityBotUpdate|null the row kept; null: this update was kept before
+     * @return TelegramSecurityBotUpdate|null the row kept; null: kept before, or of a profile without access
      */
     public function handleUpdate(array $update): ?TelegramSecurityBotUpdate
     {
@@ -198,9 +252,16 @@ final class SecurityBotService
 
         if ($type === TelegramSecurityBotUpdate::BUSINESS_CONNECTION && $connectionId !== null) {
             $connection = $this->keepConnection($body);
+            $this->access->settle($connection, recheck: true);
         } elseif ($connectionId !== null) {
             $connection = TelegramSecurityBotConnection::query()->where('connection_id', $connectionId)->first()
                 ?? $this->fetchConnection($connectionId);
+        }
+
+        /* Someone not let in (yet): their chats are not ours to keep. */
+        if (in_array($type, self::PROFILE_MESSAGES, true)
+            && ($connection === null || ! SecurityBotAccess::granted($this->access->settle($connection)))) {
+            return null;
         }
 
         $chat = is_array($body['chat'] ?? null) ? $body['chat'] : (is_array($body['message']['chat'] ?? null) ? $body['message']['chat'] : null);
@@ -220,6 +281,7 @@ final class SecurityBotService
             'outgoing' => $isMessage && $connection !== null && isset($from['id']) ? (int) $from['id'] === $connection->user_id : null,
             'message_id' => $isMessage && isset($body['message_id']) ? (int) $body['message_id'] : null,
             'kind' => $isMessage ? self::kind($body) : null,
+            'file_uid' => $isMessage ? self::file($body)['uid'] : null,
             'text' => self::text($type, $body),
             'payload' => json_encode($update, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
             'created_at' => $now,
@@ -234,18 +296,86 @@ final class SecurityBotService
         }
 
         if ($type === TelegramSecurityBotUpdate::BUSINESS_DELETED && $connectionId !== null && isset($chat['id'])) {
-            TelegramSecurityBotUpdate::query()
-                ->where('connection_id', $connectionId)
-                ->where('chat_id', (int) $chat['id'])
-                ->whereIn('message_id', self::deletedIds($body))
-                ->whereIn('type', [TelegramSecurityBotUpdate::BUSINESS_MESSAGE, TelegramSecurityBotUpdate::BUSINESS_EDITED])
-                ->whereNull('deleted_at')
-                ->update(['deleted_at' => $now]);
+            $this->markDeleted($connectionId, (int) $chat['id'], self::deletedIds($body), (int) $update['update_id'], $now);
         }
 
         $this->settings->setState(['update_at' => $now->toIso8601String(), 'update_type' => $type]);
 
         return TelegramSecurityBotUpdate::query()->where('update_id', (int) $update['update_id'])->first();
+    }
+
+    /**
+     * The messages a deletion took away: marked deleted, and by whom as
+     * far as it can be told - the owner's own messages by the owner, the
+     * other side's by the other side, both at once: the chat cleared.
+     */
+    private function markDeleted(string $connectionId, int $chatId, array $ids, int $updateId, Carbon $now): void
+    {
+        $originals = TelegramSecurityBotUpdate::query()
+            ->where('connection_id', $connectionId)
+            ->where('chat_id', $chatId)
+            ->whereIn('message_id', $ids)
+            ->whereIn('type', [TelegramSecurityBotUpdate::BUSINESS_MESSAGE, TelegramSecurityBotUpdate::BUSINESS_EDITED])
+            ->whereNull('deleted_at');
+
+        $own = (clone $originals)->where('outgoing', true)->distinct()->pluck('message_id')->all();
+        $other = (clone $originals)->where(fn ($q) => $q->where('outgoing', false)->orWhereNull('outgoing'))->distinct()->pluck('message_id')->all();
+
+        (clone $originals)->where('outgoing', true)->update(['deleted_at' => $now, 'deleted_by' => TelegramSecurityBotUpdate::DELETED_BY_OWNER]);
+        (clone $originals)->update(['deleted_at' => $now, 'deleted_by' => TelegramSecurityBotUpdate::DELETED_BY_OTHER]);
+
+        $by = match (true) {
+            $own !== [] && $other !== [] => TelegramSecurityBotUpdate::DELETED_BY_MIXED,
+            $own !== [] => TelegramSecurityBotUpdate::DELETED_BY_OWNER,
+            $other !== [] => TelegramSecurityBotUpdate::DELETED_BY_OTHER,
+            default => null,
+        };
+
+        TelegramSecurityBotUpdate::query()->where('update_id', $updateId)->update(['deleted_by' => $by]);
+
+        Log::info('Security bot deletion', [
+            'profile' => $connectionId,
+            'chat' => $chatId,
+            'messages' => count($ids),
+            'own' => count($own),
+            'other' => count($other),
+            'unknown' => count($ids) - count($own) - count($other),
+            'by' => $by,
+        ]);
+    }
+
+    /**
+     * The file a message carries: the largest photo, or the one file of its
+     * kind - its id to send again, its lasting id, size, name and type.
+     *
+     * @return array{id: string|null, uid: string|null, size: int|null, name: string|null, mime: string|null}
+     */
+    public static function file(array $message): array
+    {
+        $file = null;
+
+        if (is_array($message['photo'] ?? null) && $message['photo'] !== []) {
+            $sizes = $message['photo'];
+            $file = end($sizes);
+        } else {
+            foreach (['video', 'video_note', 'voice', 'audio', 'document', 'animation', 'sticker'] as $kind) {
+                if (is_array($message[$kind] ?? null)) {
+                    $file = $message[$kind];
+
+                    break;
+                }
+            }
+        }
+
+        $file = is_array($file) ? $file : [];
+
+        return [
+            'id' => isset($file['file_id']) ? (string) $file['file_id'] : null,
+            'uid' => isset($file['file_unique_id']) ? mb_substr((string) $file['file_unique_id'], 0, 64) : null,
+            'size' => isset($file['file_size']) ? (int) $file['file_size'] : null,
+            'name' => isset($file['file_name']) ? (string) $file['file_name'] : null,
+            'mime' => isset($file['mime_type']) ? (string) $file['mime_type'] : null,
+        ];
     }
 
     /**
@@ -280,6 +410,8 @@ final class SecurityBotService
     private function keepConnection(array $found): TelegramSecurityBotConnection
     {
         $user = is_array($found['user'] ?? null) ? $found['user'] : [];
+        $enabled = (bool) ($found['is_enabled'] ?? true);
+        $before = TelegramSecurityBotConnection::query()->where('connection_id', (string) $found['id'])->value('disconnected_at');
 
         return TelegramSecurityBotConnection::query()->updateOrCreate(
             ['connection_id' => (string) $found['id']],
@@ -290,7 +422,9 @@ final class SecurityBotService
                 'username' => isset($user['username']) ? mb_substr((string) $user['username'], 0, 64) : null,
                 /* Bot API 9: rights; before it only can_reply. */
                 'rights' => is_array($found['rights'] ?? null) ? $found['rights'] : ['can_reply' => (bool) ($found['can_reply'] ?? false)],
-                'is_enabled' => (bool) ($found['is_enabled'] ?? true),
+                'is_enabled' => $enabled,
+                /* Taken off the profile: when, for the data kept 30 days after. */
+                'disconnected_at' => $enabled ? null : ($before ?? now()),
                 'language' => str_starts_with(strtolower((string) ($user['language_code'] ?? '')), 'uz') ? 'uz' : 'ru',
                 'connected_at' => isset($found['date']) ? Carbon::createFromTimestamp((int) $found['date']) : now(),
             ],

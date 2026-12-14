@@ -22,6 +22,9 @@ final class SecurityBotSettings
 
     public const STATE_KEY = 'security_bot.state';
 
+    /** The last chain check that came back through izicrm: see SecurityBotService::ping(). */
+    public const PING_KEY = 'security_bot.ping';
+
     /** What the owner is told: see options(). */
     public const OPTIONS_KEY = 'security_bot.options';
 
@@ -142,6 +145,20 @@ final class SecurityBotSettings
             array_replace($this->state(), $changes),
             static fn ($value) => $value !== null,
         ));
+    }
+
+    public function notePing(string $id): void
+    {
+        TelegramSetting::set(self::PING_KEY, ['id' => $id, 'at' => now()->toIso8601String()]);
+    }
+
+    /** @return array{id: string|null, at: string|null} */
+    public function lastPing(): array
+    {
+        $ping = TelegramSetting::get(self::PING_KEY);
+        $ping = is_array($ping) ? $ping : [];
+
+        return ['id' => $ping['id'] ?? null, 'at' => $ping['at'] ?? null];
     }
 
     /** The tokens of every other bot of this project: one bot, one webhook. */
