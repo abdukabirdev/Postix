@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use Throwable;
 
 /**
  * The CRM's own API (config/services.php "crm"): POST /v1/login with the
@@ -79,6 +80,69 @@ final class CrmApiClient
     }
 
     /**
+     * A fresh login with the .env login, for the developer's check
+     * (/api/telegram/report/crm-login): what the CRM answered. Never the
+     * password or the token; the bot's cached token is left as it is.
+     *
+     * @return array<string, mixed>
+     */
+    public function checkLogin(): array
+    {
+        $email = (string) config('services.crm.email');
+        $password = (string) config('services.crm.password');
+        $result = [
+            'checked_at' => now()->toIso8601String(),
+            'configured' => $this->configured(),
+            'url' => $this->baseUrl() . '/v1/login',
+            'email' => self::mask($email),
+            /* A password cut or padded by .env (a # or a space in it) shows here. */
+            'password_length' => mb_strlen($password),
+            'password_has_edge_spaces' => $password !== trim($password),
+            'config_cached' => app()->configurationIsCached(),
+            'token_cached' => Cache::has(self::TOKEN_KEY),
+            'ok' => false,
+            'status' => null,
+            'message' => null,
+            'token_given' => false,
+            'ms' => null,
+            'error' => null,
+        ];
+
+        if (! $result['configured']) {
+            $result['error'] = 'CRM_API_URL, CRM_API_EMAIL or CRM_API_PASSWORD is empty';
+
+            return $result;
+        }
+
+        $started = microtime(true);
+
+        try {
+            $response = $this->loginRequest();
+        } catch (Throwable $e) {
+            $result['ms'] = (int) round((microtime(true) - $started) * 1000);
+            $result['error'] = mb_substr($e->getMessage(), 0, 300);
+
+            return $result;
+        }
+
+        $message = $response->json('message');
+        $token = $this->tokenOf($response);
+
+        Log::info('CRM login check', ['status' => $response->status()]);
+
+        return [
+            ...$result,
+            'ok' => $response->successful() && $token !== null,
+            'status' => $response->status(),
+            'message' => is_string($message) ? mb_substr($message, 0, 300) : null,
+            /* Not JSON (an HTML error page): its start. */
+            'body_start' => $response->json() === null ? mb_substr($response->body(), 0, 300) : null,
+            'token_given' => $token !== null,
+            'ms' => (int) round((microtime(true) - $started) * 1000),
+        ];
+    }
+
+    /**
      * @param array<string, mixed> $query
      * @param bool $log every request and answer in the log (the sender bot
      *        asks often: only a failure is written for it)
@@ -141,24 +205,39 @@ final class CrmApiClient
             throw new RuntimeException('CRM API is not configured: CRM_API_URL, CRM_API_EMAIL, CRM_API_PASSWORD');
         }
 
-        $response = Http::baseUrl($this->baseUrl())
+        $response = $this->loginRequest();
+
+        Log::info('Sales turn: CRM login', ['status' => $response->status()]);
+
+        if ($response->failed()) {
+            /* What the CRM says ("Invalid credentials"): seen in the report without a server login. */
+            $said = $response->json('message');
+            $said = is_string($said) && $said !== '' ? ': ' . mb_substr($said, 0, 200) : '';
+
+            throw new RuntimeException("CRM API login failed with status {$response->status()}{$said}");
+        }
+
+        return $this->tokenOf($response)
+            ?? throw new RuntimeException('CRM API login answered without a token');
+    }
+
+    private function loginRequest(): Response
+    {
+        return Http::baseUrl($this->baseUrl())
             ->acceptJson()
             ->timeout(self::TIMEOUT_SECONDS)
             ->post('v1/login', [
                 'email' => (string) config('services.crm.email'),
                 'password' => (string) config('services.crm.password'),
             ]);
+    }
 
-        Log::info('Sales turn: CRM login', ['status' => $response->status()]);
-
-        if ($response->failed()) {
-            throw new RuntimeException("CRM API login failed with status {$response->status()}");
-        }
-
-        /*
-         * Wherever the CRM puts it: {"token"}, {"access_token"} or the
-         * same under "data".
-         */
+    /**
+     * Wherever the CRM puts it: {"token"}, {"access_token"} or the same
+     * under "data".
+     */
+    private function tokenOf(Response $response): ?string
+    {
         foreach (['token', 'access_token', 'data.token', 'data.access_token'] as $key) {
             $token = $response->json($key);
 
@@ -167,7 +246,19 @@ final class CrmApiClient
             }
         }
 
-        throw new RuntimeException('CRM API login answered without a token');
+        return null;
+    }
+
+    /** bot@example.com -> bo***@example.com */
+    private static function mask(string $email): string
+    {
+        if ($email === '') {
+            return '';
+        }
+
+        [$name, $domain] = array_pad(explode('@', $email, 2), 2, '');
+
+        return mb_substr($name, 0, 2) . '***' . ($domain !== '' ? '@' . $domain : '');
     }
 
     private function baseUrl(): string

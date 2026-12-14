@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\Telegram\AccountsReportController;
 use App\Http\Controllers\Api\Telegram\AiReportController;
 use App\Http\Controllers\Api\Telegram\ChatReaderController;
 use App\Http\Controllers\Api\Telegram\ContactSyncDevReportController;
+use App\Http\Controllers\Api\Telegram\CrmLoginReportController;
 use App\Http\Controllers\Api\Telegram\GroupInviteReportController;
 use App\Http\Controllers\Api\Telegram\OutreachController;
 use App\Http\Controllers\Api\Telegram\SenderBotReportController;
@@ -71,6 +72,11 @@ Route::get('/telegram/report/invite-people', InvitePeopleReportController::class
 Route::get('/telegram/report/spambot', SpamBotReportController::class)
     ->middleware('throttle:30,1')
     ->name('telegram.report.spambot');
+
+// A fresh CRM login and what the CRM answered (never the password or the token), the same token.
+Route::get('/telegram/report/crm-login', CrmLoginReportController::class)
+    ->middleware('throttle:10,1')
+    ->name('telegram.report.crm-login');
 
 // The contact sync's report for the developer, the same token.
 Route::get('/telegram/report/contact-sync', ContactSyncDevReportController::class)
