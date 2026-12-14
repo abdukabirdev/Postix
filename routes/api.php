@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\Telegram\ContactSyncDevReportController;
 use App\Http\Controllers\Api\Telegram\CrmLoginReportController;
 use App\Http\Controllers\Api\Telegram\GroupInviteReportController;
 use App\Http\Controllers\Api\Telegram\OutreachController;
+use App\Http\Controllers\Api\Telegram\SecurityBotWebhookController;
 use App\Http\Controllers\Api\Telegram\SenderBotReportController;
 use App\Http\Controllers\Api\Telegram\SenderBotWebhookController;
 use App\Http\Controllers\Api\Telegram\SilentPeopleReportController;
@@ -32,6 +33,10 @@ Route::post('/telegram/webhook', TelegramBotWebhookController::class)
 // The sender bot's updates, forwarded by izicrm.uz (our own server does not get Telegram's webhooks).
 Route::post('/telegram/sender-bot/webhook', [SenderBotWebhookController::class, 'handle'])
     ->name('telegram.sender-bot.webhook');
+
+// The profile bot's updates (Zanjeer Security), forwarded by izicrm.uz the same way.
+Route::post('/telegram/security-bot/webhook', [SecurityBotWebhookController::class, 'handle'])
+    ->name('telegram.security-bot.webhook');
 
 // The group invites' report for the developer: TELEGRAM_REPORT_TOKEN as a bearer token, read only.
 Route::get('/telegram/report/group-invites', GroupInviteReportController::class)

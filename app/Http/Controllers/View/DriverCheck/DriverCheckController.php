@@ -452,6 +452,16 @@ final class DriverCheckController extends Controller
         return view('pages.driver-check.sender-bot', ['part' => self::SENDER_PAGES[$page], 'page' => $page]);
     }
 
+    /** The profile bot (Zanjeer Security): one view, one page of it each. */
+    public const SECURITY_PAGES = ['connection', 'profiles', 'inbox'];
+
+    public function securityBot(string $page = 'connection')
+    {
+        abort_unless(in_array($page, self::SECURITY_PAGES, true), 404);
+
+        return view('pages.driver-check.security-bot', ['page' => $page]);
+    }
+
     public function groupJoin()
     {
         return view(

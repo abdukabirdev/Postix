@@ -180,6 +180,16 @@ final class DriverCheckNav
                 ['sender_flow', 'sender-bot/how', 'book'],
             ],
         ]],
+        /* Zanjeer Security (12-14): a zone of its own, apart from the drivers and the groups. */
+        ['security_bot', 'security', 'shield', [
+            'bot' => [
+                ['security_connection', 'security-bot', 'key'],
+                ['security_profiles', 'security-bot/profiles', 'users'],
+            ],
+            'data' => [
+                ['security_inbox', 'security-bot/inbox', 'inbox'],
+            ],
+        ]],
         ['telegram', 'system', 'telegram', [
             'accounts' => [
                 ['sessions', 'sessions', 'key'],

@@ -131,6 +131,7 @@ class DriverCheckPagesTest extends TestCase
             route('api.telegram.group-invites.check-left'),
             route('api.telegram.group-join.settings'),
             route('api.telegram.group-invites.bot.update'),
+            route('api.telegram.security-bot.update'),
             route('api.telegram.queue.summary'),
         ] as $endpoint) {
             $response->assertSee(str_replace('/', '\/', $endpoint), false);

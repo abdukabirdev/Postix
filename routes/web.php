@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\Telegram\GroupInviteAnalysisController;
 use App\Http\Controllers\Api\Telegram\GroupInviteRankingController;
 use App\Http\Controllers\Api\Telegram\DriverGroupController;
 use App\Http\Controllers\Api\Telegram\GroupInviteBotController;
+use App\Http\Controllers\Api\Telegram\SecurityBotController;
 use App\Http\Controllers\Api\Telegram\SenderBotChatController;
 use App\Http\Controllers\Api\Telegram\SenderBotController;
 use App\Http\Controllers\Api\Telegram\GroupInviteMemberController;
@@ -493,6 +494,17 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 "/sender-bot/{$senderPath}",
                 [DriverCheckController::class, 'senderBot']
             )->defaults('page', $senderPage)->name('driver-check.sender-bot.' . str_replace('_', '-', $senderPage));
+        }
+
+        /*
+         * The profile bot (Zanjeer Security): a bot added to a Telegram
+         * profile, getting every message of its private chats.
+         */
+        foreach (['connection' => '', 'profiles' => '/profiles', 'inbox' => '/inbox'] as $securityPage => $securityPath) {
+            Route::get(
+                "/security-bot{$securityPath}",
+                [DriverCheckController::class, 'securityBot']
+            )->defaults('page', $securityPage)->name('driver-check.security-bot' . ($securityPath === '' ? '' : '.' . $securityPage));
         }
 
         /*
@@ -1136,6 +1148,23 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::post('/posts/{senderBotPost}/{action}', 'postAction')
                     ->whereIn('action', ['pause', 'resume', 'now', 'delete'])
                     ->name('api.telegram.sender-bot.posts.action');
+            });
+
+        /*
+         * The profile bot (Zanjeer Security): the token, the webhook, the profiles, what came in.
+         */
+        Route::prefix('/security-bot')
+            ->controller(SecurityBotController::class)
+            ->group(function () {
+                Route::get('/', 'show')->name('api.telegram.security-bot');
+                Route::patch('/', 'update')->name('api.telegram.security-bot.update');
+                Route::put('/token', 'connect')->name('api.telegram.security-bot.connect');
+                Route::delete('/token', 'disconnect')->name('api.telegram.security-bot.disconnect');
+                Route::get('/hook', 'webhook')->name('api.telegram.security-bot.hook');
+                Route::post('/hook', 'setWebhook')->name('api.telegram.security-bot.hook.set');
+                Route::get('/profiles', 'profiles')->name('api.telegram.security-bot.profiles');
+                Route::get('/inbox', 'inbox')->name('api.telegram.security-bot.inbox');
+                Route::get('/inbox/{securityBotUpdate}', 'payload')->name('api.telegram.security-bot.inbox.show');
             });
 
         /*

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Services;
 
+use App\Application\Telegram\SecurityBot\SecurityBotSettings;
 use App\Application\Telegram\Support\BotApi;
 use App\Models\Telegram\TelegramListener;
 use App\Models\Telegram\TelegramSetting;
@@ -362,6 +363,7 @@ final class SenderBotSettings
             (string) config('telegram.bots.mybot.token'),
             (string) config('services.telegram.alerts.bot_token'),
             (string) app(JoinBotSettings::class)->token(),
+            (string) app(SecurityBotSettings::class)->token(),
         ], static fn (string $token) => $token !== '' && $token !== 'YOUR-BOT-TOKEN'));
     }
 }
