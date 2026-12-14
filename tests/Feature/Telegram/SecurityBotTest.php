@@ -2,15 +2,21 @@
 
 namespace Tests\Feature\Telegram;
 
+use App\Application\Telegram\SecurityBot\SecurityBotAccess;
+use App\Application\Telegram\SecurityBot\SecurityBotMedia;
 use App\Application\Telegram\SecurityBot\SecurityBotService;
 use App\Application\Telegram\SecurityBot\SecurityBotSettings;
 use App\Application\Telegram\Services\SenderBotSettings;
 use App\Models\Role;
+use App\Models\Telegram\TelegramSecurityBotBurst;
 use App\Models\Telegram\TelegramSecurityBotConnection;
 use App\Models\Telegram\TelegramSecurityBotUpdate;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
@@ -36,6 +42,9 @@ final class SecurityBotTest extends TestCase
     /** @var array<string, callable> */
     private array $answers = [];
 
+    /** The files kept and the exports made here: a folder of their own, gone after. */
+    private string $storage;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -43,13 +52,33 @@ final class SecurityBotTest extends TestCase
         (include database_path('migrations/2026_10_05_100000_create_telegram_settings_table.php'))->up();
         (include database_path('migrations/2026_12_14_100000_create_telegram_security_bot_tables.php'))->up();
         (include database_path('migrations/2026_12_14_120000_add_deletion_notices_to_telegram_security_bot.php'))->up();
+        (include database_path('migrations/2026_12_14_140000_add_owner_tools_to_telegram_security_bot.php'))->up();
+
+        $this->storage = sys_get_temp_dir() . '/security-bot-test-' . uniqid();
+        $this->app->useStoragePath($this->storage);
 
         /* No breath between two messages to the owner here. */
         config(['services.telegram.security_bot_gap_ms' => 0]);
 
+        /* The admin of the bots is the test profile's owner: let in at once. */
+        $this->app->make(SenderBotSettings::class)->saveNotify((string) self::OWNER, null, true);
+
+        /* The base's operators: the one getBusinessConnection answers with is one of them. */
+        Schema::create('operation_users', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name');
+            $table->string('name_normalized')->nullable();
+            $table->string('role', 16)->default('operation');
+            $table->unsignedBigInteger('telegram_id')->nullable();
+            $table->string('telegram_username')->nullable();
+            $table->boolean('is_active')->default(true);
+            $table->timestamps();
+        });
+        DB::table('operation_users')->insert(['name' => 'Late', 'telegram_id' => 7003, 'created_at' => now(), 'updated_at' => now()]);
+
         Http::fake(function (Request $request) {
             $method = basename(parse_url($request->url(), PHP_URL_PATH));
-            $params = $request->data();
+            $params = self::flat($request->data());
             $this->sent[] = ['method' => $method, 'params' => $params];
 
             if (isset($this->answers[$method])) {
@@ -64,6 +93,13 @@ final class SecurityBotTest extends TestCase
         });
     }
 
+    protected function tearDown(): void
+    {
+        File::deleteDirectory($this->storage);
+
+        parent::tearDown();
+    }
+
     public function test_a_forwarded_update_needs_the_secret_and_is_kept_once(): void
     {
         $this->connected();
@@ -74,7 +110,7 @@ final class SecurityBotTest extends TestCase
         $this->assertSame(0, TelegramSecurityBotUpdate::query()->count());
 
         $this->webhook($update)->assertOk()->assertExactJson(['ok' => true]);
-        $this->webhook($update)->assertOk()->assertJson(['skipped' => 'duplicate']);
+        $this->webhook($update)->assertOk()->assertJson(['skipped' => true]);
 
         $row = TelegramSecurityBotUpdate::query()->sole();
         $this->assertSame(TelegramSecurityBotUpdate::BUSINESS_MESSAGE, $row->type);
@@ -114,9 +150,12 @@ final class SecurityBotTest extends TestCase
         $this->assertNull($rows[5]->outgoing);
         $this->assertNotNull($profile->fresh()->last_update_at);
 
-        /* Taken off the profile: the same profile, switched off. */
+        /* Taken off the profile: the same profile, switched off, the owner told what becomes of the rest. */
+        $this->sent = [];
         $this->webhook(['update_id' => 6, 'business_connection' => [...$this->connection('bc-1', self::OWNER), 'is_enabled' => false]]);
         $this->assertFalse(TelegramSecurityBotConnection::query()->sole()->is_enabled);
+        $this->assertNotNull(TelegramSecurityBotConnection::query()->sole()->disconnected_at);
+        $this->assertStringContainsString('Бот отключён от профиля', $this->only('sendMessage')['text']);
     }
 
     public function test_a_message_of_a_profile_not_seen_yet_asks_telegram_who_it_is(): void
@@ -247,8 +286,13 @@ final class SecurityBotTest extends TestCase
         $this->assertSame(self::OWNER, $notice['chat_id']);
         $this->assertSame('HTML', $notice['parse_mode']);
         $this->assertStringContainsString('Удалено сообщение', $notice['text']);
-        $this->assertStringContainsString('<b>Client Bek</b>', $notice['text']);
+        $this->assertStringContainsString('<a href="tg://user?id=' . self::CLIENT . '">Client Bek</a>', $notice['text']);
         $this->assertStringContainsString('<blockquote>Narxi 200$ &lt;b&gt;ok&lt;/b&gt;</blockquote>', $notice['text']);
+        $this->assertMatchesRegularExpression('~</blockquote>\n<i>🕓 [0-9.,: ]+ · 🗑 [0-9:]+</i>$~u', $notice['text']);
+        $buttons = collect($notice['reply_markup']['inline_keyboard'])->flatten(1);
+        $this->assertSame('tg://user?id=' . self::CLIENT, $buttons->firstWhere('text', '💬 Открыть чат')['url']);
+        $this->assertSame('sb:mute:' . self::CLIENT, $buttons->firstWhere('text', '🔕 Не присылать по этому чату')['callback_data']);
+        $this->assertStringNotContainsString('ID ', $notice['text']);
 
         $deletion = TelegramSecurityBotUpdate::query()->where('update_id', 3)->sole();
         $this->assertSame(TelegramSecurityBotUpdate::NOTICE_SENT, $deletion->notice);
@@ -272,7 +316,7 @@ final class SecurityBotTest extends TestCase
         $this->webhook(['update_id' => 5, 'deleted_business_messages' => $this->deletion([1])]);
         $text = $this->only('sendMessage')['text'];
         $this->assertStringContainsString('<blockquote>250$</blockquote>', $text);
-        $this->assertStringContainsString('было изменено', $text);
+        $this->assertStringContainsString(' · изменено</i>', $text);
 
         /* The owner's own message: not by default. */
         $this->sent = [];
@@ -283,7 +327,7 @@ final class SecurityBotTest extends TestCase
         $this->app->make(SecurityBotSettings::class)->saveOptions(true, true);
         $this->webhook(['update_id' => 7, 'business_message' => $this->businessMessage('Yana', from: self::OWNER, id: 3)]);
         $this->webhook(['update_id' => 8, 'deleted_business_messages' => $this->deletion([3])]);
-        $this->assertStringContainsString('ваше сообщение', $this->only('sendMessage')['text']);
+        $this->assertStringContainsString(' · ваше</i>', $this->only('sendMessage')['text']);
 
         /* Switched off: nothing. */
         $this->app->make(SecurityBotSettings::class)->saveOptions(false, false);
@@ -316,11 +360,18 @@ final class SecurityBotTest extends TestCase
         $this->webhook(['update_id' => 6, 'deleted_business_messages' => $this->deletion([7, 6, 99])]);
 
         $this->assertSame(['sendMessage', 'sendMessage', 'sendVoice'], array_column($this->sent, 'method'));
-        $this->assertStringContainsString('Удалено сообщений: 3', $this->sent[0]['params']['text']);
-        $this->assertStringContainsString('Из них 1 пришли до подключения бота', $this->sent[0]['params']['text']);
+        $this->assertStringContainsString('Удалено 3 сообщения', $this->sent[0]['params']['text']);
+        $this->assertStringContainsString('Без текста: 1', $this->sent[0]['params']['text']);
         $this->assertStringContainsString('<blockquote>Birinchi</blockquote>', $this->sent[1]['params']['text']);
         $this->assertSame('voice-1', $this->sent[2]['params']['voice']);
-        $this->assertStringContainsString('<b>2.</b>', $this->sent[2]['params']['caption']);
+        $this->assertStringStartsWith('<i>🕓', $this->sent[2]['params']['caption']);
+
+        /* A long text comes folded (a minute on: not a mass deletion). */
+        $this->travel(2)->minutes();
+        $this->webhook(['update_id' => 7, 'business_message' => $this->businessMessage(str_repeat('Uzun matn. ', 80), from: self::CLIENT, id: 8)]);
+        $this->sent = [];
+        $this->webhook(['update_id' => 8, 'deleted_business_messages' => $this->deletion([8])]);
+        $this->assertStringContainsString('<blockquote expandable>Uzun matn.', $this->only('sendMessage')['text']);
     }
 
     public function test_a_file_telegram_will_not_take_is_said_in_words(): void
@@ -332,7 +383,9 @@ final class SecurityBotTest extends TestCase
 
         $this->webhook(['update_id' => 3, 'deleted_business_messages' => $this->deletion([1])]);
 
-        $this->assertStringContainsString('VOICE_MESSAGES_FORBIDDEN', $this->only('sendMessage')['text']);
+        $text = $this->only('sendMessage')['text'];
+        $this->assertStringContainsString('Голосовое — Telegram не дал переслать', $text);
+        $this->assertStringNotContainsString('VOICE_MESSAGES_FORBIDDEN', $text);
         $this->assertSame(TelegramSecurityBotUpdate::NOTICE_SENT, TelegramSecurityBotUpdate::query()->where('update_id', 3)->value('notice'));
     }
 
@@ -350,8 +403,17 @@ final class SecurityBotTest extends TestCase
         $this->assertSame(1, $deletion->notify_tries);
 
         unset($this->answers['sendMessage']);
+
+        /* One being sent right now (tried, no error yet) is not taken by the retry. */
+        $this->webhook(['update_id' => 30, 'business_message' => $this->businessMessage('Hozir', from: self::CLIENT, id: 30)]);
+        $this->app->make(SecurityBotSettings::class)->saveOptions(false, false);
+        $this->webhook(['update_id' => 31, 'deleted_business_messages' => $this->deletion([30])]);
+        $this->app->make(SecurityBotSettings::class)->saveOptions(true, false);
+        TelegramSecurityBotUpdate::query()->where('update_id', 31)->update(['notice' => null, 'notified_at' => null, 'notify_tries' => 1]);
+
         $this->sent = [];
         $this->artisan('telegram:security-bot-notices')->assertSuccessful();
+        $this->assertNull(TelegramSecurityBotUpdate::query()->where('update_id', 31)->value('notice'));
 
         $this->assertStringContainsString('<blockquote>Salom</blockquote>', $this->only('sendMessage')['text']);
         $this->assertSame(TelegramSecurityBotUpdate::NOTICE_SENT, $deletion->fresh()->notice);
@@ -384,7 +446,7 @@ final class SecurityBotTest extends TestCase
 
         $greeting = $this->only('sendMessage');
         $this->assertSame(self::OWNER, $greeting['chat_id']);
-        $this->assertStringContainsString('Bot profilingizga ulandi', $greeting['text']);
+        $this->assertStringContainsString('Zanjeer Security ulandi', $greeting['text']);
         $this->assertNotNull(TelegramSecurityBotConnection::query()->sole()->welcomed_at);
 
         /* The rights changed: no second greeting. */
@@ -393,13 +455,26 @@ final class SecurityBotTest extends TestCase
         $this->assertSame([], $this->sent);
 
         $this->webhook(['update_id' => 3, 'message' => ['message_id' => 1, 'from' => ['id' => self::OWNER, 'first_name' => 'Owner'], 'chat' => ['id' => self::OWNER, 'type' => 'private'], 'text' => '/start']]);
-        $this->assertStringContainsString('профиль подключён', $this->only('sendMessage')['text']);
+        $this->assertStringContainsString('Профиль подключён', $this->only('sendMessage')['text']);
 
         $this->sent = [];
         $this->webhook(['update_id' => 4, 'message' => ['message_id' => 1, 'from' => ['id' => 5555, 'first_name' => 'Stranger'], 'chat' => ['id' => 5555, 'type' => 'private'], 'text' => '/start']]);
         $start = $this->only('sendMessage');
         $this->assertSame(5555, $start['chat_id']);
-        $this->assertStringContainsString('@zanjeer_security_bot', $start['text']);
+        $this->assertStringContainsString('<code>@zanjeer_security_bot</code>', $start['text']);
+        $this->assertStringContainsString('<a href="tg://settings/edit">', $start['text']);
+        $this->assertSame('tg://settings/edit', $start['reply_markup']['inline_keyboard'][0][0]['url']);
+
+        /* A Telegram that will not take the tg:// button: the words alone. */
+        $this->answers['sendMessage'] = fn (array $params) => isset($params['reply_markup'])
+            ? ['ok' => false, 'error_code' => 400, 'description' => 'Bad Request: BUTTON_URL_INVALID']
+            : ['ok' => true, 'result' => ['message_id' => 2]];
+        $this->sent = [];
+        $this->webhook(['update_id' => 5, 'message' => ['message_id' => 2, 'from' => ['id' => 5555, 'first_name' => 'Stranger'], 'chat' => ['id' => 5555, 'type' => 'private'], 'text' => '/start']]);
+        $this->assertCount(2, $this->sent);
+        $this->assertArrayNotHasKey('reply_markup', $this->sent[1]['params']);
+        $this->assertStringContainsString('Автоматизация чатов', $this->sent[1]['params']['text']);
+        $this->assertStringNotContainsString('tg://settings', $this->sent[1]['params']['text']);
     }
 
     public function test_the_report_shows_the_bot_to_the_token_only_and_never_the_words(): void
@@ -417,12 +492,51 @@ final class SecurityBotTest extends TestCase
                 'bot' => ['connected' => true, 'enabled' => true, 'username' => 'zanjeer_security_bot'],
                 'options' => ['deleted' => true, 'own' => false],
                 'updates' => ['total' => 3, 'notices' => ['sent' => 1]],
-                'profiles' => [['name' => 'Owner Ali', 'enabled' => true, 'messages' => 1]],
+                'profiles' => [['name' => 'Owner Ali', 'enabled' => true, 'messages' => 1, 'access' => 'admin', 'prefs' => ['deleted' => true, 'own' => false]]],
+                'media' => ['files' => 0],
                 'deletions' => [['messages' => 1, 'known' => 1, 'notice' => 'sent']],
             ]);
 
         $this->assertStringNotContainsString('Maxfiy', $report->getContent());
         $this->assertStringNotContainsString(self::TOKEN, $report->getContent());
+    }
+
+    public function test_the_chain_check_goes_through_izicrm_and_tells_whether_it_came_back(): void
+    {
+        config(['services.telegram.report_token' => str_repeat('r', 40)]);
+        $this->connected();
+        $auth = ['Authorization' => 'Bearer ' . str_repeat('r', 40)];
+
+        /* The ping that comes back: kept as a ping only, not as an update, even with the bot off. */
+        $this->app->make(SecurityBotSettings::class)->setEnabled(false);
+        $this->webhook(['postix_ping' => 'abc'])->assertOk()->assertJson(['ping' => true]);
+        $this->assertSame('abc', $this->app->make(SecurityBotSettings::class)->lastPing()['id']);
+        $this->assertSame(0, TelegramSecurityBotUpdate::query()->count());
+        $this->postJson('/api/telegram/security-bot/webhook', ['postix_ping' => 'evil'])->assertForbidden();
+        $this->app->make(SecurityBotSettings::class)->setEnabled(true);
+
+        /* izicrm hands it back: came_back. */
+        $this->answers['postix-zanjeer-security'] = function (array $params) {
+            $this->app->make(SecurityBotSettings::class)->notePing($params['postix_ping']);
+
+            return ['ok' => true];
+        };
+
+        $this->getJson('/api/telegram/report/security-bot?ping=1', $auth)
+            ->assertOk()
+            ->assertJson(['ping' => ['url' => 'https://izicrm.uz/api/telegram/postix-zanjeer-security', 'status' => 200, 'came_back' => true]]);
+
+        $call = collect($this->sent)->firstWhere('method', 'postix-zanjeer-security');
+        $this->assertSame(0, $call['params']['update_id']);
+
+        /* izicrm says ok but its hand-off fails (the expired certificate): not came_back. */
+        $this->answers['postix-zanjeer-security'] = fn () => ['ok' => true];
+
+        $this->getJson('/api/telegram/report/security-bot?ping=1', $auth)
+            ->assertOk()
+            ->assertJson(['ping' => ['status' => 200, 'came_back' => false]]);
+
+        $this->getJson('/api/telegram/report/security-bot', $auth)->assertOk()->assertJson(['ping' => null]);
     }
 
     public function test_the_panel_saves_the_notice_switches(): void
@@ -435,12 +549,501 @@ final class SecurityBotTest extends TestCase
         $this->getJson(route('api.telegram.security-bot'))->assertOk()->assertJson(['options' => ['deleted' => true, 'own' => true]]);
     }
 
-    /** The bot on, added to the owner's profile, the greeting out of the way. */
-    private function profile(): void
+    public function test_operators_get_in_by_themselves_and_the_admin_lets_the_rest_in(): void
     {
         $this->connected();
-        $this->webhook(['update_id' => 1, 'business_connection' => $this->connection('bc-1', self::OWNER)]);
+        DB::table('operation_users')->insert(['name' => 'Vali', 'telegram_username' => '@Driver_Vali', 'created_at' => now(), 'updated_at' => now()]);
+
+        /* An operator of the base (by @username): in at once, greeted. */
+        $this->webhook(['update_id' => 1, 'business_connection' => $this->connection('bc-op', 7005, 'driver_vali')]);
+        $this->assertSame(SecurityBotAccess::OPERATOR, TelegramSecurityBotConnection::query()->where('connection_id', 'bc-op')->value('access'));
+        $this->assertStringContainsString('Zanjeer Security подключён', $this->only('sendMessage')['text']);
+
+        /* Anyone else: told to wait, the admin asked in the bot with two buttons. */
         $this->sent = [];
+        $this->webhook(['update_id' => 2, 'business_connection' => $this->connection('bc-2', 7004, 'stranger')]);
+        $stranger = TelegramSecurityBotConnection::query()->where('connection_id', 'bc-2')->sole();
+        $this->assertSame(SecurityBotAccess::PENDING, $stranger->access);
+
+        $sends = collect($this->sent)->where('method', 'sendMessage')->values();
+        $this->assertCount(2, $sends);
+        $this->assertSame(7004, $sends[0]['params']['chat_id']);
+        $this->assertStringContainsString('Заявка отправлена', $sends[0]['params']['text']);
+        $this->assertSame(self::OWNER, $sends[1]['params']['chat_id']);
+        $this->assertStringContainsString('@stranger', $sends[1]['params']['text']);
+        $this->assertSame('sb:acc:' . $stranger->id . ':1', $sends[1]['params']['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+
+        /* Their chats are not kept meanwhile. */
+        $this->webhook(['update_id' => 3, 'business_message' => [...$this->businessMessage('Salom', from: self::CLIENT), 'business_connection_id' => 'bc-2']])
+            ->assertJson(['skipped' => true]);
+        $this->assertSame(0, TelegramSecurityBotUpdate::query()->where('type', TelegramSecurityBotUpdate::BUSINESS_MESSAGE)->count());
+
+        /* Not the admin pressing it: nothing. */
+        $this->webhook(['update_id' => 4, 'callback_query' => $this->press(7005, 'sb:acc:' . $stranger->id . ':1')]);
+        $this->assertSame(SecurityBotAccess::PENDING, $stranger->fresh()->access);
+
+        /* The admin presses «Разрешить»: the owner hears it and is greeted. */
+        $this->sent = [];
+        $this->webhook(['update_id' => 5, 'callback_query' => $this->press(self::OWNER, 'sb:acc:' . $stranger->id . ':1')]);
+        $this->assertSame(SecurityBotAccess::ALLOWED, $stranger->fresh()->access);
+        $welcome = $this->only('sendMessage');
+        $this->assertSame(7004, $welcome['chat_id']);
+        $this->assertStringContainsString('Доступ открыт', $welcome['text']);
+        $this->assertStringContainsString('Разрешено', $this->only('editMessageText')['text']);
+
+        /* Closed from the panel. */
+        $this->signIn();
+        $this->sent = [];
+        $this->postJson(route('api.telegram.security-bot.profiles.access', $stranger->id), ['allow' => false])->assertOk();
+        $this->assertSame(SecurityBotAccess::DENIED, $stranger->fresh()->access);
+        $this->assertStringContainsString('закрыт', $this->only('sendMessage')['text']);
+        $this->getJson(route('api.telegram.security-bot.profiles'))->assertOk()->assertJsonFragment(['connection_id' => 'bc-2', 'access' => 'denied']);
+    }
+
+    public function test_an_edited_message_comes_as_before_and_after(): void
+    {
+        $this->profile();
+        $this->webhook(['update_id' => 2, 'business_message' => $this->businessMessage('Narxi 200$', from: self::CLIENT)]);
+        $this->sent = [];
+
+        $this->webhook(['update_id' => 3, 'edited_business_message' => [...$this->businessMessage('Narxi 250$', from: self::CLIENT), 'edit_date' => 1765700200]]);
+        $text = $this->only('sendMessage')['text'];
+        $this->assertStringContainsString('Изменено сообщение', $text);
+        $this->assertStringContainsString("<i>Было:</i>\n<blockquote>Narxi 200$</blockquote>\n<i>Стало:</i>\n<blockquote>Narxi 250$</blockquote>", $text);
+
+        /* The same words again (a reaction): nothing. The owner's own: not by default. */
+        $this->sent = [];
+        $this->webhook(['update_id' => 4, 'edited_business_message' => $this->businessMessage('Narxi 250$', from: self::CLIENT)]);
+        $this->webhook(['update_id' => 5, 'edited_business_message' => $this->businessMessage('Mening', from: self::OWNER, id: 9)]);
+        $this->assertSame([], $this->sent);
+
+        /* One from before the bot: what it was is unknown. */
+        $this->webhook(['update_id' => 6, 'edited_business_message' => $this->businessMessage('Eski xabar', from: self::CLIENT, id: 10)]);
+        $this->assertStringContainsString('неизвестно', $this->only('sendMessage')['text']);
+    }
+
+    public function test_a_program_sent_to_the_owner_is_warned_of_and_can_be_deleted_from_the_chat(): void
+    {
+        $this->profile(['can_reply' => true, 'can_read_messages' => true, 'can_delete_all_messages' => true]);
+        $apk = [...$this->businessMessage('', from: self::CLIENT, id: 5), 'text' => null, 'caption' => 'Click tolov', 'document' => [
+            'file_id' => 'apk-1', 'file_unique_id' => 'uq-apk-1', 'file_name' => 'Click_tolov.apk', 'mime_type' => 'application/vnd.android.package-archive', 'file_size' => 5000,
+        ]];
+
+        $this->webhook(['update_id' => 2, 'business_message' => $apk]);
+
+        $warning = $this->only('sendMessage');
+        $row = TelegramSecurityBotUpdate::query()->where('update_id', 2)->sole();
+        $this->assertStringContainsString('Опасный файл', $warning['text']);
+        $this->assertStringContainsString('<code>Click_tolov.apk</code>', $warning['text']);
+        $this->assertSame('apk', $row->warned);
+        $this->assertSame('sb:rm:' . $row->id, $warning['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+
+        /* «Удалить из переписки»: gone from the chat on the owner's behalf. */
+        $this->sent = [];
+        $this->webhook(['update_id' => 3, 'callback_query' => $this->press(self::OWNER, 'sb:rm:' . $row->id)]);
+        $this->assertSame(['business_connection_id' => 'bc-1', 'message_ids' => [5]], $this->only('deleteBusinessMessages'));
+        $this->assertStringContainsString('Удалено из переписки', $this->only('editMessageText')['text']);
+
+        /* Someone else's press: answered, nothing done. */
+        $this->sent = [];
+        $this->webhook(['update_id' => 4, 'callback_query' => $this->press(5555, 'sb:rm:' . $row->id)]);
+        $this->assertSame(['answerCallbackQuery'], array_column($this->sent, 'method'));
+
+        /* Asked to delete them at once: gone before the owner reads the warning. */
+        TelegramSecurityBotConnection::query()->sole()->forceFill(['settings' => ['apk_delete' => true]])->save();
+        $this->sent = [];
+        $this->webhook(['update_id' => 5, 'business_message' => [...$apk, 'message_id' => 6, 'document' => [...$apk['document'], 'file_unique_id' => 'uq-apk-2']]]);
+        $this->assertSame([6], $this->only('deleteBusinessMessages')['message_ids']);
+        $this->assertStringContainsString('Я удалил его', $this->only('sendMessage')['text']);
+
+        /* No right to delete: said so, no button. */
+        TelegramSecurityBotConnection::query()->sole()->forceFill(['rights' => ['can_reply' => true], 'settings' => []])->save();
+        $this->sent = [];
+        $this->webhook(['update_id' => 6, 'business_message' => [...$apk, 'message_id' => 7, 'document' => [...$apk['document'], 'file_unique_id' => 'uq-apk-3']]]);
+        $this->assertStringContainsString('Удаление сообщений', $this->only('sendMessage')['text']);
+
+        /* Programs are not kept on our disk. */
+        $this->artisan('telegram:security-bot-notices')->assertSuccessful();
+        $this->assertSame(['program'], TelegramSecurityBotUpdate::query()->whereNotNull('file_uid')->pluck('media_error')->unique()->values()->all());
+    }
+
+    public function test_a_code_asked_for_a_suspicious_link_and_a_new_name_are_warned_of(): void
+    {
+        $this->profile();
+
+        $this->webhook(['update_id' => 2, 'business_message' => $this->businessMessage('Assalomu alaykum, SMS kodni yuboring iltimos', from: self::CLIENT)]);
+        $this->assertStringContainsString('Просят код', $this->only('sendMessage')['text']);
+
+        /* Again within the hour: not twice. */
+        $this->sent = [];
+        $this->webhook(['update_id' => 3, 'business_message' => $this->businessMessage('Скиньте код из смс', from: self::CLIENT, id: 2)]);
+        $this->assertSame([], $this->sent);
+
+        $this->webhook(['update_id' => 4, 'business_message' => $this->businessMessage('Tolov shu yerda: https://payme-uz.click/pay?id=1', from: self::CLIENT, id: 3)]);
+        $text = $this->only('sendMessage')['text'];
+        $this->assertStringContainsString('Подозрительная ссылка', $text);
+        $this->assertStringContainsString('<code>payme-uz.click</code>', $text);
+        $this->assertStringContainsString('Payme', $text);
+
+        /* The real sites: nothing. */
+        TelegramSecurityBotUpdate::query()->update(['warned' => null]);
+        $this->sent = [];
+        $this->webhook(['update_id' => 5, 'business_message' => $this->businessMessage('https://payme.uz/checkout va https://olx.uz/d/obyavlenie', from: self::CLIENT, id: 4)]);
+        $this->assertSame([], $this->sent);
+
+        /* Words saying one site, the link going to another. */
+        $this->webhook(['update_id' => 6, 'business_message' => [
+            ...$this->businessMessage('Kirish: click.uz', from: self::CLIENT, id: 5),
+            'entities' => [['type' => 'text_link', 'offset' => 8, 'length' => 8, 'url' => 'https://login-secure.example.com/']],
+        ]]);
+        $this->assertStringContainsString('ведёт на другой сайт', $this->only('sendMessage')['text']);
+
+        /* A new name. */
+        $this->sent = [];
+        $this->webhook(['update_id' => 7, 'business_message' => [
+            ...$this->businessMessage('Salom', from: self::CLIENT, id: 6),
+            'from' => ['id' => self::CLIENT, 'is_bot' => false, 'first_name' => 'Kapitalbank', 'last_name' => 'Support'],
+        ]]);
+        $text = $this->only('sendMessage')['text'];
+        $this->assertStringContainsString('сменил имя', $text);
+        $this->assertStringContainsString('Client Bek → <a href="tg://user?id=' . self::CLIENT . '">Kapitalbank Support</a>', $text);
+
+        /* Warnings off in /settings: quiet. */
+        TelegramSecurityBotConnection::query()->sole()->forceFill(['settings' => ['warnings' => false]])->save();
+        TelegramSecurityBotUpdate::query()->update(['warned' => null]);
+        $this->sent = [];
+        $this->webhook(['update_id' => 8, 'business_message' => $this->businessMessage('Kodni ayting', from: self::CLIENT, id: 7)]);
+        $this->assertSame([], $this->sent);
+    }
+
+    public function test_many_deletions_in_a_row_become_one_file(): void
+    {
+        $this->profile();
+
+        foreach (range(1, 8) as $id) {
+            $this->webhook(['update_id' => 10 + $id, 'business_message' => $this->businessMessage('Xabar ' . $id, from: self::CLIENT, id: $id)]);
+        }
+
+        $this->sent = [];
+        $this->webhook(['update_id' => 30, 'deleted_business_messages' => $this->deletion([1, 2])]);
+        $this->assertStringContainsString('Удалено 2 сообщения', $this->sent[0]['params']['text']);
+
+        /* More within the minute: the mode, told once, with «Показать сейчас». */
+        $this->sent = [];
+        $this->webhook(['update_id' => 31, 'deleted_business_messages' => $this->deletion([3, 4, 5])]);
+        $start = $this->only('sendMessage');
+        $burst = TelegramSecurityBotBurst::query()->sole();
+        $this->assertStringContainsString('Массовое удаление', $start['text']);
+        $this->assertSame('sb:burst:' . $burst->id, $start['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+        $this->assertSame(TelegramSecurityBotUpdate::NOTICE_BURST, TelegramSecurityBotUpdate::query()->where('update_id', 31)->value('notice'));
+
+        $this->sent = [];
+        $this->webhook(['update_id' => 32, 'deleted_business_messages' => $this->deletion([6])]);
+        $this->assertSame([], $this->sent);
+
+        /* «Показать сейчас»: what is gathered so far. */
+        $this->webhook(['update_id' => 33, 'callback_query' => $this->press(self::OWNER, 'sb:burst:' . $burst->id)]);
+        $now = $this->only('sendDocument');
+        $this->assertStringContainsString('Пока удалено сообщений: 6', $now['caption']);
+        $this->assertStringContainsString('Xabar 6', $now['_file']);
+        $this->assertStringNotContainsString('Xabar 7', $now['_file']);
+
+        /* Quiet for 5 minutes: the file, once; the command menu set once too. */
+        $this->travel(6)->minutes();
+        $this->sent = [];
+        $this->artisan('telegram:security-bot-notices')->assertSuccessful();
+        $done = $this->only('sendDocument');
+        $this->assertStringContainsString('Массовое удаление закончилось', $done['caption']);
+        $this->assertStringContainsString('Xabar 1', $done['_file']);
+        $this->assertNotNull($burst->fresh()->sent_at);
+        $this->assertCount(2, collect($this->sent)->where('method', 'setMyCommands'));
+
+        $this->sent = [];
+        $this->artisan('telegram:security-bot-notices')->assertSuccessful();
+        $this->assertSame([], $this->sent);
+
+        /* A deletion after it: its own notice again. */
+        $this->webhook(['update_id' => 34, 'deleted_business_messages' => $this->deletion([7])]);
+        $this->assertStringContainsString('Удалено сообщение', $this->only('sendMessage')['text']);
+    }
+
+    public function test_the_owner_s_commands_settings_pause_silence_bin_export_and_delete(): void
+    {
+        $this->profile();
+        $this->webhook(['update_id' => 2, 'business_message' => $this->businessMessage('Birinchi', from: self::CLIENT)]);
+        $this->webhook(['update_id' => 3, 'business_message' => $this->businessMessage('Ikkinchi xabar', from: self::CLIENT, id: 2)]);
+        $this->sent = [];
+
+        /* /settings: the switches; a press turns one off and shows them again. */
+        $this->command('/settings', 10);
+        $settings = $this->only('sendMessage');
+        $this->assertStringContainsString('Настройки', $settings['text']);
+        $this->assertSame('✅ Изменённые сообщения', collect($settings['reply_markup']['inline_keyboard'])->flatten(1)->firstWhere('callback_data', 'sb:set:edits')['text']);
+
+        $this->sent = [];
+        $this->webhook(['update_id' => 11, 'callback_query' => $this->press(self::OWNER, 'sb:set:edits')]);
+        $this->assertFalse(TelegramSecurityBotConnection::query()->sole()->settings['edits']);
+        $this->assertSame('▫️ Изменённые сообщения', collect($this->only('editMessageText')['reply_markup']['inline_keyboard'])->flatten(1)->firstWhere('callback_data', 'sb:set:edits')['text']);
+        $this->webhook(['update_id' => 12, 'edited_business_message' => $this->businessMessage('Birinchi!', from: self::CLIENT)]);
+        $this->assertSame([], collect($this->sent)->where('method', 'sendMessage')->all());
+
+        /* /stop: nothing told, still kept; «Продолжить» brings it back. */
+        $this->command('/stop', 13);
+        $this->sent = [];
+        $this->webhook(['update_id' => 14, 'deleted_business_messages' => $this->deletion([1])]);
+        $this->assertSame([], $this->sent);
+        $this->assertSame(TelegramSecurityBotUpdate::NOTICE_PAUSED, TelegramSecurityBotUpdate::query()->where('update_id', 14)->value('notice'));
+        $this->webhook(['update_id' => 15, 'callback_query' => $this->press(self::OWNER, 'sb:resume')]);
+        $this->assertFalse(TelegramSecurityBotConnection::query()->sole()->settings['paused']);
+
+        /* «Не присылать по этому чату». */
+        $this->webhook(['update_id' => 16, 'callback_query' => $this->press(self::OWNER, 'sb:mute:' . self::CLIENT)]);
+        $this->sent = [];
+        $this->webhook(['update_id' => 17, 'deleted_business_messages' => $this->deletion([2])]);
+        $this->assertSame([], $this->sent);
+        $this->assertSame(TelegramSecurityBotUpdate::NOTICE_MUTED, TelegramSecurityBotUpdate::query()->where('update_id', 17)->value('notice'));
+
+        /* /deleted: the week's bin; a word searches it; all of it as a file. */
+        $this->command('/deleted', 18);
+        $bin = $this->only('sendMessage')['text'];
+        $this->assertStringContainsString('Корзина за неделю', $bin);
+        $this->assertStringContainsString('Ikkinchi xabar', $bin);
+        $this->assertStringContainsString('Birinchi!', $bin);
+
+        $this->sent = [];
+        $this->command('/deleted ikkinchi', 19);
+        $found = $this->only('sendMessage')['text'];
+        $this->assertStringContainsString('Ikkinchi xabar', $found);
+        $this->assertStringNotContainsString('Birinchi', $found);
+
+        $this->sent = [];
+        $this->webhook(['update_id' => 20, 'callback_query' => $this->press(self::OWNER, 'sb:bin')]);
+        $this->assertStringContainsString('Ikkinchi xabar', $this->only('sendDocument')['_file']);
+
+        /* /export: whom, then the chat as a file with its edits. */
+        $this->sent = [];
+        $this->command('/export', 21);
+        $this->assertSame('sb:exp:' . self::CLIENT, $this->only('sendMessage')['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+        $this->sent = [];
+        $this->webhook(['update_id' => 22, 'callback_query' => $this->press(self::OWNER, 'sb:exp:' . self::CLIENT)]);
+        $export = $this->only('sendDocument');
+        $this->assertStringContainsString('Переписка с', $export['caption']);
+        $this->assertStringContainsString('Birinchi!', $export['_file']);
+        $this->assertStringEndsWith('.html', $export['_name']);
+
+        /* The language by hand. */
+        $this->webhook(['update_id' => 23, 'callback_query' => $this->press(self::OWNER, 'sb:lang')]);
+        $this->assertSame('uz', TelegramSecurityBotConnection::query()->sole()->locale());
+
+        /* /delete: asked first, then everything kept goes; the profile stays. */
+        $this->sent = [];
+        $this->command('/delete', 24);
+        $this->assertStringContainsString('o‘chiraymi', $this->only('sendMessage')['text']);
+        $this->webhook(['update_id' => 25, 'callback_query' => $this->press(self::OWNER, 'sb:wipe:yes')]);
+        $this->assertSame(0, TelegramSecurityBotUpdate::query()->where('connection_id', 'bc-1')->count());
+        $this->assertSame(1, TelegramSecurityBotConnection::query()->count());
+
+        /* A stranger's commands: how to connect, nothing else. */
+        $this->sent = [];
+        $this->command('/deleted', 26, from: 5555);
+        $this->assertStringContainsString('Как подключить', $this->only('sendMessage')['text']);
+    }
+
+    public function test_the_chat_s_files_are_kept_for_30_days_and_sent_from_the_disk_when_telegram_will_not(): void
+    {
+        $this->profile();
+        $this->webhook(['update_id' => 2, 'business_message' => [...$this->businessMessage('', from: self::CLIENT, id: 5), 'text' => null, 'photo' => [
+            ['file_id' => 'small', 'file_unique_id' => 'uq-small', 'file_size' => 100],
+            ['file_id' => 'big', 'file_unique_id' => 'uq-big', 'file_size' => 2000],
+        ]]]);
+        $this->webhook(['update_id' => 3, 'business_message' => [...$this->businessMessage('', from: self::CLIENT, id: 6), 'text' => null, 'video' => ['file_id' => 'huge', 'file_unique_id' => 'uq-huge', 'file_size' => 25 * 1024 * 1024]]]);
+        $this->answers['getFile'] = fn (array $params) => ['ok' => true, 'result' => ['file_id' => $params['file_id'], 'file_path' => 'photos/file_1.jpg']];
+        $this->answers['file_1.jpg'] = fn () => 'JPEG-BYTES';
+
+        $this->artisan('telegram:security-bot-notices')->assertSuccessful();
+
+        $photo = TelegramSecurityBotUpdate::query()->where('update_id', 2)->sole();
+        $this->assertSame('uq-big', $photo->file_uid);
+        $this->assertSame('big', collect($this->sent)->firstWhere('method', 'getFile')['params']['file_id']);
+        $this->assertSame('JPEG-BYTES', file_get_contents((string) SecurityBotMedia::path($photo)));
+        $this->assertSame('too big', TelegramSecurityBotUpdate::query()->where('update_id', 3)->value('media_error'));
+
+        /* Deleted, and Telegram will not send it by its id: from our disk. */
+        $this->answers['sendPhoto'] = fn (array $params) => isset($params['_file'])
+            ? ['ok' => true, 'result' => ['message_id' => 9]]
+            : ['ok' => false, 'error_code' => 400, 'description' => 'Bad Request: wrong file identifier/HTTP URL specified'];
+        $this->sent = [];
+        $this->webhook(['update_id' => 4, 'deleted_business_messages' => $this->deletion([5])]);
+        $calls = collect($this->sent)->where('method', 'sendPhoto')->values();
+        $this->assertCount(2, $calls);
+        $this->assertSame('JPEG-BYTES', $calls[1]['params']['_file']);
+        $this->assertStringContainsString('Удалено сообщение', $calls[1]['params']['caption']);
+        $this->assertSame(TelegramSecurityBotUpdate::NOTICE_SENT, TelegramSecurityBotUpdate::query()->where('update_id', 4)->value('notice'));
+
+        /* 30 days on: the file goes. */
+        $file = SecurityBotMedia::path($photo);
+        $this->travel(31)->days();
+        $this->app->make(SecurityBotMedia::class)->cleanup();
+        $this->assertNull($photo->fresh()->media_path);
+        $this->assertSame('expired', $photo->fresh()->media_error);
+        $this->assertFileDoesNotExist((string) $file);
+    }
+
+    public function test_who_deleted_is_marked_in_the_base_and_the_owner_s_own_are_not_shown(): void
+    {
+        $this->profile();
+        $this->webhook(['update_id' => 2, 'business_message' => $this->businessMessage('Mijoz 1', from: self::CLIENT)]);
+        $this->webhook(['update_id' => 3, 'business_message' => $this->businessMessage('Egasi 2', from: self::OWNER, id: 2)]);
+        $this->webhook(['update_id' => 4, 'business_message' => $this->businessMessage('Mijoz 3', from: self::CLIENT, id: 3)]);
+        $this->webhook(['update_id' => 5, 'business_message' => $this->businessMessage('Egasi 4', from: self::OWNER, id: 4)]);
+        $this->sent = [];
+
+        /* The owner's own: only marked. */
+        $this->webhook(['update_id' => 6, 'deleted_business_messages' => $this->deletion([2])]);
+        $this->assertSame([], $this->sent);
+        $this->assertSame(TelegramSecurityBotUpdate::DELETED_BY_OWNER, TelegramSecurityBotUpdate::query()->where('update_id', 3)->value('deleted_by'));
+        $this->assertSame(TelegramSecurityBotUpdate::DELETED_BY_OWNER, TelegramSecurityBotUpdate::query()->where('update_id', 6)->value('deleted_by'));
+
+        /* Both at once: only the other side's shown. */
+        $this->webhook(['update_id' => 7, 'deleted_business_messages' => $this->deletion([3, 4])]);
+        $text = $this->only('sendMessage')['text'];
+        $this->assertStringContainsString('Mijoz 3', $text);
+        $this->assertStringNotContainsString('Egasi 4', $text);
+        $this->assertSame(TelegramSecurityBotUpdate::DELETED_BY_MIXED, TelegramSecurityBotUpdate::query()->where('update_id', 7)->value('deleted_by'));
+        $this->assertSame(TelegramSecurityBotUpdate::DELETED_BY_OTHER, TelegramSecurityBotUpdate::query()->where('update_id', 4)->value('deleted_by'));
+        $this->assertSame(TelegramSecurityBotUpdate::DELETED_BY_OWNER, TelegramSecurityBotUpdate::query()->where('update_id', 5)->value('deleted_by'));
+
+        /* The panel shows it too. */
+        $this->signIn();
+        $rows = collect($this->getJson(route('api.telegram.security-bot.inbox'))->assertOk()->json('rows'))->keyBy('update_id');
+        $this->assertSame('owner', $rows[3]['deleted_by']);
+        $this->assertSame('other', $rows[4]['deleted_by']);
+    }
+
+    public function test_a_view_once_photo_the_owner_answers_is_kept_for_them(): void
+    {
+        $this->profile();
+        $reply = [...$this->businessMessage('ok', from: self::OWNER, id: 7), 'reply_to_message' => [
+            'message_id' => 6,
+            'from' => ['id' => self::CLIENT, 'is_bot' => false, 'first_name' => 'Client'],
+            'chat' => ['id' => self::CLIENT, 'type' => 'private'],
+            'date' => 1765700000,
+            'photo' => [['file_id' => 'once-small', 'file_unique_id' => 'uq-once-s'], ['file_id' => 'once-big', 'file_unique_id' => 'uq-once']],
+        ]];
+
+        $this->webhook(['update_id' => 2, 'business_message' => $reply]);
+        $sent = $this->only('sendPhoto');
+        $this->assertSame(self::OWNER, $sent['chat_id']);
+        $this->assertSame('once-big', $sent['photo']);
+        $this->assertStringContainsString('Сохранено', $sent['caption']);
+
+        /* A photo the bot has already: nothing. */
+        $this->webhook(['update_id' => 3, 'business_message' => [...$this->businessMessage('', from: self::CLIENT, id: 8), 'text' => null, 'photo' => [['file_id' => 'p', 'file_unique_id' => 'uq-p']]]]);
+        $this->sent = [];
+        $this->webhook(['update_id' => 4, 'business_message' => [...$reply, 'message_id' => 9, 'reply_to_message' => [...$reply['reply_to_message'], 'message_id' => 8, 'photo' => [['file_id' => 'p', 'file_unique_id' => 'uq-p']]]]]);
+        $this->assertSame([], $this->sent);
+    }
+
+    public function test_a_person_left_without_an_answer_for_an_hour_is_reminded_of_once(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-15 10:00', 'Asia/Tashkent'));
+        $this->profile();
+        TelegramSecurityBotConnection::query()->sole()->forceFill(['settings' => ['no_reply' => true]])->save();
+        $this->webhook(['update_id' => 2, 'business_message' => $this->businessMessage('Mashina bormi?', from: self::CLIENT)]);
+
+        $this->travel(30)->minutes();
+        $this->sent = [];
+        $this->artisan('telegram:security-bot-notices')->assertSuccessful();
+        $this->assertSame([], collect($this->sent)->where('method', 'sendMessage')->all());
+
+        $this->travel(31)->minutes();
+        $this->artisan('telegram:security-bot-notices')->assertSuccessful();
+        $text = $this->only('sendMessage')['text'];
+        $this->assertStringContainsString('Нет ответа больше часа', $text);
+        $this->assertStringContainsString('Mashina bormi?', $text);
+
+        $this->travel(10)->minutes();
+        $this->sent = [];
+        $this->artisan('telegram:security-bot-notices')->assertSuccessful();
+        $this->assertSame([], collect($this->sent)->where('method', 'sendMessage')->all());
+
+        /* Answered, asked again: reminded again. */
+        $this->webhook(['update_id' => 3, 'business_message' => $this->businessMessage('Bor', from: self::OWNER, id: 2)]);
+        $this->webhook(['update_id' => 4, 'business_message' => $this->businessMessage('Qachon?', from: self::CLIENT, id: 3)]);
+        $this->travel(61)->minutes();
+        $this->sent = [];
+        $this->artisan('telegram:security-bot-notices')->assertSuccessful();
+        $this->assertStringContainsString('Qachon?', $this->only('sendMessage')['text']);
+
+        /* At night: not. */
+        $this->travelTo(Carbon::parse('2026-12-15 23:30', 'Asia/Tashkent'));
+        $this->webhook(['update_id' => 5, 'business_message' => $this->businessMessage('Javob bering', from: self::CLIENT, id: 4)]);
+        $this->travel(61)->minutes();
+        $this->sent = [];
+        $this->artisan('telegram:security-bot-notices')->assertSuccessful();
+        $this->assertSame([], collect($this->sent)->where('method', 'sendMessage')->all());
+    }
+
+    /** The bot on, added to the owner's profile, the greeting out of the way. */
+    private function profile(?array $rights = null): void
+    {
+        $this->connected();
+        $this->webhook(['update_id' => 1, 'business_connection' => [...$this->connection('bc-1', self::OWNER), ...($rights !== null ? ['rights' => $rights] : [])]]);
+        $this->sent = [];
+    }
+
+    /** The owner (or anyone) writes to the bot itself. */
+    private function command(string $text, int $updateId, int $from = self::OWNER): void
+    {
+        $this->webhook(['update_id' => $updateId, 'message' => [
+            'message_id' => $updateId,
+            'from' => ['id' => $from, 'is_bot' => false, 'first_name' => 'Owner'],
+            'chat' => ['id' => $from, 'type' => 'private'],
+            'date' => 1765700100,
+            'text' => $text,
+        ]])->assertOk();
+    }
+
+    /** A button of the bot pressed. */
+    private function press(int $from, string $data): array
+    {
+        return [
+            'id' => 'q' . random_int(1, 1_000_000),
+            'from' => ['id' => $from, 'is_bot' => false, 'first_name' => 'Owner'],
+            'message' => ['message_id' => 77, 'chat' => ['id' => $from, 'type' => 'private'], 'date' => 1765700100, 'text' => 'Ogohlantirish'],
+            'chat_instance' => '1',
+            'data' => $data,
+        ];
+    }
+
+    /** A multipart upload as plain fields; the file's contents under _file. */
+    private static function flat(array $data): array
+    {
+        if (! array_is_list($data) || ! isset($data[0]['name'])) {
+            return $data;
+        }
+
+        $flat = [];
+
+        foreach ($data as $part) {
+            $contents = $part['contents'] ?? '';
+
+            if (isset($part['filename'])) {
+                if (is_resource($contents)) {
+                    rewind($contents);
+                    $contents = stream_get_contents($contents);
+                }
+
+                $flat['_file'] = (string) $contents;
+                $flat['_name'] = $part['filename'];
+
+                continue;
+            }
+
+            $flat[$part['name']] = is_string($contents) && str_starts_with($contents, '{') ? json_decode($contents, true) : $contents;
+        }
+
+        return $flat;
     }
 
     private function deletion(array $ids): array
@@ -471,11 +1074,11 @@ final class SecurityBotTest extends TestCase
         return $this->postJson('/api/telegram/security-bot/webhook', $update, ['X-Postix-Secret' => self::SECRET]);
     }
 
-    private function connection(string $id, int $owner): array
+    private function connection(string $id, int $owner, string $username = 'owner_ali'): array
     {
         return [
             'id' => $id,
-            'user' => ['id' => $owner, 'is_bot' => false, 'first_name' => 'Owner', 'last_name' => 'Ali', 'username' => 'owner_ali'],
+            'user' => ['id' => $owner, 'is_bot' => false, 'first_name' => 'Owner', 'last_name' => 'Ali', 'username' => $username],
             'user_chat_id' => $owner,
             'date' => 1765700000,
             'rights' => ['can_reply' => true, 'can_read_messages' => true],
