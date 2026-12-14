@@ -18,6 +18,9 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null $username
  * @property array|null  $rights
  * @property bool        $is_enabled
+ * @property string|null $language
+ * @property \Illuminate\Support\Carbon|null $welcomed_at
+ * @property string|null $welcome_error
  */
 class TelegramSecurityBotConnection extends Model
 {
@@ -33,6 +36,9 @@ class TelegramSecurityBotConnection extends Model
         'is_enabled',
         'connected_at',
         'last_update_at',
+        'language',
+        'welcomed_at',
+        'welcome_error',
     ];
 
     protected function casts(): array
@@ -44,6 +50,19 @@ class TelegramSecurityBotConnection extends Model
             'is_enabled' => 'boolean',
             'connected_at' => 'datetime',
             'last_update_at' => 'datetime',
+            'welcomed_at' => 'datetime',
         ];
+    }
+
+    /** Where the bot writes to the owner: their private chat with it. */
+    public function ownerChat(): int
+    {
+        return $this->user_chat_id ?: $this->user_id;
+    }
+
+    /** The notices' language: Uzbek for an Uzbek Telegram, else Russian. */
+    public function locale(): string
+    {
+        return $this->language === 'uz' ? 'uz' : 'ru';
     }
 }

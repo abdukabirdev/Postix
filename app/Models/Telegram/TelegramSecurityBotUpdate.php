@@ -24,6 +24,11 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null $kind
  * @property string|null $text
  * @property array       $payload
+ * @property \Illuminate\Support\Carbon|null $deleted_at
+ * @property string|null $notice
+ * @property \Illuminate\Support\Carbon|null $notified_at
+ * @property string|null $notify_error
+ * @property int         $notify_tries
  */
 class TelegramSecurityBotUpdate extends Model
 {
@@ -36,6 +41,15 @@ class TelegramSecurityBotUpdate extends Model
     public const BUSINESS_DELETED = 'deleted_business_messages';
 
     public const BUSINESS_CONNECTION = 'business_connection';
+
+    /** What became of a deletion's notice to the owner. */
+    public const NOTICE_SENT = 'sent';
+
+    public const NOTICE_OFF = 'off';
+
+    public const NOTICE_OWN = 'own';
+
+    public const NOTICE_FAILED = 'failed';
 
     protected $table = 'telegram_security_bot_updates';
 
@@ -52,6 +66,11 @@ class TelegramSecurityBotUpdate extends Model
         'kind',
         'text',
         'payload',
+        'deleted_at',
+        'notice',
+        'notified_at',
+        'notify_error',
+        'notify_tries',
     ];
 
     protected function casts(): array
@@ -63,6 +82,9 @@ class TelegramSecurityBotUpdate extends Model
             'outgoing' => 'boolean',
             'message_id' => 'integer',
             'payload' => 'array',
+            'deleted_at' => 'datetime',
+            'notified_at' => 'datetime',
+            'notify_tries' => 'integer',
         ];
     }
 }

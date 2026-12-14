@@ -68,3 +68,12 @@ Schedule::command('telegram:group-join-watchdog')
     ->everyMinute()
     ->when(fn () => app(\App\Application\Telegram\Services\GroupJoinSettings::class)->enabled())
     ->runInBackground();
+
+// The profile bot (Zanjeer Security): a notice of a deleted message that
+// Telegram did not take right after the webhook goes again, at most three
+// times, for a day. Quiet while the bot is off or not connected.
+Schedule::command('telegram:security-bot-notices')
+    ->everyMinute()
+    ->when(fn () => app(\App\Application\Telegram\SecurityBot\SecurityBotSettings::class)->enabled())
+    ->runInBackground()
+    ->withoutOverlapping(5);

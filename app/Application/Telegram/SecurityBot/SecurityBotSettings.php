@@ -22,6 +22,16 @@ final class SecurityBotSettings
 
     public const STATE_KEY = 'security_bot.state';
 
+    /** What the owner is told: see options(). */
+    public const OPTIONS_KEY = 'security_bot.options';
+
+    /**
+     * deleted: a deleted message of the other side comes to the owner with
+     * what it said (the owner, 12-14); own: the owner's own deleted
+     * messages too.
+     */
+    public const DEFAULT_OPTIONS = ['deleted' => true, 'own' => false];
+
     /**
      * @return array{token: string|null, enabled: bool, bot: array{id: int, username: string, name: string, business: bool}|null}
      */
@@ -86,6 +96,25 @@ final class SecurityBotSettings
     public function forget(): void
     {
         TelegramSetting::query()->whereIn('key', [self::KEY, self::STATE_KEY])->delete();
+    }
+
+    /**
+     * @return array{deleted: bool, own: bool}
+     */
+    public function options(): array
+    {
+        $saved = TelegramSetting::get(self::OPTIONS_KEY);
+        $saved = is_array($saved) ? $saved : [];
+
+        return [
+            'deleted' => filter_var($saved['deleted'] ?? self::DEFAULT_OPTIONS['deleted'], FILTER_VALIDATE_BOOLEAN),
+            'own' => filter_var($saved['own'] ?? self::DEFAULT_OPTIONS['own'], FILTER_VALIDATE_BOOLEAN),
+        ];
+    }
+
+    public function saveOptions(bool $deleted, bool $own): void
+    {
+        TelegramSetting::set(self::OPTIONS_KEY, ['deleted' => $deleted, 'own' => $own]);
     }
 
     /**

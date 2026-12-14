@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\Telegram;
 
+use App\Application\Telegram\SecurityBot\SecurityBotNotifier;
 use App\Application\Telegram\SecurityBot\SecurityBotService;
 use App\Application\Telegram\SecurityBot\SecurityBotSettings;
 use App\Http\Controllers\Controller;
@@ -25,7 +26,7 @@ final class SecurityBotWebhookController extends Controller
     /** The same secret sits in the izicrm controller. */
     private const SECRET = 'HeA0T1fbwkshVp795JrpdLIdUZSlnQDp6NDscJ0mOjs';
 
-    public function handle(Request $request, SecurityBotService $bot, SecurityBotSettings $settings): JsonResponse
+    public function handle(Request $request, SecurityBotService $bot, SecurityBotSettings $settings, SecurityBotNotifier $notifier): JsonResponse
     {
         if (! hash_equals(self::SECRET, (string) $request->header('X-Postix-Secret'))) {
             Log::warning('Security bot webhook: wrong secret', ['ip' => $request->ip()]);
@@ -46,9 +47,25 @@ final class SecurityBotWebhookController extends Controller
 
         try {
             /* Telegram and izicrm may send one update again: the unique update_id keeps it once. */
-            if (! $bot->handleUpdate($update)) {
+            $row = $bot->handleUpdate($update);
+
+            if ($row === null) {
                 return response()->json(['ok' => true, 'skipped' => 'duplicate']);
             }
+
+            /* What the owner is told goes after the answer: izicrm waits 10 s at most, and Telegram holds the next updates meanwhile. */
+            $done = false;
+
+            /* Once: a long-lived app (tests, Octane) runs every callback ever registered at each end. */
+            app()->terminating(static function () use ($notifier, $row, &$done): void {
+                if ($done) {
+                    return;
+                }
+
+                $done = true;
+                @set_time_limit(120);
+                $notifier->handle($row);
+            });
         } catch (Throwable $e) {
             /* Still 200: on an error Telegram would send this update again and again, holding back the next ones. */
             Log::error('Security bot webhook: update failed', [

@@ -180,11 +180,12 @@ final class SecurityBotService
     /**
      * One update from the webhook, kept as it came. A business_connection
      * (the bot added to a profile, its rights changed, taken off) also
-     * updates that profile.
+     * updates that profile; a deletion marks the messages it took away.
+     * What the owner is told comes after (SecurityBotNotifier).
      *
-     * @return bool false: this update was kept before
+     * @return TelegramSecurityBotUpdate|null the row kept; null: this update was kept before
      */
-    public function handleUpdate(array $update): bool
+    public function handleUpdate(array $update): ?TelegramSecurityBotUpdate
     {
         $type = self::typeOf($update);
         $body = is_array($update[$type] ?? null) ? $update[$type] : [];
@@ -225,16 +226,39 @@ final class SecurityBotService
         ]);
 
         if ($inserted === 0) {
-            return false;
+            return null;
         }
 
         if ($connection !== null && $type !== TelegramSecurityBotUpdate::BUSINESS_CONNECTION) {
             $connection->forceFill(['last_update_at' => $now])->save();
         }
 
+        if ($type === TelegramSecurityBotUpdate::BUSINESS_DELETED && $connectionId !== null && isset($chat['id'])) {
+            TelegramSecurityBotUpdate::query()
+                ->where('connection_id', $connectionId)
+                ->where('chat_id', (int) $chat['id'])
+                ->whereIn('message_id', self::deletedIds($body))
+                ->whereIn('type', [TelegramSecurityBotUpdate::BUSINESS_MESSAGE, TelegramSecurityBotUpdate::BUSINESS_EDITED])
+                ->whereNull('deleted_at')
+                ->update(['deleted_at' => $now]);
+        }
+
         $this->settings->setState(['update_at' => $now->toIso8601String(), 'update_type' => $type]);
 
-        return true;
+        return TelegramSecurityBotUpdate::query()->where('update_id', (int) $update['update_id'])->first();
+    }
+
+    /**
+     * The ids of the messages a deleted_business_messages took away.
+     *
+     * @return list<int>
+     */
+    public static function deletedIds(array $body): array
+    {
+        return array_values(array_unique(array_map(
+            'intval',
+            is_array($body['message_ids'] ?? null) ? $body['message_ids'] : [],
+        )));
     }
 
     /** The kind of an update: its one field besides update_id. */
@@ -267,6 +291,7 @@ final class SecurityBotService
                 /* Bot API 9: rights; before it only can_reply. */
                 'rights' => is_array($found['rights'] ?? null) ? $found['rights'] : ['can_reply' => (bool) ($found['can_reply'] ?? false)],
                 'is_enabled' => (bool) ($found['is_enabled'] ?? true),
+                'language' => str_starts_with(strtolower((string) ($user['language_code'] ?? '')), 'uz') ? 'uz' : 'ru',
                 'connected_at' => isset($found['date']) ? Carbon::createFromTimestamp((int) $found['date']) : now(),
             ],
         );
