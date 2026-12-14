@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\Telegram\ContactSyncDevReportController;
 use App\Http\Controllers\Api\Telegram\CrmLoginReportController;
 use App\Http\Controllers\Api\Telegram\GroupInviteReportController;
 use App\Http\Controllers\Api\Telegram\OutreachController;
+use App\Http\Controllers\Api\Telegram\SecurityBotReportController;
 use App\Http\Controllers\Api\Telegram\SecurityBotWebhookController;
 use App\Http\Controllers\Api\Telegram\SenderBotReportController;
 use App\Http\Controllers\Api\Telegram\SenderBotWebhookController;
@@ -52,6 +53,11 @@ Route::get('/telegram/report/accounts', AccountsReportController::class)
 Route::get('/telegram/report/sender-bot', SenderBotReportController::class)
     ->middleware('throttle:30,1')
     ->name('telegram.report.sender-bot');
+
+// The profile bot (Zanjeer Security): connected, the webhook, profiles, deletions and their notices, log lines - the same token.
+Route::get('/telegram/report/security-bot', SecurityBotReportController::class)
+    ->middleware('throttle:30,1')
+    ->name('telegram.report.security-bot');
 
 // The AI (Claude): modes, pause, money, the latest calls - the same token.
 Route::get('/telegram/report/ai', AiReportController::class)
