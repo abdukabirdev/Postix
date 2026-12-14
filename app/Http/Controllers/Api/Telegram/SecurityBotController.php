@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\Telegram;
 
+use App\Application\Telegram\SecurityBot\SecurityBotNotifier;
 use App\Application\Telegram\SecurityBot\SecurityBotService;
 use App\Application\Telegram\SecurityBot\SecurityBotSettings;
 use App\Application\Telegram\Services\JoinBotSettings;
@@ -64,6 +65,7 @@ final class SecurityBotController extends Controller
                 'business' => (bool) ($bot['business'] ?? false),
             ],
             'state' => $this->settings->state(),
+            'options' => $this->settings->options(),
             'counts' => [
                 'profiles' => (int) $profiles->sum(),
                 'profiles_on' => (int) ($profiles[1] ?? 0),
@@ -85,6 +87,19 @@ final class SecurityBotController extends Controller
         $this->settings->setEnabled((bool) $data['enabled']);
 
         return response()->json(['message' => __('driver_check.security_bot.messages.' . ($data['enabled'] ? 'enabled' : 'disabled'))]);
+    }
+
+    /** What the owner is told: deleted messages of the other side, and of their own. */
+    public function options(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'deleted' => ['required', 'boolean'],
+            'own' => ['required', 'boolean'],
+        ]);
+
+        $this->settings->saveOptions((bool) $data['deleted'], (bool) $data['own']);
+
+        return response()->json(['message' => __('driver_check.security_bot.messages.saved')]);
     }
 
     public function connect(Request $request): JsonResponse
@@ -195,6 +210,8 @@ final class SecurityBotController extends Controller
                     'enabled' => $row->is_enabled,
                     'connected_at' => $row->connected_at?->toIso8601String(),
                     'last_update_at' => $row->last_update_at?->toIso8601String(),
+                    'welcomed_at' => $row->welcomed_at?->toIso8601String(),
+                    'welcome_error' => $row->welcome_error,
                     'messages' => $messages,
                     'sent' => $sent,
                     'received' => $messages - $sent,
@@ -219,7 +236,7 @@ final class SecurityBotController extends Controller
         ]);
 
         $query = TelegramSecurityBotUpdate::query()
-            ->select(['id', 'update_id', 'type', 'connection_id', 'chat_id', 'chat_name', 'from_id', 'from_name', 'outgoing', 'message_id', 'kind', 'text', 'created_at'])
+            ->select(['id', 'update_id', 'type', 'connection_id', 'chat_id', 'chat_name', 'from_id', 'from_name', 'outgoing', 'message_id', 'kind', 'text', 'created_at', 'deleted_at', 'notice', 'notified_at', 'notify_error', 'notify_tries'])
             ->orderByDesc('id')
             ->limit((int) ($data['limit'] ?? 100));
 
@@ -263,8 +280,30 @@ final class SecurityBotController extends Controller
                 'kind' => $row->kind,
                 'text' => $row->text,
                 'created_at' => $row->created_at?->toIso8601String(),
+                'deleted_at' => $row->deleted_at?->toIso8601String(),
+                'notice' => $row->notice,
+                'notified_at' => $row->notified_at?->toIso8601String(),
+                'notify_error' => $row->notify_error,
+                'notify_tries' => $row->notify_tries,
             ])->values(),
         ]);
+    }
+
+    /** A deletion's notice to the owner, sent again from the panel. */
+    public function renotify(TelegramSecurityBotUpdate $securityBotUpdate, SecurityBotNotifier $notifier): JsonResponse
+    {
+        abort_unless($securityBotUpdate->type === TelegramSecurityBotUpdate::BUSINESS_DELETED, 404);
+
+        $securityBotUpdate->forceFill(['notice' => null, 'notified_at' => null, 'notify_error' => null, 'notify_tries' => 0])->save();
+        $notifier->deletion($securityBotUpdate->fresh());
+
+        $row = $securityBotUpdate->fresh();
+
+        return $row->notice === TelegramSecurityBotUpdate::NOTICE_SENT
+            ? response()->json(['message' => __('driver_check.security_bot.messages.notice_sent')])
+            : response()->json(['message' => __('driver_check.security_bot.messages.notice_failed', [
+                'reason' => $row->notify_error ?? __('driver_check.security_bot.inbox.notices.' . ($row->notice ?? 'waiting')),
+            ])], 422);
     }
 
     /** One update as Telegram sent it. */

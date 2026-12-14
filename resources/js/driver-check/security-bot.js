@@ -48,6 +48,9 @@ export function securityBotPage(config) {
 
         token: '',
         replacing: false,
+        /* The notices' switches: filled from the first answer, then only by the page. */
+        options: { deleted: true, own: false },
+        optionsFilled: false,
         hook: null,
         hookError: null,
 
@@ -104,6 +107,19 @@ export function securityBotPage(config) {
         async loadBot() {
             this.data = await requestJson(this.endpoints.show);
             this.loaded = true;
+
+            if (!this.optionsFilled && this.data?.options) {
+                this.options = { ...this.data.options };
+                this.optionsFilled = true;
+            }
+        },
+
+        async saveOptions() {
+            const saved = await this.act(this.endpoints.options, 'PATCH', { ...this.options });
+
+            if (!saved && this.data?.options) {
+                this.options = { ...this.data.options };
+            }
         },
 
         get bot() {
@@ -259,6 +275,17 @@ export function securityBotPage(config) {
             return rights.map((key) => t.rights[key] ?? key).join(', ');
         },
 
+        /* Whether the bot can write to the owner: the greeting or a notice went, or why not. */
+        welcomeState(row) {
+            if (row.welcome_error) {
+                return { tone: 'bad', text: t.profiles.welcome_error, title: row.welcome_error };
+            }
+
+            return row.welcomed_at
+                ? { tone: 'ok', text: t.profiles.welcome_ok, title: this.time(row.welcomed_at) }
+                : { tone: '', text: t.profiles.welcome_none, title: '' };
+        },
+
         profileHandle(row) {
             return [row.username ? '@' + row.username : null, 'ID ' + row.user_id].filter(Boolean).join(' · ');
         },
@@ -332,6 +359,31 @@ export function securityBotPage(config) {
                 deleted_business_messages: 'bad',
                 business_connection: 'ok',
             }[row.type] ?? '';
+        },
+
+        /* A deletion: what became of its notice to the owner. */
+        noticeState(row) {
+            if (row.type !== 'deleted_business_messages') {
+                return null;
+            }
+
+            const tones = { sent: 'ok', off: '', own: '', failed: 'bad' };
+            const state = row.notice ?? 'waiting';
+
+            return {
+                tone: tones[state] ?? 'warn',
+                text: t.inbox.notices[state] ?? state,
+                error: row.notify_error,
+                again: state === 'failed' || (state === 'waiting' && !!row.notify_error),
+            };
+        },
+
+        async resend(row) {
+            const done = await this.act(this.endpoints.notice.replace('__ID__', row.id), 'POST');
+
+            if (done) {
+                this.loadStage('inbox');
+            }
         },
 
         rowText(row) {

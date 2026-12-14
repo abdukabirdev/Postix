@@ -29,6 +29,8 @@
             profiles: @js(route('api.telegram.security-bot.profiles')),
             inbox: @js(route('api.telegram.security-bot.inbox')),
             payload: @js(route('api.telegram.security-bot.inbox.show', '__ID__')),
+            notice: @js(route('api.telegram.security-bot.inbox.notice', '__ID__')),
+            options: @js(route('api.telegram.security-bot.options')),
         },
         translations: @js(__('driver_check.security_bot')),
     })"
@@ -174,6 +176,26 @@
             </form>
         </x-driver-check.surface>
 
+        {{-- What the owner is told --}}
+        <x-driver-check.block :title="__('driver_check.security_bot.notices.title')" :hint="__('driver_check.security_bot.notices.hint')" :flush="false" x-show="bot.connected" x-cloak>
+            <div class="flex flex-col gap-4">
+                @foreach (['deleted', 'own'] as $option)
+                    <label class="flex cursor-pointer items-start justify-between gap-4" @if ($option === 'own') x-show="options.deleted" @endif>
+                        <span class="min-w-0">
+                            <span class="block text-[13.5px] font-medium text-gray-900 dark:text-gray-100">{{ __('driver_check.security_bot.notices.' . $option) }}</span>
+                            <span class="mt-0.5 block text-[12.5px] text-gray-500">{{ __('driver_check.security_bot.notices.' . $option . '_hint') }}</span>
+                        </span>
+                        <span class="relative mt-0.5 inline-flex h-6 w-10 shrink-0 items-center">
+                            <input type="checkbox" class="peer sr-only" x-model="options.{{ $option }}" :disabled="busy" x-on:change="saveOptions()">
+                            <span class="{{ $toggleTrack }}"></span>
+                            <span class="{{ $toggleKnob }}"></span>
+                        </span>
+                    </label>
+                @endforeach
+                <p class="border-t border-gray-100 pt-3 text-[12px] text-gray-400 dark:border-gray-800">{{ __('driver_check.security_bot.notices.note') }}</p>
+            </div>
+        </x-driver-check.block>
+
         {{-- How a person adds the bot to their profile --}}
         <x-driver-check.block :title="__('driver_check.security_bot.bot.how')" :flush="false" x-show="bot.connected" x-cloak>
             <ol class="flex list-decimal flex-col gap-1.5 pl-5 text-[13px] leading-snug text-gray-700 dark:text-gray-300">
@@ -190,12 +212,13 @@
             <p x-show="profiles.length === 0" class="dc-none">{{ __('driver_check.security_bot.profiles.empty') }}</p>
 
             <div x-show="profiles.length > 0">
-                <x-driver-check.table min="880px">
+                <x-driver-check.table min="980px">
                     <thead>
                         <tr>
                             <th>{{ __('driver_check.security_bot.profiles.profile') }}</th>
                             <th>{{ __('driver_check.security_bot.profiles.status') }}</th>
                             <th>{{ __('driver_check.security_bot.profiles.rights') }}</th>
+                            <th>{{ __('driver_check.security_bot.profiles.notices') }}</th>
                             <th class="dc-num">{{ __('driver_check.security_bot.profiles.chats') }}</th>
                             <th class="dc-num">{{ __('driver_check.security_bot.profiles.received') }}</th>
                             <th class="dc-num">{{ __('driver_check.security_bot.profiles.sent') }}</th>
@@ -215,6 +238,9 @@
                                     <span class="dc-tag" :data-tone="row.enabled ? 'ok' : ''" x-text="row.enabled ? t.profiles.on : t.profiles.off"></span>
                                 </td>
                                 <td class="max-w-[260px] text-[12.5px] text-gray-600 dark:text-gray-300" x-text="rightsLabel(row.rights)"></td>
+                                <td class="max-w-[220px]">
+                                    <span class="dc-tag" :data-tone="welcomeState(row).tone" :title="welcomeState(row).title" x-text="welcomeState(row).text"></span>
+                                </td>
                                 <td class="dc-num" x-text="number(row.chats)"></td>
                                 <td class="dc-num" x-text="number(row.received)"></td>
                                 <td class="dc-num" x-text="number(row.sent)"></td>
@@ -272,13 +298,23 @@
                         <tbody>
                             <tr data-click x-on:click="toggleRow(row)" :aria-expanded="opened === row.id">
                                 <td class="whitespace-nowrap text-[12.5px] tabular-nums text-gray-500" x-text="time(row.created_at)"></td>
-                                <td><span class="dc-tag" :data-tone="typeTone(row)" x-text="typeLabel(row)"></span></td>
+                                <td>
+                                    <span class="dc-tag" :data-tone="typeTone(row)" x-text="typeLabel(row)"></span>
+                                    <span x-show="row.deleted_at" class="dc-tag ml-1" data-tone="bad" :title="time(row.deleted_at)" x-text="t.inbox.deleted_tag"></span>
+                                </td>
                                 <td class="truncate text-[12.5px] text-gray-600 dark:text-gray-300" x-text="row.profile || '—'"></td>
                                 <td class="text-[12.5px]">
                                     <p class="truncate text-gray-800 dark:text-gray-200" x-text="rowWho(row)"></p>
                                 </td>
                                 <td class="dc-break text-[13px] text-gray-900 dark:text-gray-100">
-                                    <p class="line-clamp-3 whitespace-pre-line" x-text="rowText(row)"></p>
+                                    <p class="line-clamp-3 whitespace-pre-line" :class="row.deleted_at && 'text-gray-500 line-through decoration-gray-300'" x-text="rowText(row)"></p>
+                                    <template x-if="noticeState(row)">
+                                        <div class="mt-1 flex flex-wrap items-center gap-2 text-[12px]">
+                                            <span class="dc-tag" :data-tone="noticeState(row).tone" x-text="noticeState(row).text"></span>
+                                            <span x-show="noticeState(row).error" class="text-error-600 dark:text-error-400" x-text="noticeState(row).error"></span>
+                                            <button type="button" x-show="noticeState(row).again" class="font-medium text-brand-600 hover:underline dark:text-brand-400" x-on:click.stop="resend(row)" :disabled="busy" x-text="t.inbox.resend"></button>
+                                        </div>
+                                    </template>
                                 </td>
                             </tr>
                             <tr x-show="opened === row.id" x-cloak>

@@ -1158,6 +1158,7 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
             ->group(function () {
                 Route::get('/', 'show')->name('api.telegram.security-bot');
                 Route::patch('/', 'update')->name('api.telegram.security-bot.update');
+                Route::patch('/options', 'options')->name('api.telegram.security-bot.options');
                 Route::put('/token', 'connect')->name('api.telegram.security-bot.connect');
                 Route::delete('/token', 'disconnect')->name('api.telegram.security-bot.disconnect');
                 Route::get('/hook', 'webhook')->name('api.telegram.security-bot.hook');
@@ -1165,6 +1166,7 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::get('/profiles', 'profiles')->name('api.telegram.security-bot.profiles');
                 Route::get('/inbox', 'inbox')->name('api.telegram.security-bot.inbox');
                 Route::get('/inbox/{securityBotUpdate}', 'payload')->name('api.telegram.security-bot.inbox.show');
+                Route::post('/inbox/{securityBotUpdate}/notice', 'renotify')->name('api.telegram.security-bot.inbox.notice');
             });
 
         /*
