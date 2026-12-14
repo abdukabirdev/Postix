@@ -27,6 +27,7 @@
             hook: @js(route('api.telegram.security-bot.hook')),
             hookSet: @js(route('api.telegram.security-bot.hook.set')),
             profiles: @js(route('api.telegram.security-bot.profiles')),
+            access: @js(route('api.telegram.security-bot.profiles.access', '__ID__')),
             inbox: @js(route('api.telegram.security-bot.inbox')),
             payload: @js(route('api.telegram.security-bot.inbox.show', '__ID__')),
             notice: @js(route('api.telegram.security-bot.inbox.notice', '__ID__')),
@@ -203,6 +204,11 @@
                     <li x-text="step.replace(':bot', '@' + (bot.username || '…'))"></li>
                 </template>
             </ol>
+            {{-- The owner's way in: Telegram's profile settings, where «Автоматизация чатов» is --}}
+            <div class="mt-4 flex flex-wrap gap-2">
+                <x-driver-check.button variant="primary" href="{{ \App\Application\Telegram\SecurityBot\SecurityBotNotifier::SETTINGS_LINK }}" icon="telegram">{{ __('driver_check.security_bot.bot.open_settings') }}</x-driver-check.button>
+                <x-driver-check.button x-show="botLink" href="#" ::href="botLink" target="_blank" rel="noopener" icon="external">{{ __('driver_check.security_bot.bot.open_bot') }}</x-driver-check.button>
+            </div>
         </x-driver-check.block>
         @endif
 
@@ -212,10 +218,11 @@
             <p x-show="profiles.length === 0" class="dc-none">{{ __('driver_check.security_bot.profiles.empty') }}</p>
 
             <div x-show="profiles.length > 0">
-                <x-driver-check.table min="980px">
+                <x-driver-check.table min="1100px">
                     <thead>
                         <tr>
                             <th>{{ __('driver_check.security_bot.profiles.profile') }}</th>
+                            <th>{{ __('driver_check.security_bot.profiles.access') }}</th>
                             <th>{{ __('driver_check.security_bot.profiles.status') }}</th>
                             <th>{{ __('driver_check.security_bot.profiles.rights') }}</th>
                             <th>{{ __('driver_check.security_bot.profiles.notices') }}</th>
@@ -233,6 +240,14 @@
                                 <td class="dc-main">
                                     <p class="font-medium text-gray-950 dark:text-white" x-text="row.name || ('ID ' + row.user_id)"></p>
                                     <p class="dc-sub2" x-text="profileHandle(row)"></p>
+                                    <p x-show="profileNotes(row)" class="dc-sub2" x-text="profileNotes(row)"></p>
+                                </td>
+                                <td class="whitespace-nowrap">
+                                    <span class="dc-tag" :data-tone="accessState(row).tone" :title="accessState(row).title" x-text="accessState(row).text"></span>
+                                    <div class="mt-1 flex gap-2 text-[12px]">
+                                        <button type="button" x-show="['pending', 'denied'].includes(row.access)" class="font-medium text-brand-600 hover:underline dark:text-brand-400" x-on:click="setAccess(row, true)" :disabled="busy" x-text="t.profiles.allow"></button>
+                                        <button type="button" x-show="['pending', 'operator', 'allowed'].includes(row.access)" class="font-medium text-gray-500 hover:text-error-600 hover:underline" x-on:click="setAccess(row, false)" :disabled="busy" x-text="t.profiles.deny"></button>
+                                    </div>
                                 </td>
                                 <td>
                                     <span class="dc-tag" :data-tone="row.enabled ? 'ok' : ''" x-text="row.enabled ? t.profiles.on : t.profiles.off"></span>
@@ -308,6 +323,11 @@
                                 </td>
                                 <td class="dc-break text-[13px] text-gray-900 dark:text-gray-100">
                                     <p class="line-clamp-3 whitespace-pre-line" :class="row.deleted_at && 'text-gray-500 line-through decoration-gray-300'" x-text="rowText(row)"></p>
+                                    <div x-show="rowTags(row).length > 0" class="mt-1 flex flex-wrap gap-1">
+                                        <template x-for="tag in rowTags(row)" :key="tag.text">
+                                            <span class="dc-tag" :data-tone="tag.tone" x-text="tag.text"></span>
+                                        </template>
+                                    </div>
                                     <template x-if="noticeState(row)">
                                         <div class="mt-1 flex flex-wrap items-center gap-2 text-[12px]">
                                             <span class="dc-tag" :data-tone="noticeState(row).tone" x-text="noticeState(row).text"></span>

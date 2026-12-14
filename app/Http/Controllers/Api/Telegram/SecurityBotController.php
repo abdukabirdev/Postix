@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\Telegram;
 
+use App\Application\Telegram\SecurityBot\SecurityBotAccess;
+use App\Application\Telegram\SecurityBot\SecurityBotCommands;
 use App\Application\Telegram\SecurityBot\SecurityBotNotifier;
+use App\Application\Telegram\SecurityBot\SecurityBotPrefs;
 use App\Application\Telegram\SecurityBot\SecurityBotService;
 use App\Application\Telegram\SecurityBot\SecurityBotSettings;
 use App\Application\Telegram\Services\JoinBotSettings;
@@ -172,7 +175,7 @@ final class SecurityBotController extends Controller
     }
 
     /** The profiles the bot is added to, with how much came from each. */
-    public function profiles(): JsonResponse
+    public function profiles(SecurityBotPrefs $prefs): JsonResponse
     {
         $rows = TelegramSecurityBotConnection::query()
             ->orderByDesc('is_enabled')
@@ -195,7 +198,7 @@ final class SecurityBotController extends Controller
             ->keyBy('connection_id');
 
         return response()->json([
-            'profiles' => $rows->map(static function (TelegramSecurityBotConnection $row) use ($numbers): array {
+            'profiles' => $rows->map(static function (TelegramSecurityBotConnection $row) use ($numbers, $prefs): array {
                 $count = $numbers->get($row->connection_id);
                 $messages = (int) ($count->messages ?? 0);
                 $sent = (int) ($count->sent ?? 0);
@@ -216,6 +219,14 @@ final class SecurityBotController extends Controller
                     'sent' => $sent,
                     'received' => $messages - $sent,
                     'chats' => (int) ($count->chats ?? 0),
+                    'access' => $row->access ?? SecurityBotAccess::PENDING,
+                    'access_at' => $row->access_at?->toIso8601String(),
+                    'requested_at' => $row->requested_at?->toIso8601String(),
+                    'request_error' => $row->request_error,
+                    'prefs' => $prefs->all($row),
+                    'muted' => count($prefs->muted($row)),
+                    'language' => $row->locale(),
+                    'disconnected_at' => $row->disconnected_at?->toIso8601String(),
                 ];
             })->values(),
         ]);
@@ -236,7 +247,7 @@ final class SecurityBotController extends Controller
         ]);
 
         $query = TelegramSecurityBotUpdate::query()
-            ->select(['id', 'update_id', 'type', 'connection_id', 'chat_id', 'chat_name', 'from_id', 'from_name', 'outgoing', 'message_id', 'kind', 'text', 'created_at', 'deleted_at', 'notice', 'notified_at', 'notify_error', 'notify_tries'])
+            ->select(['id', 'update_id', 'type', 'connection_id', 'chat_id', 'chat_name', 'from_id', 'from_name', 'outgoing', 'message_id', 'kind', 'text', 'created_at', 'deleted_at', 'deleted_by', 'notice', 'notified_at', 'notify_error', 'notify_tries', 'warned', 'burst_id', 'media_path', 'media_error'])
             ->orderByDesc('id')
             ->limit((int) ($data['limit'] ?? 100));
 
@@ -285,6 +296,10 @@ final class SecurityBotController extends Controller
                 'notified_at' => $row->notified_at?->toIso8601String(),
                 'notify_error' => $row->notify_error,
                 'notify_tries' => $row->notify_tries,
+                'deleted_by' => $row->deleted_by,
+                'warned' => $row->warned,
+                'burst_id' => $row->burst_id,
+                'media' => $row->media_path !== null ? 'saved' : $row->media_error,
             ])->values(),
         ]);
     }
@@ -304,6 +319,25 @@ final class SecurityBotController extends Controller
             : response()->json(['message' => __('driver_check.security_bot.messages.notice_failed', [
                 'reason' => $row->notify_error ?? __('driver_check.security_bot.inbox.notices.' . ($row->notice ?? 'waiting')),
             ])], 422);
+    }
+
+    /**
+     * The admin lets a profile in, or shuts it out; its owner hears it
+     * from the bot.
+     */
+    public function access(Request $request, TelegramSecurityBotConnection $securityBotConnection, SecurityBotAccess $access, SecurityBotCommands $commands): JsonResponse
+    {
+        $data = $request->validate(['allow' => ['required', 'boolean']]);
+        $allow = (bool) $data['allow'];
+        $was = $securityBotConnection->access;
+
+        $access->decide($securityBotConnection, $allow);
+
+        if (SecurityBotAccess::granted($was) !== $allow) {
+            $commands->tellDecision($securityBotConnection->fresh(), $allow);
+        }
+
+        return response()->json(['message' => __('driver_check.security_bot.messages.' . ($allow ? 'access_allowed' : 'access_denied'))]);
     }
 
     /** One update as Telegram sent it. */

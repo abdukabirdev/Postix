@@ -286,6 +286,33 @@ export function securityBotPage(config) {
                 : { tone: '', text: t.profiles.welcome_none, title: '' };
         },
 
+        /* Who let the profile in: an operator from the base by itself, the rest by the admin. */
+        accessState(row) {
+            const tones = { pending: 'warn', operator: 'ok', allowed: 'ok', admin: 'ok', denied: 'bad' };
+
+            return {
+                tone: tones[row.access] ?? '',
+                text: t.profiles.access_states[row.access] ?? row.access,
+                title: row.request_error ? t.profiles.request_error.replace(':reason', row.request_error) : this.time(row.access_at ?? row.requested_at),
+            };
+        },
+
+        /* What the owner changed for themselves in the bot (/settings). */
+        profileNotes(row) {
+            return [
+                row.prefs?.paused ? t.profiles.paused : null,
+                row.muted > 0 ? t.profiles.muted.replace(':n', this.number(row.muted)) : null,
+            ].filter(Boolean).join(' · ');
+        },
+
+        async setAccess(row, allow) {
+            const done = await this.act(this.endpoints.access.replace('__ID__', row.id), 'POST', { allow });
+
+            if (done) {
+                this.loadStage('profiles');
+            }
+        },
+
         profileHandle(row) {
             return [row.username ? '@' + row.username : null, 'ID ' + row.user_id].filter(Boolean).join(' · ');
         },
@@ -367,7 +394,7 @@ export function securityBotPage(config) {
                 return null;
             }
 
-            const tones = { sent: 'ok', off: '', own: '', failed: 'bad' };
+            const tones = { sent: 'ok', off: '', own: '', paused: '', muted: '', burst: 'warn', failed: 'bad' };
             const state = row.notice ?? 'waiting';
 
             return {
@@ -384,6 +411,16 @@ export function securityBotPage(config) {
             if (done) {
                 this.loadStage('inbox');
             }
+        },
+
+        /* Small tags of a message: who deleted it, a warning about it, its file kept. */
+        rowTags(row) {
+            return [
+                row.deleted_by ? { tone: row.deleted_by === 'owner' || row.type === 'deleted_business_messages' ? '' : 'bad', text: t.inbox.deleted_by[row.deleted_by] ?? row.deleted_by } : null,
+                row.warned ? { tone: row.warned === 'name' || row.warned === 'view_once' ? 'run' : 'warn', text: t.inbox.warned[row.warned] ?? row.warned } : null,
+                row.burst_id ? { tone: 'warn', text: t.inbox.burst_tag } : null,
+                row.media === 'saved' ? { tone: '', text: t.inbox.media_saved } : null,
+            ].filter(Boolean);
         },
 
         rowText(row) {

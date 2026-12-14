@@ -1164,6 +1164,7 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::get('/hook', 'webhook')->name('api.telegram.security-bot.hook');
                 Route::post('/hook', 'setWebhook')->name('api.telegram.security-bot.hook.set');
                 Route::get('/profiles', 'profiles')->name('api.telegram.security-bot.profiles');
+                Route::post('/profiles/{securityBotConnection}/access', 'access')->name('api.telegram.security-bot.profiles.access');
                 Route::get('/inbox', 'inbox')->name('api.telegram.security-bot.inbox');
                 Route::get('/inbox/{securityBotUpdate}', 'payload')->name('api.telegram.security-bot.inbox.show');
                 Route::post('/inbox/{securityBotUpdate}/notice', 'renotify')->name('api.telegram.security-bot.inbox.notice');
