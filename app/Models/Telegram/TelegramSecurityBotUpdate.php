@@ -29,6 +29,16 @@ use Illuminate\Database\Eloquent\Model;
  * @property \Illuminate\Support\Carbon|null $notified_at
  * @property string|null $notify_error
  * @property int         $notify_tries
+ * @property string|null $deleted_by     owner / other / mixed (see DELETED_BY_*)
+ * @property int|null    $burst_id
+ * @property string|null $file_uid       the file's file_unique_id
+ * @property string|null $media_path     the file on our disk (30 days), relative to SecurityBotMedia::root()
+ * @property int|null    $media_size
+ * @property \Illuminate\Support\Carbon|null $media_saved_at
+ * @property string|null $media_error
+ * @property int         $media_tries
+ * @property string|null $warned         the warning given on this message
+ * @property \Illuminate\Support\Carbon|null $reminded_at
  */
 class TelegramSecurityBotUpdate extends Model
 {
@@ -51,6 +61,26 @@ class TelegramSecurityBotUpdate extends Model
 
     public const NOTICE_FAILED = 'failed';
 
+    /** Not told: the owner paused the bot, or silenced this chat. */
+    public const NOTICE_PAUSED = 'paused';
+
+    public const NOTICE_MUTED = 'muted';
+
+    /** Gathered into a mass deletion's file (SecurityBotBursts). */
+    public const NOTICE_BURST = 'burst';
+
+    /**
+     * Who took the messages away. Telegram does not say: the owner's own
+     * messages are taken as deleted by the owner, the other side's as by
+     * the other side (the owner deleting them cannot be told apart).
+     */
+    public const DELETED_BY_OWNER = 'owner';
+
+    public const DELETED_BY_OTHER = 'other';
+
+    /** Both sides' messages at once: the whole chat cleared. */
+    public const DELETED_BY_MIXED = 'mixed';
+
     protected $table = 'telegram_security_bot_updates';
 
     protected $fillable = [
@@ -71,6 +101,16 @@ class TelegramSecurityBotUpdate extends Model
         'notified_at',
         'notify_error',
         'notify_tries',
+        'deleted_by',
+        'burst_id',
+        'file_uid',
+        'media_path',
+        'media_size',
+        'media_saved_at',
+        'media_error',
+        'media_tries',
+        'warned',
+        'reminded_at',
     ];
 
     protected function casts(): array
@@ -85,6 +125,27 @@ class TelegramSecurityBotUpdate extends Model
             'deleted_at' => 'datetime',
             'notified_at' => 'datetime',
             'notify_tries' => 'integer',
+            'burst_id' => 'integer',
+            'media_size' => 'integer',
+            'media_saved_at' => 'datetime',
+            'media_tries' => 'integer',
+            'reminded_at' => 'datetime',
         ];
+    }
+
+    /** The message itself as Telegram sent it (business_message / edited_business_message ...). */
+    public function body(): array
+    {
+        $body = $this->payload[$this->type] ?? null;
+
+        return is_array($body) ? $body : [];
+    }
+
+    /** The whole text or caption (the text column keeps only the start of a long one). */
+    public function words(): string
+    {
+        $body = $this->body();
+
+        return trim((string) ($body['text'] ?? $body['caption'] ?? $this->text ?? ''));
     }
 }

@@ -21,6 +21,14 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null $language
  * @property \Illuminate\Support\Carbon|null $welcomed_at
  * @property string|null $welcome_error
+ * @property string|null $access          see SecurityBotAccess
+ * @property \Illuminate\Support\Carbon|null $access_at
+ * @property int|null    $operation_user_id
+ * @property \Illuminate\Support\Carbon|null $requested_at
+ * @property \Illuminate\Support\Carbon|null $request_notified_at
+ * @property string|null $request_error
+ * @property array|null  $settings        the owner's own, from /settings: see SecurityBotPrefs
+ * @property \Illuminate\Support\Carbon|null $disconnected_at
  */
 class TelegramSecurityBotConnection extends Model
 {
@@ -39,6 +47,14 @@ class TelegramSecurityBotConnection extends Model
         'language',
         'welcomed_at',
         'welcome_error',
+        'access',
+        'access_at',
+        'operation_user_id',
+        'requested_at',
+        'request_notified_at',
+        'request_error',
+        'settings',
+        'disconnected_at',
     ];
 
     protected function casts(): array
@@ -51,6 +67,11 @@ class TelegramSecurityBotConnection extends Model
             'connected_at' => 'datetime',
             'last_update_at' => 'datetime',
             'welcomed_at' => 'datetime',
+            'access_at' => 'datetime',
+            'requested_at' => 'datetime',
+            'request_notified_at' => 'datetime',
+            'settings' => 'array',
+            'disconnected_at' => 'datetime',
         ];
     }
 
@@ -60,9 +81,15 @@ class TelegramSecurityBotConnection extends Model
         return $this->user_chat_id ?: $this->user_id;
     }
 
-    /** The notices' language: Uzbek for an Uzbek Telegram, else Russian. */
+    /** The bot's language for the owner: the one chosen in /settings, else Uzbek for an Uzbek Telegram, else Russian. */
     public function locale(): string
     {
+        $chosen = $this->settings['language'] ?? null;
+
+        if ($chosen === 'uz' || $chosen === 'ru') {
+            return $chosen;
+        }
+
         return $this->language === 'uz' ? 'uz' : 'ru';
     }
 }
