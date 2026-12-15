@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\SecurityBot;
 
+use App\Application\Telegram\Support\BotApiError;
 use App\Models\Telegram\TelegramSecurityBotConnection;
 use App\Models\Telegram\TelegramSecurityBotUpdate;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 
 /**
@@ -110,9 +110,16 @@ final class SecurityBotExport
         }
 
         $html = $this->page($title, $locale, count($items), $body);
-        $path = SecurityBotMedia::root() . '/exports/' . Str::random(20) . '.html';
-        File::ensureDirectoryExists(dirname($path));
-        file_put_contents($path, $html);
+        /*
+         * The system's temporary folder: the webhook (the web server's user)
+         * writes here too - the media folder is the scheduler's (root's),
+         * and on prod the button failed with "mkdir(): Permission denied".
+         */
+        $path = sys_get_temp_dir() . '/zanjeer-' . Str::random(20) . '.html';
+
+        if (file_put_contents($path, $html) === false) {
+            throw new BotApiError('export: not written', 0);
+        }
 
         return ['path' => $path, 'name' => $fileName, 'count' => count($items)];
     }

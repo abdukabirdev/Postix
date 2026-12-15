@@ -5,12 +5,9 @@ declare(strict_types=1);
 namespace App\Application\Telegram\SecurityBot;
 
 use App\Application\Telegram\Support\BotApiError;
-use App\Models\Telegram\TelegramSecurityBotBurst;
 use App\Models\Telegram\TelegramSecurityBotConnection;
 use App\Models\Telegram\TelegramSecurityBotUpdate;
 use Illuminate\Support\Facades\File;
-use Illuminate\Support\Facades\Log;
-use Throwable;
 
 /**
  * The files of the profiles' chats kept on our disk (the owner, 12-14):
@@ -19,8 +16,8 @@ use Throwable;
  * chat's file still has its pictures. Fetched by the scheduler, a minute
  * at most after the message came.
  *
- * Also the end of what is kept: /delete of the owner, and 30 days after
- * the bot was taken off a profile.
+ * Only the files go after 30 days: the messages' words are never taken
+ * away, by the bot or by the owner (12-14: no /delete).
  */
 final class SecurityBotMedia
 {
@@ -140,10 +137,11 @@ final class SecurityBotMedia
     }
 
     /**
-     * What is kept no longer: files older than 30 days, everything of a
-     * profile the bot was taken off 30 days ago.
+     * What is kept no longer: the files (photos, videos, voices,
+     * documents) older than 30 days. The messages' words stay, the bot
+     * taken off the profile or not (12-14: "смски не трогай").
      *
-     * @return array{files: int, profiles: int}
+     * @return array{files: int}
      */
     public function cleanup(): array
     {
@@ -161,46 +159,7 @@ final class SecurityBotMedia
                 $files++;
             });
 
-        $profiles = 0;
-
-        TelegramSecurityBotConnection::query()
-            ->where('is_enabled', false)
-            ->whereNotNull('disconnected_at')
-            ->where('disconnected_at', '<', now()->subDays(self::KEEP_DAYS))
-            ->get()
-            ->each(function (TelegramSecurityBotConnection $connection) use (&$profiles): void {
-                if ($this->wipe($connection) > 0) {
-                    $profiles++;
-                }
-            });
-
-        return ['files' => $files, 'profiles' => $profiles];
-    }
-
-    /**
-     * Everything kept of a profile's chats: the messages, their files, the
-     * mass deletions (/delete, or 30 days after the bot was taken off).
-     * The profile itself stays: it is how the bot knows the owner.
-     *
-     * @return int the messages taken away
-     */
-    public function wipe(TelegramSecurityBotConnection $connection): int
-    {
-        $rows = TelegramSecurityBotUpdate::query()->where('connection_id', $connection->connection_id);
-        $count = (clone $rows)->count();
-
-        try {
-            File::deleteDirectory(self::root() . '/' . $connection->id);
-        } catch (Throwable $e) {
-            Log::warning('Security bot wipe: files left', ['profile' => $connection->id, 'error' => $e->getMessage()]);
-        }
-
-        $rows->delete();
-        TelegramSecurityBotBurst::query()->where('connection_id', $connection->connection_id)->delete();
-
-        Log::info('Security bot wipe', ['profile' => $connection->id, 'user_id' => $connection->user_id, 'messages' => $count]);
-
-        return $count;
+        return ['files' => $files];
     }
 
     /** @return array{files: int, bytes: int, waiting: int, errors: array<string, int>} */
@@ -237,7 +196,7 @@ final class SecurityBotMedia
         }
     }
 
-    /** One folder a profile (wiped at once), one a month under it. */
+    /** One folder a profile, one a month under it. */
     private static function folder(TelegramSecurityBotUpdate $row): string
     {
         $profile = TelegramSecurityBotConnection::query()->where('connection_id', $row->connection_id)->value('id') ?? 0;

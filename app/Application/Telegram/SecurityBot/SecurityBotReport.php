@@ -115,6 +115,8 @@ final class SecurityBotReport
                 'user_id' => $row->user_id,
                 'access' => $row->access,
                 'access_at' => $row->access_at?->toIso8601String(),
+                'agreed_at' => $row->owner?->agreed_at?->toIso8601String(),
+                'agreed_version' => $row->owner?->agreed_version,
                 'request_notified_at' => $row->request_notified_at?->toIso8601String(),
                 'request_error' => $row->request_error,
                 'prefs' => $this->prefs->all($row),
