@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\Log;
  *   /settings  the owner's switches, the language, the silenced chats
  *   /deleted   the bin: the week's deleted messages, /deleted <word> searches
  *   /export    a chat with one person as a file
- *   /stop      a pause; /delete everything kept, after a yes
+ *   /stop      a pause (no /delete: what is kept stays, the owner of the panel's, 12-14)
  *
  * Buttons (callback data sb:...): under the notices (open, the chat as a
  * file, silence), the warnings (delete the file from the chat), a mass
@@ -29,11 +29,11 @@ use Illuminate\Support\Facades\Log;
 final class SecurityBotCommands
 {
     /** Raised when the command menu changes: the scheduler sets it again. */
-    private const MENU_VERSION = 1;
+    private const MENU_VERSION = 3;
 
     private const MENU_KEY = 'security_bot.menu';
 
-    private const COMMANDS = ['start', 'settings', 'deleted', 'export', 'stop', 'delete', 'help'];
+    private const COMMANDS = ['start', 'settings', 'deleted', 'export', 'stop', 'language', 'help'];
 
     /** The bin: deleted within this many days, shown in the chat at most BIN_SHOWN. */
     private const BIN_DAYS = 7;
@@ -48,8 +48,8 @@ final class SecurityBotCommands
         private readonly SecurityBotNotifier $notifier,
         private readonly SecurityBotBursts $bursts,
         private readonly SecurityBotExport $export,
-        private readonly SecurityBotMedia $media,
         private readonly SecurityBotGuard $guard,
+        private readonly SecurityBotOnboarding $onboarding,
     ) {}
 
     /** The command menu in Russian and Uzbek, set once a version. */
@@ -83,13 +83,34 @@ final class SecurityBotCommands
         }
 
         [$command, $rest] = self::command((string) ($body['text'] ?? ''));
-        $any = $command === 'delete';
-        $connection = $this->ownerOf($row->from_id, enabledOnly: ! $any);
-        $locale = $connection?->locale() ?? self::localeOf((array) ($body['from'] ?? []));
+        $from = (array) ($body['from'] ?? []);
+
+        /* The first steps before anything else: the language, what the bot does, the terms. */
+        try {
+            if ($command === 'language') {
+                $this->onboarding->person($row->from_id, $from);
+                $this->onboarding->askLanguage($row->chat_id);
+
+                return;
+            }
+
+            if (! SecurityBotOnboarding::agreed($row->from_id)) {
+                $this->onboarding->continue($row->chat_id, $row->from_id, $from);
+
+                return;
+            }
+        } catch (BotApiError $e) {
+            Log::warning('Security bot first steps failed', ['chat' => $row->chat_id, 'error' => $e->reason()]);
+
+            return;
+        }
+
+        $connection = $this->ownerOf($row->from_id);
+        $locale = $connection?->locale() ?? ($this->onboarding->person($row->from_id, $from)->language ?? self::localeOf($from));
         $chat = $row->chat_id;
 
         try {
-            if ($command === null || $command === 'start' || $connection === null || (! SecurityBotAccess::granted($connection->access) && ! $any)) {
+            if ($command === null || $command === 'start' || $connection === null || ! SecurityBotAccess::granted($connection->access)) {
                 $command === 'help' && $connection !== null && SecurityBotAccess::granted($connection->access)
                     ? $this->out->text($chat, __('security_bot.help', [], $locale))
                     : $this->start($chat, $connection, $locale);
@@ -102,10 +123,6 @@ final class SecurityBotCommands
                 'deleted' => $this->bin($chat, $connection, $rest),
                 'export' => $this->exportPick($chat, $connection),
                 'stop' => $this->pause($chat, $connection),
-                'delete' => $this->out->text($chat, __('security_bot.wipe_ask', [], $locale), SecurityBotOut::keyboard([[
-                    SecurityBotOut::button(__('security_bot.buttons.wipe_yes', [], $locale), 'sb:wipe:yes'),
-                    SecurityBotOut::button(__('security_bot.buttons.cancel', [], $locale), 'sb:wipe:no'),
-                ]])),
                 default => $this->out->text($chat, __('security_bot.help', [], $locale)),
             };
         } catch (BotApiError $e) {
@@ -132,17 +149,29 @@ final class SecurityBotCommands
 
         $action = $parts[1] ?? '';
         $arg = $parts[2] ?? null;
+        $who = (array) ($query['from'] ?? []);
 
         try {
+            /* The first steps: anyone, with a profile or not. */
+            if (in_array($action, ['lng', 'agree', 'disagree'], true)) {
+                match ($action) {
+                    'lng' => $this->onboarding->pickLanguage($queryId, $chat, $messageId, $from, $who, (string) $arg),
+                    'agree' => $this->onboarding->agree($queryId, $chat, $messageId, $from, $who),
+                    default => $this->onboarding->decline($queryId, $chat, $messageId, $from, $who),
+                };
+
+                return;
+            }
+
             if ($action === 'acc') {
                 $this->decide($queryId, $from, $chat, $messageId, (int) $arg, ($parts[3] ?? '0') === '1');
 
                 return;
             }
 
-            $connection = $this->ownerOf($from, enabledOnly: $action !== 'wipe');
+            $connection = $this->ownerOf($from);
 
-            if ($connection === null || (! SecurityBotAccess::granted($connection->access) && $action !== 'wipe')) {
+            if ($connection === null || ! SecurityBotAccess::granted($connection->access)) {
                 $this->out->answer($queryId);
 
                 return;
@@ -170,13 +199,6 @@ final class SecurityBotCommands
                     }
                 }),
                 'rm' => $this->remove($queryId, $chat, $messageId, $connection, (int) $arg, (string) ($query['message']['text'] ?? '')),
-                'wipe' => $this->answered($queryId, function () use ($arg, $connection, $chat, $messageId, $locale): void {
-                    $text = $arg === 'yes'
-                        ? __('security_bot.wipe_done', ['count' => $this->media->wipe($connection)], $locale)
-                        : __('security_bot.wipe_cancel', [], $locale);
-
-                    $this->out->edit($chat, $messageId, $text);
-                }),
                 'resume' => $this->answered($queryId, function () use ($connection, $chat, $messageId, $locale): void {
                     $this->prefs->put($connection, 'paused', false);
                     $this->out->edit($chat, $messageId, __('security_bot.resumed', [], $locale));
@@ -186,6 +208,19 @@ final class SecurityBotCommands
         } catch (BotApiError $e) {
             $this->out->answer($queryId, $e->reason());
             Log::warning('Security bot button failed', ['data' => $data, 'error' => $e->reason()]);
+        } catch (\Throwable $e) {
+            /*
+             * Our own failure (the disk, the database): said to the person,
+             * not left with a press that did nothing - on prod a file button
+             * stayed silent behind "mkdir(): Permission denied".
+             */
+            Log::error('Security bot button failed', ['data' => $data, 'error' => $e->getMessage()]);
+
+            try {
+                $this->out->text($chat, __('security_bot.button_failed', [], $this->ownerOf($from)?->locale() ?? 'ru'));
+            } catch (\Throwable) {
+                /* Nothing more to do: the log has it. */
+            }
         }
     }
 
@@ -193,7 +228,7 @@ final class SecurityBotCommands
     private function start(int $chat, ?TelegramSecurityBotConnection $connection, string $locale): void
     {
         if ($connection === null) {
-            $this->howTo($chat, $locale);
+            $this->onboarding->howTo($chat, $locale);
 
             return;
         }
@@ -218,32 +253,6 @@ final class SecurityBotCommands
         );
 
         $connection->forceFill(['welcomed_at' => $connection->welcomed_at ?? now(), 'welcome_error' => null])->save();
-    }
-
-    /**
-     * How to add the bot: a link to the profile settings in the words and
-     * a button to them. A Telegram that will not take the tg:// link gets
-     * the words alone.
-     *
-     * @throws BotApiError
-     */
-    private function howTo(int $chat, string $locale): void
-    {
-        $username = $this->settings->current()['bot']['username'] ?? '';
-        $words = __('security_bot.start_off', ['bot' => $username !== '' ? '@' . $username : ''], $locale);
-
-        try {
-            $this->out->text($chat, $words, SecurityBotOut::keyboard([[
-                SecurityBotOut::link(__('security_bot.open_settings', [], $locale), SecurityBotNotifier::SETTINGS_LINK),
-            ]]));
-        } catch (BotApiError $e) {
-            if ($e->transient || $e->getCode() !== 400) {
-                throw $e;
-            }
-
-            /* Plain words: neither the button nor the link in them can break it. */
-            $this->out->text($chat, (string) preg_replace('~<a href="tg://[^"]*">(.*?)</a>~u', '$1', $words));
-        }
     }
 
     /** /settings, or the same message again after a press. @throws BotApiError */
@@ -288,7 +297,16 @@ final class SecurityBotCommands
     /** @throws BotApiError */
     private function language(string $queryId, int $chat, int $messageId, TelegramSecurityBotConnection $connection): void
     {
-        $this->prefs->put($connection, 'language', $connection->locale() === 'ru' ? 'uz' : 'ru');
+        $person = $this->onboarding->person($connection->user_id);
+        $person->forceFill(['language' => $connection->locale() === 'ru' ? 'uz' : 'ru'])->save();
+
+        if (array_key_exists('language', (array) ($connection->settings ?? []))) {
+            $settings = (array) $connection->settings;
+            unset($settings['language']);
+            $connection->forceFill(['settings' => $settings])->save();
+        }
+
+        $connection->setRelation('owner', $person);
         $this->out->answer($queryId);
         $this->settingsView($chat, $connection, $messageId);
     }

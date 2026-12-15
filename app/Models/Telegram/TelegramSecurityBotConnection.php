@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models\Telegram;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * A Telegram profile the profile bot is added to (Telegram Business ->
@@ -81,10 +82,16 @@ class TelegramSecurityBotConnection extends Model
         return $this->user_chat_id ?: $this->user_id;
     }
 
-    /** The bot's language for the owner: the one chosen in /settings, else Uzbek for an Uzbek Telegram, else Russian. */
+    /** The owner as the bot knows them: the language chosen, the terms accepted. */
+    public function owner(): HasOne
+    {
+        return $this->hasOne(TelegramSecurityBotUser::class, 'user_id', 'user_id');
+    }
+
+    /** The bot's language for the owner: the one chosen at the start or in /settings, else Uzbek for an Uzbek Telegram, else Russian. */
     public function locale(): string
     {
-        $chosen = $this->settings['language'] ?? null;
+        $chosen = $this->owner?->language ?? ($this->settings['language'] ?? null);
 
         if ($chosen === 'uz' || $chosen === 'ru') {
             return $chosen;

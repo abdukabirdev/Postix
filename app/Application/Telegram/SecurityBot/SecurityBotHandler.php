@@ -20,6 +20,7 @@ final class SecurityBotHandler
         private readonly SecurityBotNotifier $notifier,
         private readonly SecurityBotGuard $guard,
         private readonly SecurityBotCommands $commands,
+        private readonly SecurityBotOnboarding $onboarding,
     ) {}
 
     public function handle(TelegramSecurityBotUpdate $row): void
@@ -28,7 +29,7 @@ final class SecurityBotHandler
             match ($row->type) {
                 TelegramSecurityBotUpdate::BUSINESS_DELETED => $this->notifier->deletion($row),
                 TelegramSecurityBotUpdate::BUSINESS_EDITED => $this->notifier->edit($row),
-                TelegramSecurityBotUpdate::BUSINESS_CONNECTION => $this->notifier->connectionChanged($row),
+                TelegramSecurityBotUpdate::BUSINESS_CONNECTION => $this->connection($row),
                 TelegramSecurityBotUpdate::BUSINESS_MESSAGE => $this->message($row),
                 'message' => $this->commands->message($row),
                 'callback_query' => $this->commands->callback($row),
@@ -37,6 +38,22 @@ final class SecurityBotHandler
         } catch (Throwable $e) {
             Log::error('Security bot update not handled', ['update_id' => $row->update_id, 'type' => $row->type, 'error' => $e->getMessage()]);
         }
+    }
+
+    /** The bot added by someone who has not accepted the terms: the first steps, nothing else yet. */
+    private function connection(TelegramSecurityBotUpdate $row): void
+    {
+        $connection = $row->connection_id !== null
+            ? TelegramSecurityBotConnection::query()->where('connection_id', $row->connection_id)->first()
+            : null;
+
+        if ($connection !== null && $connection->is_enabled && ! SecurityBotOnboarding::agreed($connection->user_id)) {
+            $this->onboarding->begin($connection);
+
+            return;
+        }
+
+        $this->notifier->connectionChanged($row);
     }
 
     private function message(TelegramSecurityBotUpdate $row): void

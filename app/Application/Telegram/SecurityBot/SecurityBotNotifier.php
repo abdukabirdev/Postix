@@ -204,7 +204,12 @@ final class SecurityBotNotifier
             || ! SecurityBotAccess::granted($connection->access)
             || $this->prefs->on($connection, 'paused')
             || ! $this->prefs->on($connection, 'edits')
-            || ($row->outgoing === true && ! $this->prefs->on($connection, 'own'))
+            /*
+             * The owner's own message: only the owner can edit it, so there
+             * is nothing to tell (12-14). A deletion is told by "own": in a
+             * private chat either side may delete any message.
+             */
+            || $row->outgoing === true
             || $this->prefs->isMuted($connection, $row->chat_id)) {
             return;
         }
@@ -241,7 +246,7 @@ final class SecurityBotNotifier
             },
             '<i>' . __('security_bot.edit_after', [], $locale) . '</i>',
             $new !== '' ? SecurityBotOut::quote(SecurityBotOut::cut($new, 1600)) : $label($row),
-            '<i>' . self::stamp($this->written($row), $locale) . ' · ✏️ ' . self::stamp($editedAt, $locale, bare: true) . ($row->outgoing === true ? ' · ' . __('security_bot.own', [], $locale) : '') . '</i>',
+            '<i>' . self::stamp($this->written($row), $locale) . ' · ✏️ ' . self::stamp($editedAt, $locale, bare: true) . '</i>',
         ]);
 
         try {
@@ -479,6 +484,9 @@ final class SecurityBotNotifier
             return;
         }
 
+        /* Whose it was, above it: the owner's own or the other side's. */
+        $head = SecurityBotOut::join([$head, $this->author($row, $locale)]);
+
         if (isset(self::CAPTIONED[$kind])) {
             [$method, $field] = self::CAPTIONED[$kind];
             $room = self::CAPTION_LIMIT - mb_strlen((string) $head) - mb_strlen($meta) - 60;
@@ -583,7 +591,8 @@ final class SecurityBotNotifier
     {
         $words = $message['row']->words();
         $meta = '<i>' . $this->meta($message, $locale, $deletedAt) . '</i>';
-        $room = $size - mb_strlen((string) $head) - mb_strlen($meta) - 60;
+        $head = SecurityBotOut::join([$head, $this->author($message['row'], $locale)]);
+        $room = $size - mb_strlen($head) - mb_strlen($meta) - 60;
         $pieces = SecurityBotOut::pieces($words, max(200, $room));
 
         if ($pieces === []) {
@@ -612,7 +621,7 @@ final class SecurityBotNotifier
         ]), $buttons);
     }
 
-    /** When the message was written and deleted; edited; the owner's own. */
+    /** When the message was written and deleted; edited. */
     private function meta(array $message, string $locale, ?Carbon $deletedAt): string
     {
         $row = $message['row'];
@@ -621,8 +630,15 @@ final class SecurityBotNotifier
             self::stamp($this->written($row), $locale),
             $deletedAt !== null ? '🗑 ' . self::stamp($deletedAt, $locale, bare: true) : null,
             $message['edited'] ? __('security_bot.edited', [], $locale) : null,
-            $row->outgoing === true ? __('security_bot.own', [], $locale) : null,
         ]));
+    }
+
+    /** Whose message it was, plain to see: "🙋 Вы" or "👤 the other side's name". */
+    private function author(TelegramSecurityBotUpdate $row, string $locale): string
+    {
+        return $row->outgoing === true
+            ? __('security_bot.author_own', [], $locale)
+            : __('security_bot.author_other', ['name' => SecurityBotOut::e($row->from_name ?: ($row->chat_name ?: '—'))], $locale);
     }
 
     private function written(TelegramSecurityBotUpdate $row): ?Carbon
