@@ -178,6 +178,7 @@ final class SecurityBotController extends Controller
     public function profiles(SecurityBotPrefs $prefs): JsonResponse
     {
         $rows = TelegramSecurityBotConnection::query()
+            ->with('owner')
             ->orderByDesc('is_enabled')
             ->orderByDesc('last_update_at')
             ->orderByDesc('id')
@@ -221,6 +222,7 @@ final class SecurityBotController extends Controller
                     'chats' => (int) ($count->chats ?? 0),
                     'access' => $row->access ?? SecurityBotAccess::PENDING,
                     'access_at' => $row->access_at?->toIso8601String(),
+                    'agreed_at' => $row->owner?->agreed_at?->toIso8601String(),
                     'requested_at' => $row->requested_at?->toIso8601String(),
                     'request_error' => $row->request_error,
                     'prefs' => $prefs->all($row),

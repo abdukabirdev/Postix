@@ -184,9 +184,11 @@ final class DriverCheckNav
         ['security_bot', 'security', 'shield', [
             'bot' => [
                 ['security_connection', 'security-bot', 'key'],
+                ['security_users', 'security-bot/users', 'user'],
                 ['security_profiles', 'security-bot/profiles', 'users'],
             ],
             'data' => [
+                ['security_chats', 'security-bot/chats', 'message'],
                 ['security_inbox', 'security-bot/inbox', 'inbox'],
             ],
         ]],

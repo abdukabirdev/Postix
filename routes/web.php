@@ -14,7 +14,9 @@ use App\Http\Controllers\Api\Telegram\GroupInviteAnalysisController;
 use App\Http\Controllers\Api\Telegram\GroupInviteRankingController;
 use App\Http\Controllers\Api\Telegram\DriverGroupController;
 use App\Http\Controllers\Api\Telegram\GroupInviteBotController;
+use App\Http\Controllers\Api\Telegram\SecurityBotChatsController;
 use App\Http\Controllers\Api\Telegram\SecurityBotController;
+use App\Http\Controllers\Api\Telegram\SecurityBotUsersController;
 use App\Http\Controllers\Api\Telegram\SenderBotChatController;
 use App\Http\Controllers\Api\Telegram\SenderBotController;
 use App\Http\Controllers\Api\Telegram\GroupInviteMemberController;
@@ -500,7 +502,7 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
          * The profile bot (Zanjeer Security): a bot added to a Telegram
          * profile, getting every message of its private chats.
          */
-        foreach (['connection' => '', 'profiles' => '/profiles', 'inbox' => '/inbox'] as $securityPage => $securityPath) {
+        foreach (['connection' => '', 'users' => '/users', 'profiles' => '/profiles', 'chats' => '/chats', 'inbox' => '/inbox'] as $securityPage => $securityPath) {
             Route::get(
                 "/security-bot{$securityPath}",
                 [DriverCheckController::class, 'securityBot']
@@ -1169,6 +1171,19 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::get('/inbox/{securityBotUpdate}', 'payload')->name('api.telegram.security-bot.inbox.show');
                 Route::post('/inbox/{securityBotUpdate}/notice', 'renotify')->name('api.telegram.security-bot.inbox.notice');
             });
+
+        /* Its chats as a messenger: every profile's chats, the deleted ones kept, the files in place. */
+        Route::prefix('/security-bot')
+            ->controller(SecurityBotChatsController::class)
+            ->group(function () {
+                Route::get('/chats', 'index')->name('api.telegram.security-bot.chats');
+                Route::get('/chats/{securityBotConnection}/{chat}', 'show')->whereNumber('chat')->name('api.telegram.security-bot.chats.show');
+                Route::get('/chats/{securityBotConnection}/{chat}/export', 'export')->whereNumber('chat')->name('api.telegram.security-bot.chats.export');
+                Route::get('/media/{securityBotUpdate}', 'media')->name('api.telegram.security-bot.media');
+            });
+
+        /* Who of ours uses it and who does not. */
+        Route::get('/security-bot/users', [SecurityBotUsersController::class, 'index'])->name('api.telegram.security-bot.users');
 
         /*
          * Drivers

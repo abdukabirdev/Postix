@@ -5,7 +5,7 @@
 {{--
     The profile bot (Zanjeer Security): a bot people add to their own
     Telegram profile, getting every message of its private chats. One view,
-    one page of it each ($page): connection, profiles, inbox. The data
+    one page of it each ($page): connection, users, profiles, chats, inbox. The data
     comes from /api/telegram/security-bot (SecurityBotController).
 --}}
 
@@ -29,6 +29,11 @@
             profiles: @js(route('api.telegram.security-bot.profiles')),
             access: @js(route('api.telegram.security-bot.profiles.access', '__ID__')),
             inbox: @js(route('api.telegram.security-bot.inbox')),
+            chats: @js(route('api.telegram.security-bot.chats')),
+            chatsPage: @js(route('driver-check.security-bot.chats')),
+            users: @js(route('api.telegram.security-bot.users')),
+            chat: @js(route('api.telegram.security-bot.chats.show', ['securityBotConnection' => 0, 'chat' => 0])).replace(/\/0\/0$/, '/__P__/__C__'),
+            chatExport: @js(route('api.telegram.security-bot.chats.export', ['securityBotConnection' => 0, 'chat' => 0])).replace(/\/0\/0\/export$/, '/__P__/__C__/export'),
             payload: @js(route('api.telegram.security-bot.inbox.show', '__ID__')),
             notice: @js(route('api.telegram.security-bot.inbox.notice', '__ID__')),
             options: @js(route('api.telegram.security-bot.options')),
@@ -46,7 +51,7 @@
                 <x-slot:actions>
                     <x-driver-check.button
                         size="icon"
-                        x-on:click="loadStages(['bot', '{{ $page === 'inbox' ? 'inbox' : 'profiles' }}'])"
+                        x-on:click="loadStages(['bot', '{{ ['inbox' => 'inbox', 'chats' => 'chats', 'users' => 'users'][$page] ?? 'profiles' }}']); '{{ $page }}' === 'chats' && refreshThread()"
                         ::disabled="anyStageLoading()"
                         :title="__('telegram.ui.refresh')"
                         :aria-label="__('telegram.ui.refresh')"
@@ -82,8 +87,8 @@
             </div>
         </div>
 
-        {{-- The numbers --}}
-        <div class="dc-stats" x-show="bot.connected" x-cloak>
+        {{-- The numbers; not over the chats, they need the height --}}
+        <div class="dc-stats" x-show="bot.connected && !['chats', 'users'].includes(page)" x-cloak>
             <a href="{{ route('driver-check.security-bot.profiles') }}" class="dc-stat">
                 <p class="dc-stat__label">{{ __('driver_check.security_bot.numbers.profiles_on') }}</p>
                 <p class="dc-stat__value" x-text="loaded ? number(counts.profiles_on) : '—'"></p>
@@ -212,6 +217,101 @@
         </x-driver-check.block>
         @endif
 
+        @if ($page === 'users')
+        {{-- ===================== Employees: who uses the bot and who does not ===================== --}}
+        <div class="dc-stats">
+            <template x-for="key in ['all', 'using', 'not_using', 'off']" :key="key">
+                <button type="button" class="dc-stat" :aria-pressed="key !== 'all' && usersFilter === key ? 'true' : 'false'" x-on:click="key === 'all' ? (usersFilter = 'all') : setUsersFilter(key)">
+                    <p class="dc-stat__label" x-text="t.users.stats[key]"></p>
+                    <p class="dc-stat__value" :class="{ using: 'text-success-600 dark:text-success-400', not_using: 'text-gray-900 dark:text-white', off: 'text-error-600 dark:text-error-400' }[key] ?? ''" x-text="stages.users.loaded ? number(usersCounts[key]) : '—'"></p>
+                </button>
+            </template>
+        </div>
+
+        <x-driver-check.block :title="__('driver_check.security_bot.users.title')" stage="users" count="number(usersRows().length)">
+            <div class="dc-toolbar">
+                <div class="dc-toolbar__grow !min-w-[200px]">
+                    <x-driver-check.search model="usersSearch" :placeholder="__('driver_check.security_bot.users.search')" debounce="200ms" />
+                </div>
+            </div>
+
+            <p x-show="usersRows().length === 0" class="dc-none">{{ __('driver_check.security_bot.users.empty') }}</p>
+
+            <div x-show="usersRows().length > 0">
+                <x-driver-check.table min="980px">
+                    <thead>
+                        <tr>
+                            <th>{{ __('driver_check.security_bot.users.employee') }}</th>
+                            <th>{{ __('driver_check.security_bot.users.state') }}</th>
+                            <th>{{ __('driver_check.security_bot.users.when') }}</th>
+                            <th class="dc-num">{{ __('driver_check.security_bot.users.week') }}</th>
+                            <th class="dc-num">{{ __('driver_check.security_bot.users.messages') }}</th>
+                            <th class="dc-num">{{ __('driver_check.security_bot.users.chats') }}</th>
+                            <th class="dc-num">{{ __('driver_check.security_bot.users.deleted') }}</th>
+                            <th>{{ __('driver_check.security_bot.users.last') }}</th>
+                            <th class="dc-acts"></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <template x-for="row in usersRows()" :key="row.id">
+                            <tr :data-off="row.group === 'not_using'">
+                                <td class="dc-main">
+                                    <p class="font-medium text-gray-950 dark:text-white">
+                                        <span x-text="row.name"></span>
+                                        <span x-show="!row.active" class="dc-tag ml-1" x-text="t.users.inactive"></span>
+                                    </p>
+                                    <p class="dc-sub2" x-text="[row.username ? '@' + row.username : null, row.role ? (t.users.roles[row.role] ?? row.role) : null].filter(Boolean).join(' · ') || '—'"></p>
+                                </td>
+                                <td class="whitespace-nowrap">
+                                    <span class="dc-tag" :data-tone="userTone(row)" :title="t.users.hints[row.state]" x-text="t.users.states[row.state]"></span>
+                                </td>
+                                <td class="whitespace-nowrap text-[12.5px] text-gray-500" x-text="userWhen(row)"></td>
+                                <td class="dc-num" x-text="row.profile_id ? number(row.week) : '—'"></td>
+                                <td class="dc-num" x-text="row.profile_id ? number(row.messages) : '—'"></td>
+                                <td class="dc-num" x-text="row.profile_id ? number(row.chats) : '—'"></td>
+                                <td class="dc-num" :class="row.deleted > 0 && 'text-error-600 dark:text-error-400'" x-text="row.profile_id ? number(row.deleted) : '—'"></td>
+                                <td class="whitespace-nowrap text-[12.5px] text-gray-500" x-text="ago(row.last_at)" :title="time(row.last_at)"></td>
+                                <td class="dc-acts">
+                                    <a x-show="row.profile_id && row.messages > 0" class="text-[12.5px] font-medium text-brand-600 hover:underline dark:text-brand-400" :href="userChats(row)">{{ __('driver_check.security_bot.users.open') }} →</a>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </x-driver-check.table>
+            </div>
+        </x-driver-check.block>
+
+        {{-- Using it, not in the base --}}
+        <div x-show="usersRows(false).length > 0" x-cloak>
+            <x-driver-check.block :title="__('driver_check.security_bot.users.others_title')" stage="users" count="number(usersRows(false).length)">
+                <x-driver-check.table min="980px">
+                    <tbody>
+                        <template x-for="row in usersRows(false)" :key="row.id">
+                            <tr>
+                                <td class="dc-main">
+                                    <p class="font-medium text-gray-950 dark:text-white" x-text="row.name"></p>
+                                    <p class="dc-sub2" x-text="[row.username ? '@' + row.username : null, 'ID ' + row.telegram_id].filter(Boolean).join(' · ')"></p>
+                                </td>
+                                <td class="whitespace-nowrap">
+                                    <span class="dc-tag" :data-tone="userTone(row)" :title="t.users.hints[row.state]" x-text="t.users.states[row.state]"></span>
+                                </td>
+                                <td class="whitespace-nowrap text-[12.5px] text-gray-500" x-text="userWhen(row)"></td>
+                                <td class="dc-num" x-text="number(row.week)"></td>
+                                <td class="dc-num" x-text="number(row.messages)"></td>
+                                <td class="dc-num" x-text="number(row.chats)"></td>
+                                <td class="dc-num" :class="row.deleted > 0 && 'text-error-600 dark:text-error-400'" x-text="number(row.deleted)"></td>
+                                <td class="whitespace-nowrap text-[12.5px] text-gray-500" x-text="ago(row.last_at)" :title="time(row.last_at)"></td>
+                                <td class="dc-acts">
+                                    <a x-show="row.profile_id && row.messages > 0" class="text-[12.5px] font-medium text-brand-600 hover:underline dark:text-brand-400" :href="userChats(row)">{{ __('driver_check.security_bot.users.open') }} →</a>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </x-driver-check.table>
+            </x-driver-check.block>
+        </div>
+        @endif
+
         @if ($page === 'profiles')
         {{-- ===================== Profiles ===================== --}}
         <x-driver-check.block :title="__('driver_check.security_bot.profiles.title')" stage="profiles" count="number(profiles.length)">
@@ -244,6 +344,7 @@
                                 </td>
                                 <td class="whitespace-nowrap">
                                     <span class="dc-tag" :data-tone="accessState(row).tone" :title="accessState(row).title" x-text="accessState(row).text"></span>
+                                    <span class="dc-tag ml-1" :data-tone="termsState(row).tone" :title="termsState(row).title" x-text="termsState(row).text"></span>
                                     <div class="mt-1 flex gap-2 text-[12px]">
                                         <button type="button" x-show="['pending', 'denied'].includes(row.access)" class="font-medium text-brand-600 hover:underline dark:text-brand-400" x-on:click="setAccess(row, true)" :disabled="busy" x-text="t.profiles.allow"></button>
                                         <button type="button" x-show="['pending', 'operator', 'allowed'].includes(row.access)" class="font-medium text-gray-500 hover:text-error-600 hover:underline" x-on:click="setAccess(row, false)" :disabled="busy" x-text="t.profiles.deny"></button>
@@ -270,6 +371,255 @@
                 </x-driver-check.table>
             </div>
         </x-driver-check.block>
+        @endif
+
+        @if ($page === 'chats')
+        {{-- ===================== Chats: a messenger, as in Telegram, read only ===================== --}}
+        <x-driver-check.surface class="relative grid h-[calc(100dvh-19rem)] min-h-[540px] grid-cols-[minmax(0,1fr)] overflow-hidden lg:grid-cols-[320px_minmax(0,1fr)]">
+            {{-- Every chat of every employee, the latest first; on a phone only until one is open --}}
+            <aside class="min-h-0 flex-col border-gray-100 lg:flex lg:border-r dark:border-gray-800" :class="openKey ? 'hidden' : 'flex'">
+                <div class="flex flex-col gap-2 border-b border-gray-100 p-3 dark:border-gray-800">
+                    <x-driver-check.input type="search" autocomplete="off" x-model.debounce.400ms="chatsSearch" :placeholder="__('driver_check.security_bot.chats.search')" />
+                    <div class="flex items-center gap-1">
+                        <template x-for="key in ['all', 'deleted']" :key="key">
+                            <button
+                                type="button"
+                                class="shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-[12px] font-medium transition"
+                                :class="chatsFilter === key ? 'bg-gray-900 text-white dark:bg-white dark:text-gray-900' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/[0.06]'"
+                                x-on:click="setChatsFilter(key)"
+                                x-text="t.chats.list_filters[key]"
+                            ></button>
+                        </template>
+                        <select
+                            x-show="profiles.length > 1"
+                            x-model="chatsProfile"
+                            x-on:change="loadStage('chats')"
+                            class="ml-auto min-w-0 max-w-[150px] truncate rounded-lg border-0 bg-gray-100 py-1 pl-2 pr-7 text-[12px] font-medium text-gray-700 focus:ring-2 focus:ring-brand-500/40 dark:bg-white/[0.06] dark:text-gray-200"
+                            aria-label="{{ __('driver_check.security_bot.chats.all_profiles') }}"
+                        >
+                            <option value="">{{ __('driver_check.security_bot.chats.all_profiles') }}</option>
+                            <template x-for="row in profiles" :key="row.id">
+                                <option :value="String(row.id)" x-text="row.name || ('ID ' + row.user_id)" :selected="String(row.id) === chatsProfile"></option>
+                            </template>
+                        </select>
+                    </div>
+                </div>
+
+                <div x-show="!stages.chats.loaded" class="flex flex-col gap-3 p-4">
+                    <div class="dc-skeleton h-11 rounded-lg bg-gray-100 dark:bg-white/[0.06]"></div>
+                    <div class="dc-skeleton h-11 rounded-lg bg-gray-100 dark:bg-white/[0.06]"></div>
+                    <div class="dc-skeleton h-11 rounded-lg bg-gray-100 dark:bg-white/[0.06]"></div>
+                </div>
+
+                <p x-show="stages.chats.loaded && chats.length === 0" x-cloak class="dc-none p-4" x-text="chatsSearch.trim() !== '' || chatsFilter !== 'all' ? t.chats.nothing : t.chats.empty"></p>
+
+                <ul x-show="stages.chats.loaded" x-cloak class="min-h-0 flex-1 overflow-y-auto py-1">
+                    <template x-for="chat in chats" :key="chat.key">
+                        <li class="px-1.5">
+                            <button
+                                type="button"
+                                class="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition"
+                                :class="openKey === chat.key ? 'bg-brand-50 dark:bg-brand-500/[0.12]' : 'hover:bg-gray-50 dark:hover:bg-white/[0.04]'"
+                                x-on:click="openChat(chat.key)"
+                            >
+                                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[13px] font-bold" :class="chatColor(chat.chat.id)" x-text="chatInitials(chat.chat.name)"></span>
+                                <span class="min-w-0 flex-1">
+                                    <span class="flex items-baseline gap-2">
+                                        <span class="truncate text-[13.5px] font-semibold text-gray-900 dark:text-white" x-text="chat.chat.name"></span>
+                                        <span class="ml-auto shrink-0 text-[11px] tabular-nums text-gray-400" x-text="chatWhen(chat.at)"></span>
+                                    </span>
+                                    <span class="mt-0.5 block truncate text-[12.5px]" :class="chat.last.deleted ? 'text-error-600 dark:text-error-400' : 'text-gray-500 dark:text-gray-400'" x-text="chatPreview(chat)"></span>
+                                    <span class="mt-1 flex items-center gap-1.5 text-[11px]">
+                                        <span class="truncate text-gray-400" x-text="t.chats.via.replace(':name', chat.profile.name || ('ID ' + chat.profile.user_id))"></span>
+                                        <span x-show="chat.counts.deleted > 0" class="ml-auto shrink-0 rounded-full bg-error-50 px-1.5 font-semibold tabular-nums text-error-600 dark:bg-error-500/15 dark:text-error-400" x-text="'🗑 ' + chat.counts.deleted"></span>
+                                        <span x-show="chat.counts.edited > 0" class="shrink-0 rounded-full bg-warning-50 px-1.5 font-semibold tabular-nums text-warning-700 dark:bg-warning-500/15 dark:text-warning-400" :class="chat.counts.deleted > 0 ? '' : 'ml-auto'" x-text="'✏️ ' + chat.counts.edited"></span>
+                                    </span>
+                                </span>
+                            </button>
+                        </li>
+                    </template>
+                </ul>
+            </aside>
+
+            {{-- The chat open --}}
+            <section class="relative min-h-0 flex-col lg:flex" :class="openKey ? 'flex' : 'hidden'">
+                <div x-show="!openKey" class="m-auto flex flex-col items-center gap-2 p-6 text-center text-gray-400">
+                    <x-driver-check.icon name="message" class="h-8 w-8" />
+                    <p class="text-[13px]" x-text="t.chats.pick"></p>
+                </div>
+
+                <div x-show="openKey" x-cloak class="flex min-h-0 flex-1 flex-col">
+                    {{-- Who: the other side, whose profile; what to show; the file of it all --}}
+                    <header class="flex items-center gap-3 border-b border-gray-100 px-3 py-2.5 sm:px-4 dark:border-gray-800">
+                        <button type="button" class="-ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 lg:hidden dark:hover:bg-white/[0.06]" x-on:click="closeChat()" :title="t.chats.back" :aria-label="t.chats.back">
+                            <x-driver-check.icon name="arrow-left" class="h-4 w-4" />
+                        </button>
+                        <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[12px] font-bold" :class="chatColor(thread?.chat?.id ?? openChatRow?.chat?.id)" x-text="chatInitials(thread?.chat?.name ?? openChatRow?.chat?.name)"></span>
+                        <span class="min-w-0 flex-1">
+                            <span class="block truncate text-[14px] font-semibold text-gray-950 dark:text-white" x-text="thread?.chat?.name ?? openChatRow?.chat?.name ?? '…'"></span>
+                            <span class="block truncate text-[12px] text-gray-500 dark:text-gray-400" x-text="[
+                                (thread?.chat?.username ?? openChatRow?.chat?.username) ? '@' + (thread?.chat?.username ?? openChatRow?.chat?.username) : null,
+                                t.chats.employee + ': ' + (thread?.profile?.name ?? openChatRow?.profile?.name ?? ''),
+                                openChatRow ? t.chats.counts.messages.replace(':n', openChatRow.counts.messages) : null,
+                                openChatRow?.counts.deleted ? t.chats.counts.deleted.replace(':n', openChatRow.counts.deleted) : null,
+                            ].filter(Boolean).join(' · ')"></span>
+                        </span>
+                        <div class="hidden rounded-lg bg-gray-100 p-0.5 text-[12px] sm:flex dark:bg-white/[0.06]">
+                            <template x-for="key in ['all', 'deleted', 'edited']" :key="key">
+                                <button
+                                    type="button"
+                                    class="rounded-md px-2.5 py-1 font-medium transition"
+                                    :class="threadFilter === key ? 'bg-white text-gray-900 shadow-sm dark:bg-gray-800 dark:text-white' : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'"
+                                    x-on:click="setThreadFilter(key)"
+                                    x-text="t.chats.filters[key]"
+                                ></button>
+                            </template>
+                        </div>
+                        <a x-show="openKey" :href="openKey ? exportUrl() : '#'" class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-white/[0.06]" :title="t.chats.export" :aria-label="t.chats.export">
+                            <x-driver-check.icon name="download" class="h-4 w-4" />
+                        </a>
+                    </header>
+
+                    {{-- The messages --}}
+                    <div class="relative flex min-h-0 flex-1 flex-col">
+                        <div data-thread="scroll" x-on:scroll.passive="threadScrolled($el)" class="min-h-0 flex-1 overflow-y-auto bg-gray-50 px-3 py-3 sm:px-6 dark:bg-white/[0.02]">
+                            <div x-show="!thread" class="mx-auto flex max-w-3xl flex-col gap-3 py-2">
+                                <div class="dc-skeleton h-12 w-1/2 rounded-2xl bg-gray-200/70 dark:bg-white/[0.06]"></div>
+                                <div class="dc-skeleton ml-auto h-12 w-1/3 rounded-2xl bg-gray-200/70 dark:bg-white/[0.06]"></div>
+                                <div class="dc-skeleton h-16 w-2/5 rounded-2xl bg-gray-200/70 dark:bg-white/[0.06]"></div>
+                            </div>
+
+                            <div x-show="thread" class="mx-auto flex max-w-3xl flex-col">
+                                <div x-show="threadOlder" class="pb-2 text-center text-[12px] text-gray-400" x-text="t.chats.loading_older"></div>
+                                <p x-show="thread && !thread.more && threadFilter === 'all' && thread.messages.length > 0" class="pb-1 text-center text-[11px] text-gray-400" x-text="t.chats.since"></p>
+                                <p x-show="thread && thread.messages.length === 0" class="dc-none py-10 text-center" x-text="t.chats.no_messages"></p>
+
+                                <template x-for="item in threadItems()" :key="item.key">
+                                    <div>
+                                        <template x-if="item.day">
+                                            <div class="flex justify-center pb-1 pt-3">
+                                                <span class="rounded-full bg-white/90 px-3 py-0.5 text-[11.5px] font-medium text-gray-500 shadow-sm ring-1 ring-gray-200 dark:bg-gray-900/90 dark:text-gray-400 dark:ring-gray-700" x-text="item.day"></span>
+                                            </div>
+                                        </template>
+
+                                        <template x-if="item.message">
+                                            <div class="flex" :class="[item.message.outgoing ? 'justify-end' : 'justify-start', item.first ? 'mt-2.5' : 'mt-0.5']">
+                                                <div
+                                                    class="max-w-[88%] rounded-2xl px-3 py-1.5 text-[13.5px] leading-snug sm:max-w-[72%]"
+                                                    :class="item.message.deleted_at
+                                                        ? 'bg-error-50 text-gray-900 ring-1 ring-error-300 dark:bg-error-500/15 dark:text-gray-100 dark:ring-error-500/40 ' + (item.first ? (item.message.outgoing ? 'rounded-tr-md' : 'rounded-tl-md') : '')
+                                                        : (item.message.outgoing
+                                                            ? 'bg-brand-500 text-white shadow-sm ' + (item.first ? 'rounded-tr-md' : '')
+                                                            : 'bg-white text-gray-900 shadow-sm ring-1 ring-gray-200 dark:bg-gray-900 dark:text-gray-100 dark:ring-gray-800 ' + (item.first ? 'rounded-tl-md' : ''))"
+                                                >
+                                                    {{-- Who, on the first of a run --}}
+                                                    <p x-show="item.first" class="text-[11.5px] font-semibold" :class="item.message.outgoing && !item.message.deleted_at ? 'text-white/85' : 'text-brand-600 dark:text-brand-400'" x-text="author(item.message)"></p>
+
+                                                    {{-- A warning given on it --}}
+                                                    <p x-show="item.message.warned" class="mt-0.5 inline-block rounded bg-warning-100 px-1.5 text-[11px] font-semibold text-warning-700 dark:bg-warning-500/20 dark:text-warning-300" x-text="t.inbox.warned?.[item.message.warned] ?? item.message.warned"></p>
+
+                                                    {{-- Forwarded --}}
+                                                    <p x-show="item.message.forward !== null" class="text-[11.5px] italic opacity-80" x-text="item.message.forward ? t.chats.forwarded.replace(':name', item.message.forward) : t.chats.forwarded_hidden"></p>
+
+                                                    {{-- The message it answers --}}
+                                                    <template x-if="item.message.reply">
+                                                        <div class="my-1 rounded-md border-l-2 px-2 py-1 text-[12px]" :class="item.message.outgoing && !item.message.deleted_at ? 'border-white/80 bg-white/15' : 'border-brand-500 bg-brand-500/[0.07]'">
+                                                            <span class="block font-semibold" :class="item.message.outgoing && !item.message.deleted_at ? 'text-white' : 'text-brand-600 dark:text-brand-400'" x-text="replyAuthor(item.message.reply)"></span>
+                                                            <span class="block truncate opacity-80" x-text="item.message.reply.text || kindLabel(item.message.reply.kind) || '…'"></span>
+                                                        </div>
+                                                    </template>
+
+                                                    {{-- The file --}}
+                                                    <template x-if="item.message.media">
+                                                        <div class="py-0.5">
+                                                            <template x-if="item.message.media.url && item.message.kind === 'photo'">
+                                                                <a :href="item.message.media.url" target="_blank" rel="noopener" class="-mx-1.5 mb-1 mt-0.5 block overflow-hidden rounded-xl bg-gray-100 dark:bg-white/[0.06]" :style="photoBox(item.message.media)">
+                                                                    <img :src="item.message.media.url" loading="lazy" alt="" class="h-full w-full object-cover">
+                                                                </a>
+                                                            </template>
+                                                            <template x-if="item.message.media.url && (item.message.kind === 'video' || item.message.kind === 'animation')">
+                                                                <video :src="item.message.media.url" class="-mx-1.5 mb-1 mt-0.5 block max-h-[360px] w-[320px] max-w-[calc(100%+0.75rem)] rounded-xl bg-black" preload="metadata" playsinline :controls="item.message.kind === 'video'" :autoplay="item.message.kind === 'animation'" :loop="item.message.kind === 'animation'" :muted="item.message.kind === 'animation'"></video>
+                                                            </template>
+                                                            <template x-if="item.message.media.url && item.message.kind === 'video_note'">
+                                                                <video :src="item.message.media.url" class="my-1 h-48 w-48 rounded-full bg-black object-cover" preload="metadata" playsinline controls></video>
+                                                            </template>
+                                                            <template x-if="item.message.media.url && (item.message.kind === 'voice' || item.message.kind === 'audio')">
+                                                                <div class="py-1">
+                                                                    <p x-show="item.message.kind === 'audio'" class="truncate text-[12.5px] font-semibold" x-text="[item.message.media.performer, item.message.media.title].filter(Boolean).join(' — ') || item.message.media.name || kindLabel('audio')"></p>
+                                                                    <audio :src="item.message.media.url" controls preload="none" class="h-10 w-[260px] max-w-full"></audio>
+                                                                </div>
+                                                            </template>
+                                                            <template x-if="item.message.media.url && item.message.kind === 'sticker'">
+                                                                <div class="py-1">
+                                                                    <template x-if="item.message.media.video">
+                                                                        <video :src="item.message.media.url" class="h-36 w-36" autoplay loop muted playsinline></video>
+                                                                    </template>
+                                                                    <template x-if="!item.message.media.video && item.message.media.animated">
+                                                                        <span class="text-[56px] leading-none" x-text="item.message.media.emoji || '🙂'"></span>
+                                                                    </template>
+                                                                    <template x-if="!item.message.media.video && !item.message.media.animated">
+                                                                        <img :src="item.message.media.url" alt="" class="h-36 w-36 object-contain" loading="lazy">
+                                                                    </template>
+                                                                </div>
+                                                            </template>
+                                                            {{-- A document, or a file not on our disk --}}
+                                                            <template x-if="item.message.kind === 'document' || !item.message.media.url">
+                                                                <div class="my-1 flex min-w-[220px] items-center gap-2.5">
+                                                                    <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[16px]" :class="item.message.outgoing && !item.message.deleted_at ? 'bg-white/20' : 'bg-brand-500/10'" x-text="item.message.kind === 'document' ? '📄' : '📎'"></span>
+                                                                    <span class="min-w-0 flex-1">
+                                                                        <span class="block truncate text-[13px] font-semibold" x-text="item.message.media.name || kindLabel(item.message.kind)"></span>
+                                                                        <span class="flex items-center gap-2 text-[11.5px] opacity-75">
+                                                                            <span x-text="fileSize(item.message.media.size)"></span>
+                                                                            <template x-if="item.message.media.url">
+                                                                                <a :href="item.message.media.url + '?download=1'" class="font-semibold underline-offset-2 hover:underline" x-text="t.chats.download"></a>
+                                                                            </template>
+                                                                            <span x-show="!item.message.media.url" x-text="fileState(item.message.media)"></span>
+                                                                        </span>
+                                                                    </span>
+                                                                </div>
+                                                            </template>
+                                                        </div>
+                                                    </template>
+
+                                                    {{-- What it said before each edit --}}
+                                                    <template x-for="(old, i) in item.message.history" :key="i">
+                                                        <div class="my-1 rounded-md px-2 py-1 text-[12px]" :class="item.message.outgoing && !item.message.deleted_at ? 'bg-white/15' : 'bg-warning-50 dark:bg-warning-500/10'">
+                                                            <span class="block text-[10.5px] font-semibold uppercase tracking-wide opacity-70" x-text="t.chats.was + ' · ' + chatClock(old.at)"></span>
+                                                            <span class="block whitespace-pre-wrap break-words line-through decoration-1 opacity-80" x-text="old.text || '—'"></span>
+                                                        </div>
+                                                    </template>
+
+                                                    <p x-show="item.message.text" class="whitespace-pre-wrap break-words" x-text="item.message.text"></p>
+
+                                                    {{-- When; edited; deleted, by whom, when --}}
+                                                    <p class="mt-0.5 flex flex-wrap items-center justify-end gap-x-1.5 text-[10.5px] tabular-nums" :class="item.message.outgoing && !item.message.deleted_at ? 'text-white/75' : 'text-gray-400'">
+                                                        <span x-show="item.message.edited_at" x-text="t.chats.edited"></span>
+                                                        <span x-text="chatClock(item.message.at)"></span>
+                                                    </p>
+                                                    <p x-show="item.message.deleted_at" class="mt-0.5 border-t border-error-200 pt-0.5 text-[11px] font-semibold text-error-600 dark:border-error-500/30 dark:text-error-400" x-text="'🗑 ' + (item.message.deleted_at ? deletedLine(item.message) : '')"></p>
+                                                </div>
+                                            </div>
+                                        </template>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+
+                        <button
+                            type="button"
+                            x-show="threadAway"
+                            x-cloak
+                            class="absolute bottom-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white text-gray-600 shadow-md ring-1 ring-gray-200 hover:text-gray-900 dark:bg-gray-900 dark:text-gray-300 dark:ring-gray-700"
+                            x-on:click="threadToBottom()"
+                            :title="t.chats.down"
+                            :aria-label="t.chats.down"
+                        >
+                            <x-driver-check.icon name="arrow-down" class="h-4 w-4" />
+                        </button>
+                    </div>
+                </div>
+            </section>
+        </x-driver-check.surface>
         @endif
 
         @if ($page === 'inbox')

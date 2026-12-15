@@ -453,7 +453,7 @@ final class DriverCheckController extends Controller
     }
 
     /** The profile bot (Zanjeer Security): one view, one page of it each. */
-    public const SECURITY_PAGES = ['connection', 'profiles', 'inbox'];
+    public const SECURITY_PAGES = ['connection', 'users', 'profiles', 'chats', 'inbox'];
 
     public function securityBot(string $page = 'connection')
     {
