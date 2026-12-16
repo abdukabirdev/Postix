@@ -15,10 +15,11 @@ namespace App\Application\Telegram\Services;
  *
  * Anything that is not a plain t.me/<name> link (tg://user?id=...) stays as it is.
  *
- * 12-07: the site's SSL certificate died - the links go straight to t.me
- * again (VIA_SITE false, buttons only, no links in the text: see
- * SenderBotWatermark). VIA_SITE true (or the config
- * services.telegram.sender_bot_via_site) brings our site back.
+ * 12-07: the site's SSL certificate died - the links went straight to t.me
+ * (buttons only, no links in the text: see SenderBotWatermark). 12-16: the
+ * certificate is back, so are the links through our site (VIA_SITE true);
+ * the names in the text stay without links. TELEGRAM_SENDER_BOT_VIA_SITE=false
+ * (config services.telegram.sender_bot_via_site) sends them straight again.
  *
  * Each copy's links also carry the post and the group (&p=12&g=3, see tag()):
  * the page counts who opened it and who went on to Telegram (TelegramLinkClick).
@@ -27,8 +28,8 @@ final class SenderBotLinks
 {
     public const SITE = 'https://postixai.uz';
 
-    /** Links through our site (true) or straight to t.me (false, 12-07: the SSL certificate died). */
-    private const VIA_SITE = false;
+    /** Links through our site (true; 12-16 again) or straight to t.me (false, 12-07..12-16: the SSL certificate was dead). */
+    private const VIA_SITE = true;
 
     /** What the button is about: the page says it in its heading. */
     public const KINDS = ['a', 'c', 'b', 'p'];

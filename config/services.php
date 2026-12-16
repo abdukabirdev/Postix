@@ -110,6 +110,13 @@ return [
         'security_bot_webhook' => env('TELEGRAM_SECURITY_BOT_WEBHOOK'),
 
         /*
+         * The links under the sender bot's copies: through this site's
+         * page /t/{name} (true, it counts who opened them) or straight to
+         * t.me (false - should the site's certificate die again).
+         */
+        'sender_bot_via_site' => (bool) env('TELEGRAM_SENDER_BOT_VIA_SITE', true),
+
+        /*
          * The bearer token of the developer's read-only report
          * (GET /api/telegram/report/group-invites). Empty or shorter than
          * 32 characters - the address answers 404.
