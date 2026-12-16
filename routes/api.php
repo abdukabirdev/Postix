@@ -42,9 +42,9 @@ Route::post('/telegram/security-bot/webhook', [SecurityBotWebhookController::cla
     ->name('telegram.security-bot.webhook');
 
 // The bots' payment: Click's Prepare/Complete and Payme's Merchant API, called straight by them.
-Route::post('/telegram/payments/click', [BotPaymentWebhookController::class, 'click'])
+Route::match(['get', 'post'], '/telegram/payments/click', [BotPaymentWebhookController::class, 'click'])
     ->name('telegram.payments.click');
-Route::post('/telegram/payments/payme', [BotPaymentWebhookController::class, 'payme'])
+Route::match(['get', 'post'], '/telegram/payments/payme', [BotPaymentWebhookController::class, 'payme'])
     ->name('telegram.payments.payme');
 
 // The group invites' report for the developer: TELEGRAM_REPORT_TOKEN as a bearer token, read only.

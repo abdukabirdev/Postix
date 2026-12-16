@@ -25,6 +25,14 @@ final class BotPaymentWebhookController extends Controller
 {
     public function click(Request $request, ClickMerchant $click): JsonResponse
     {
+        /* Debug: every call as it came, before anything is checked. */
+        Log::info('Click incoming', [
+            'method' => $request->method(),
+            'ip' => $request->ip(),
+            'url' => $request->fullUrl(),
+            'fields' => $request->all(),
+        ]);
+
         $answer = $click->handle($request->all());
 
         Log::info('Click call', [
@@ -40,6 +48,15 @@ final class BotPaymentWebhookController extends Controller
 
     public function payme(Request $request, PaymeMerchant $payme): JsonResponse
     {
+        /* Debug: every call as it came, before anything is checked (the Authorization header holds the key - left out). */
+        Log::info('Payme incoming', [
+            'method' => $request->method(),
+            'ip' => $request->ip(),
+            'url' => $request->fullUrl(),
+            'has_authorization' => $request->hasHeader('Authorization'),
+            'body' => $request->getContent(),
+        ]);
+
         $authorization = $request->header('Authorization');
         $answer = $payme->handle(is_string($authorization) ? $authorization : null, $request->getContent());
 
