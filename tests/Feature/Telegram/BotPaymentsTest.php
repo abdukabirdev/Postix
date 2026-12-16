@@ -519,6 +519,51 @@ final class BotPaymentsTest extends TestCase
             ->assertJsonPath('paid.today.sender.amount', 50000);
     }
 
+    public function test_each_bot_pays_into_its_own_click_cashier_and_payme_is_one_for_both(): void
+    {
+        /* The sender bot has its own Click; the profile bot has none - the shared one. Payme: one for both. */
+        config(['services.click.bots' => ['sender' => ['service_id' => '444', 'merchant_id' => '555', 'merchant_user_id' => null, 'secret_key' => 'sender-click-secret']]]);
+        $settings = $this->app->make(BotPaymentSettings::class);
+        $this->assertSame(['444', true], [$settings->click('sender')['service_id'], $settings->click('sender')['own']]);
+        $this->assertSame(['111', false], [$settings->click('security')['service_id'], $settings->click('security')['own']]);
+
+        $this->pending();
+        $order = $this->payments()->order('sender', self::PERSON);
+
+        /* The Click link goes to the bot's own cashier, the Payme one to the one Payme. */
+        $links = $this->payments()->links($order, 'ru');
+        parse_str((string) parse_url($links['click'], PHP_URL_QUERY), $query);
+        $this->assertSame(['444', '555'], [$query['service_id'], $query['merchant_id']]);
+        $this->assertStringStartsWith('m=m-333;', base64_decode(substr($links['payme'], strlen('https://checkout.paycom.uz/'))));
+
+        /* The shared Click (now the profile bot's only) does not see the sender bot's bill. */
+        $this->assertSame(-5, $this->click($this->clickFields($order, action: 0))->json('error'));
+
+        /* A cashier nobody has, or the right one with another's secret: refused. */
+        $this->assertSame(-8, $this->click($this->clickFields($order, action: 0, serviceId: '999', secret: 'sender-click-secret'))->json('error'));
+        $this->assertSame(-1, $this->click($this->clickFields($order, action: 0, serviceId: '444'))->json('error'));
+
+        /* Its own Click lets it through. */
+        $this->assertSame(0, $this->click($this->clickFields($order, action: 0, serviceId: '444', secret: 'sender-click-secret'))->json('error'));
+        $prepareId = TelegramBotTransaction::query()->sole()->id;
+        $this->assertSame(0, $this->click($this->clickFields($order, action: 1, prepareId: $prepareId, serviceId: '444', secret: 'sender-click-secret'))->json('error'));
+        $this->assertSame(TelegramBotOrder::PAID, $order->fresh()->status);
+
+        /* Payme, one for both, sees the sender bot's bill as before. */
+        $next = $this->payments()->order('sender', self::PERSON);
+        $this->assertTrue($this->payme('CheckPerformTransaction', ['amount' => 5000000, 'account' => ['order_id' => (string) $next->id]])->json('result.allow'));
+
+        /* The panel shows each bot its own Click, the keys masked. */
+        $this->signIn();
+        $shown = $this->getJson(route('api.telegram.bot-payments', ['bot' => 'sender']))->assertOk();
+        $this->assertStringNotContainsString('sender-click-secret', $shown->getContent());
+        $shown->assertJsonPath('settings.bots.sender.click.own', true)
+            ->assertJsonPath('settings.bots.sender.click.service_id', '444')
+            ->assertJsonPath('settings.bots.sender.click.secret_key', '••••cret')
+            ->assertJsonPath('settings.bots.security.click.own', false)
+            ->assertJsonPath('settings.payme.merchant_id', 'm-333');
+    }
+
     public function test_payme_gets_the_same_times_back_to_the_millisecond(): void
     {
         /* A moment between two milliseconds: rounded once and cut once, the numbers would differ. */
@@ -627,11 +672,11 @@ final class BotPaymentsTest extends TestCase
     }
 
     /** Click's fields, signed as Click signs them. */
-    private function clickFields(TelegramBotOrder $order, int $action, int $clickId = 5001, ?int $prepareId = null, ?string $amount = null, ?string $orderId = null, int $error = 0): array
+    private function clickFields(TelegramBotOrder $order, int $action, int $clickId = 5001, ?int $prepareId = null, ?string $amount = null, ?string $orderId = null, int $error = 0, string $serviceId = '111', string $secret = self::CLICK_SECRET): array
     {
         $fields = [
             'click_trans_id' => (string) $clickId,
-            'service_id' => '111',
+            'service_id' => $serviceId,
             'click_paydoc_id' => '9001',
             'merchant_trans_id' => $orderId ?? (string) $order->id,
             'amount' => $amount ?? number_format($order->amount, 2, '.', ''),
@@ -646,7 +691,7 @@ final class BotPaymentsTest extends TestCase
         }
 
         $fields['sign_string'] = md5(
-            $fields['click_trans_id'] . $fields['service_id'] . self::CLICK_SECRET . $fields['merchant_trans_id']
+            $fields['click_trans_id'] . $fields['service_id'] . $secret . $fields['merchant_trans_id']
             . ($action === 1 ? ($fields['merchant_prepare_id'] ?? '') : '') . $fields['amount'] . $fields['action'] . $fields['sign_time']
         );
 
