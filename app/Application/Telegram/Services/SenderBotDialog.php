@@ -82,6 +82,11 @@ final class SenderBotDialog
             return;
         }
 
+        /* A paid month over and not told yet: shut and told now. */
+        if ($user->status === TelegramSenderBotUser::STATUS_APPROVED && $this->payments()->lapse($user)) {
+            return;
+        }
+
         if (str_starts_with($text, '/start')) {
             $this->start($api, $user);
 
@@ -101,7 +106,7 @@ final class SenderBotDialog
 
         match ($user->status) {
             TelegramSenderBotUser::STATUS_NEW => $this->askLanguage($api, $user),
-            TelegramSenderBotUser::STATUS_PENDING => $this->say($api, $user, $heard ? 'chat_sent_pending' : 'still_pending'),
+            TelegramSenderBotUser::STATUS_PENDING, TelegramSenderBotUser::STATUS_EXPIRED => $this->waiting($api, $user, $heard),
             TelegramSenderBotUser::STATUS_REJECTED => $this->say($api, $user, $heard ? 'chat_sent' : 'rejected'),
             TelegramSenderBotUser::STATUS_BLOCKED => $this->say($api, $user, 'blocked', keyboard: ['remove_keyboard' => true]),
             default => $this->approved($api, $user, $message, $text),
@@ -132,6 +137,10 @@ final class SenderBotDialog
             $source = (array) ($query['message'] ?? []);
 
             if ($this->letOursIn($api, $user)) {
+                return;
+            }
+
+            if ($user->status === TelegramSenderBotUser::STATUS_APPROVED && $this->payments()->lapse($user)) {
                 return;
             }
 
@@ -329,6 +338,11 @@ final class SenderBotDialog
             $this->posts->stopAll($user, TelegramSenderBotEvent::ACTOR_ADMIN);
         }
 
+        /* Let in by the admin: free for good, whatever was paid before (the owner, 12-15). */
+        if ($verdict === 'approve') {
+            $this->payments()->letInFree($user);
+        }
+
         $api = $this->settings->api();
 
         if ($api === null) {
@@ -452,6 +466,11 @@ final class SenderBotDialog
             $last[] = ['text' => __('sender_bot.btn_chat', [], $l)];
         }
 
+        /* A paying person: until when, and paying ahead. */
+        if ($this->payments()->paying($user)) {
+            $last[] = ['text' => __('sender_bot.btn_subscription', [], $l)];
+        }
+
         $rows = [[['text' => __('sender_bot.btn_send', [], $l)]]];
 
         if ($this->cargo->hasCargo($user)) {
@@ -546,11 +565,41 @@ final class SenderBotDialog
 
         match ($user->status) {
             TelegramSenderBotUser::STATUS_NEW => $this->askLanguage($api, $user),
-            TelegramSenderBotUser::STATUS_PENDING => $this->say($api, $user, 'still_pending'),
+            TelegramSenderBotUser::STATUS_PENDING, TelegramSenderBotUser::STATUS_EXPIRED => $this->waiting($api, $user),
             TelegramSenderBotUser::STATUS_REJECTED => $this->say($api, $user, 'rejected'),
             TelegramSenderBotUser::STATUS_BLOCKED => $this->say($api, $user, 'blocked', keyboard: ['remove_keyboard' => true]),
             default => $this->menu($api, $user),
         };
+    }
+
+    /**
+     * Not let in yet (pending) or the paid month over (expired): the offer
+     * to pay while the bot asks for money, otherwise the admin's answer is
+     * awaited. $heard: what they wrote went to the admin.
+     */
+    private function waiting(BotApi $api, TelegramSenderBotUser $user, bool $heard = false): void
+    {
+        $payments = $this->payments();
+
+        if ($payments->ready()) {
+            $ended = $user->status === TelegramSenderBotUser::STATUS_EXPIRED;
+
+            $payments->offer($api, $user, match (true) {
+                $heard && $ended => 'chat_sent_ended',
+                $heard => 'chat_sent',
+                $ended => 'ended',
+                default => 'needed',
+            });
+
+            return;
+        }
+
+        $this->say($api, $user, $heard ? 'chat_sent_pending' : 'still_pending');
+    }
+
+    private function payments(): SenderBotPayments
+    {
+        return app(SenderBotPayments::class);
     }
 
     /** The admin of the bot does not ask themselves: let in once a language is chosen. */
@@ -603,7 +652,13 @@ final class SenderBotDialog
 
         SenderBotHistory::add('requested', TelegramSenderBotEvent::ACTOR_USER, $user, data: ['language' => $language]);
 
-        $this->say($api, $user, 'requested', keyboard: ['remove_keyboard' => true]);
+        /* The bot asks for money (the owner, 12-15): paying lets them in, the admin may still let them in free. */
+        if ($this->payments()->ready()) {
+            $this->payments()->offer($api, $user, 'offer');
+        } else {
+            $this->say($api, $user, 'requested', keyboard: ['remove_keyboard' => true]);
+        }
+
         $this->askAdmin($api, $user);
     }
 
@@ -620,12 +675,14 @@ final class SenderBotDialog
             return;
         }
 
+        $payments = $this->payments();
+
         $this->quietly(fn () => $api->call('sendMessage', [
             'chat_id' => $admin,
-            'text' => self::requestText($user, withLink: true),
+            'text' => self::requestText($user, withLink: true) . $payments->adminLine(),
             'link_preview_options' => ['is_disabled' => true],
             'reply_markup' => ['inline_keyboard' => [[
-                ['text' => __('sender_bot.btn_approve', [], self::ADMIN_LOCALE), 'callback_data' => 'adm:ok:' . $user->id],
+                ['text' => __($payments->ready() ? 'sender_bot.pay.btn_free' : 'sender_bot.btn_approve', [], self::ADMIN_LOCALE), 'callback_data' => 'adm:ok:' . $user->id],
                 ['text' => __('sender_bot.btn_reject', [], self::ADMIN_LOCALE), 'callback_data' => 'adm:no:' . $user->id],
             ]]],
         ]));
@@ -650,7 +707,7 @@ final class SenderBotDialog
         $user = TelegramSenderBotUser::query()->find((int) $m[2]);
         $source = (array) ($query['message'] ?? []);
 
-        if ($user === null || $user->status !== TelegramSenderBotUser::STATUS_PENDING) {
+        if ($user === null || ! in_array($user->status, [TelegramSenderBotUser::STATUS_PENDING, TelegramSenderBotUser::STATUS_EXPIRED], true)) {
             $this->dropButtons($api, $source, __('sender_bot.admin_already', [], $locale) . ($user ? ': ' . $user->status : ''));
 
             return __('sender_bot.admin_already', [], $locale);
@@ -682,6 +739,7 @@ final class SenderBotDialog
             'btn_groups' => fn () => $this->groups($api, $user),
             'btn_help' => fn () => $this->say($api, $user, 'help', keyboard: $this->menuKeyboard($user)),
             'btn_language' => fn () => $this->askLanguage($api, $user),
+            'btn_subscription' => fn () => $this->payments()->offer($api, $user, 'status'),
             'btn_chat' => function () use ($api, $user) {
                 $user->forceFill(['step' => self::STEP_CHAT, 'draft' => null])->save();
                 $this->say($api, $user, 'chat_ask', keyboard: $this->cancelKeyboard($user));

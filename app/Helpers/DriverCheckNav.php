@@ -174,6 +174,7 @@ final class DriverCheckNav
                 ['sender_groups', 'sender-bot/groups', 'users'],
                 ['sender_notify', 'sender-bot/notify', 'mail'],
                 ['sender_limits', 'sender-bot/limits', 'sliders-h'],
+                ['sender_payments', 'sender-bot/payments', 'card'],
                 ['sender_options', 'sender-bot/drivers', 'truck'],
                 ['sender_relay', 'sender-bot/relay', 'send'],
                 ['sender_ips', 'sender-bot/our-ips', 'shield'],
@@ -186,6 +187,7 @@ final class DriverCheckNav
                 ['security_connection', 'security-bot', 'key'],
                 ['security_users', 'security-bot/users', 'user'],
                 ['security_profiles', 'security-bot/profiles', 'users'],
+                ['security_payments', 'security-bot/payments', 'card'],
             ],
             'data' => [
                 ['security_chats', 'security-bot/chats', 'message'],

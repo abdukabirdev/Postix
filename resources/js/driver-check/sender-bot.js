@@ -22,7 +22,7 @@ const REFRESH = 15000;
 
 const BADGE_REFRESH = 30000;
 
-const USER_TONES = { pending: 'warn', approved: 'ok', rejected: 'bad', blocked: 'bad', new: undefined };
+const USER_TONES = { pending: 'warn', approved: 'ok', rejected: 'bad', blocked: 'bad', expired: 'warn', new: undefined };
 
 const POST_TONES = { active: 'run', paused: 'warn', done: 'ok', stopped: undefined, failed: 'bad' };
 
@@ -34,6 +34,7 @@ const EVENT_TONES = {
     requested: 'warn', post_paused: 'warn', post_day_full: 'warn', lead_asked: 'warn', cargo_off: 'warn', cargo_stopped_all: 'warn',
     post_created: 'run', post_now: 'run', round: 'run', relay_post: 'run', cargo_quick: 'run', cargo_crm_off: 'warn',
     admin_message: 'run', chat_in: 'warn', broadcast: 'run', user_stopped_all: 'warn', user_updated: undefined,
+    paid: 'ok', expired: 'warn', refunded: 'warn',
 };
 
 const FIRST_FILTER = { requests: 'pending' };
@@ -531,7 +532,8 @@ export function senderBotPage(config) {
                     { value: 'approved', label: t.users.filters.approved, total: c.approved },
                     { value: 'rejected', label: t.users.filters.rejected, total: c.rejected },
                     { value: 'blocked', label: t.users.filters.blocked, total: c.blocked },
-                    { value: 'all', label: t.users.filters.all, total: (c.pending ?? 0) + (c.approved ?? 0) + (c.rejected ?? 0) + (c.blocked ?? 0) + (c.new ?? 0) },
+                    { value: 'expired', label: t.users.filters.expired, total: c.expired },
+                    { value: 'all', label: t.users.filters.all, total: (c.pending ?? 0) + (c.approved ?? 0) + (c.rejected ?? 0) + (c.blocked ?? 0) + (c.expired ?? 0) + (c.new ?? 0) },
                 ];
             }
 

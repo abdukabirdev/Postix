@@ -346,8 +346,8 @@
                                     <span class="dc-tag" :data-tone="accessState(row).tone" :title="accessState(row).title" x-text="accessState(row).text"></span>
                                     <span class="dc-tag ml-1" :data-tone="termsState(row).tone" :title="termsState(row).title" x-text="termsState(row).text"></span>
                                     <div class="mt-1 flex gap-2 text-[12px]">
-                                        <button type="button" x-show="['pending', 'denied'].includes(row.access)" class="font-medium text-brand-600 hover:underline dark:text-brand-400" x-on:click="setAccess(row, true)" :disabled="busy" x-text="t.profiles.allow"></button>
-                                        <button type="button" x-show="['pending', 'operator', 'allowed'].includes(row.access)" class="font-medium text-gray-500 hover:text-error-600 hover:underline" x-on:click="setAccess(row, false)" :disabled="busy" x-text="t.profiles.deny"></button>
+                                        <button type="button" x-show="['pending', 'denied', 'expired'].includes(row.access)" class="font-medium text-brand-600 hover:underline dark:text-brand-400" x-on:click="setAccess(row, true)" :disabled="busy" :title="row.paid_until || row.access === 'expired' ? t.profiles.allow_free : ''" x-text="t.profiles.allow"></button>
+                                        <button type="button" x-show="['pending', 'operator', 'allowed', 'paid', 'expired'].includes(row.access)" class="font-medium text-gray-500 hover:text-error-600 hover:underline" x-on:click="setAccess(row, false)" :disabled="busy" x-text="t.profiles.deny"></button>
                                     </div>
                                 </td>
                                 <td>

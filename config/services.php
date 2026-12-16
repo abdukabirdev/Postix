@@ -127,4 +127,27 @@ return [
         ],
     ],
 
+    /*
+     * Payment in the bots (BotPaymentSettings): the Click and the Payme
+     * cashier, shared by the sender bot and the profile bot. Only here - the
+     * panel shows whether they are filled in, the keys by their last four
+     * characters, and never changes them. The price and the switch of each
+     * bot are in the panel (... > Оплата). A server with a cached config
+     * needs "php artisan config:clear" after a change.
+     */
+    'click' => [
+        'service_id' => env('CLICK_SERVICE_ID'),
+        'merchant_id' => env('CLICK_MERCHANT_ID'),
+        'merchant_user_id' => env('CLICK_MERCHANT_USER_ID'),
+        'secret_key' => env('CLICK_SECRET_KEY'),
+    ],
+
+    'payme' => [
+        'merchant_id' => env('PAYME_MERCHANT_ID'),
+        'key' => env('PAYME_KEY'),
+        /* true: Payme's sandbox (test.paycom.uz) and PAYME_TEST_KEY. */
+        'test' => (bool) env('PAYME_TEST', false),
+        'test_key' => env('PAYME_TEST_KEY'),
+    ],
+
 ];

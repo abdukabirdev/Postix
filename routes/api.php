@@ -3,6 +3,8 @@
 use App\Http\Controllers\Api\Auth\AuthController;
 use App\Http\Controllers\Api\Telegram\AccountsReportController;
 use App\Http\Controllers\Api\Telegram\AiReportController;
+use App\Http\Controllers\Api\Telegram\BotPaymentReportController;
+use App\Http\Controllers\Api\Telegram\BotPaymentWebhookController;
 use App\Http\Controllers\Api\Telegram\ChatReaderController;
 use App\Http\Controllers\Api\Telegram\ContactSyncDevReportController;
 use App\Http\Controllers\Api\Telegram\CrmLoginReportController;
@@ -39,6 +41,12 @@ Route::post('/telegram/sender-bot/webhook', [SenderBotWebhookController::class, 
 Route::post('/telegram/security-bot/webhook', [SecurityBotWebhookController::class, 'handle'])
     ->name('telegram.security-bot.webhook');
 
+// The bots' payment: Click's Prepare/Complete and Payme's Merchant API, called straight by them.
+Route::post('/telegram/payments/click', [BotPaymentWebhookController::class, 'click'])
+    ->name('telegram.payments.click');
+Route::post('/telegram/payments/payme', [BotPaymentWebhookController::class, 'payme'])
+    ->name('telegram.payments.payme');
+
 // The group invites' report for the developer: TELEGRAM_REPORT_TOKEN as a bearer token, read only.
 Route::get('/telegram/report/group-invites', GroupInviteReportController::class)
     ->middleware('throttle:30,1')
@@ -58,6 +66,11 @@ Route::get('/telegram/report/sender-bot', SenderBotReportController::class)
 Route::get('/telegram/report/security-bot', SecurityBotReportController::class)
     ->middleware('throttle:30,1')
     ->name('telegram.report.security-bot');
+
+// The bots' payment: the cashiers (no keys), prices, orders, Click's and Payme's transactions, subscriptions - the same token.
+Route::get('/telegram/report/payments', BotPaymentReportController::class)
+    ->middleware('throttle:30,1')
+    ->name('telegram.report.payments');
 
 // The AI (Claude): modes, pause, money, the latest calls - the same token.
 Route::get('/telegram/report/ai', AiReportController::class)

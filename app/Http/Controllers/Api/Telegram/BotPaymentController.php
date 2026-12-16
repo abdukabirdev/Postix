@@ -1,0 +1,162 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Controllers\Api\Telegram;
+
+use App\Application\Telegram\Payments\BotPayments;
+use App\Application\Telegram\Payments\BotPaymentSettings;
+use App\Http\Controllers\Controller;
+use App\Models\Telegram\TelegramBotOrder;
+use App\Models\Telegram\TelegramBotSubscription;
+use App\Models\Telegram\TelegramBotTransaction;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+
+/**
+ * The panel's page «Оплата» (the sender bot's and the profile bot's): the
+ * bot's price and switch, the Click and Payme cashiers (shared by both
+ * bots, keys masked), the numbers, the subscriptions, the orders.
+ */
+final class BotPaymentController extends Controller
+{
+    private const LIST_SIZE = 300;
+
+    public function __construct(
+        private readonly BotPaymentSettings $settings,
+        private readonly BotPayments $payments,
+    ) {}
+
+    public function show(Request $request): JsonResponse
+    {
+        $bot = $this->bot($request);
+        $paid = static fn ($since) => TelegramBotOrder::query()
+            ->where('bot', $bot)
+            ->where('status', TelegramBotOrder::PAID)
+            ->where('paid_at', '>=', $since);
+
+        $subscriptions = TelegramBotSubscription::query()->where('bot', $bot)->orderByDesc('paid_until')->limit(self::LIST_SIZE)->get();
+        $people = $this->payments->target($bot)->people($subscriptions->pluck('telegram_user_id')->all());
+
+        $totals = TelegramBotOrder::query()
+            ->where('bot', $bot)
+            ->where('status', TelegramBotOrder::PAID)
+            ->whereIn('telegram_user_id', $subscriptions->pluck('telegram_user_id'))
+            ->selectRaw('telegram_user_id, COUNT(*) as orders, SUM(amount) as amount')
+            ->groupBy('telegram_user_id')
+            ->get()
+            ->keyBy('telegram_user_id');
+
+        return response()->json([
+            'bot' => $bot,
+            'settings' => $this->settings->shown(),
+            'numbers' => [
+                'paid_today' => (int) $paid(now()->startOfDay())->sum('amount'),
+                'paid_30' => (int) $paid(now()->subDays(30))->sum('amount'),
+                'orders_30' => $paid(now()->subDays(30))->count(),
+                'active' => TelegramBotSubscription::query()->where('bot', $bot)->where('paid_until', '>', now())->count(),
+                'ended' => TelegramBotSubscription::query()->where('bot', $bot)->where('paid_until', '<=', now())->count(),
+            ],
+            'subscriptions' => $subscriptions->map(static fn (TelegramBotSubscription $row): array => [
+                'user_id' => $row->telegram_user_id,
+                'name' => $people[$row->telegram_user_id]['name'] ?? $row->name,
+                'username' => $people[$row->telegram_user_id]['username'] ?? $row->username,
+                'paid_until' => $row->paid_until->toIso8601String(),
+                'active' => $row->active(),
+                'orders' => (int) ($totals->get($row->telegram_user_id)->orders ?? 0),
+                'amount' => (int) ($totals->get($row->telegram_user_id)->amount ?? 0),
+            ])->values(),
+        ]);
+    }
+
+    public function orders(Request $request): JsonResponse
+    {
+        $bot = $this->bot($request);
+        $data = $request->validate(['status' => ['nullable', Rule::in(TelegramBotOrder::STATUSES)]]);
+
+        $orders = TelegramBotOrder::query()
+            ->with('transactions')
+            ->where('bot', $bot)
+            ->when(($data['status'] ?? null) !== null, static fn ($query) => $query->where('status', $data['status']))
+            /* Offers nobody tried to pay are many and say little: only with the filter. */
+            ->when(($data['status'] ?? null) === null, static fn ($query) => $query->where(static fn ($w) => $w
+                ->where('status', '!=', TelegramBotOrder::OPEN)
+                ->orWhereHas('transactions')))
+            ->latest('id')
+            ->limit(self::LIST_SIZE)
+            ->get();
+
+        /* The name as the bot knows it now; the bill's own when the person is gone. */
+        $people = $this->payments->target($bot)->people($orders->pluck('telegram_user_id')->unique()->values()->all());
+
+        return response()->json([
+            'orders' => $orders->map(static fn (TelegramBotOrder $order): array => [
+                'id' => $order->id,
+                'user_id' => $order->telegram_user_id,
+                'name' => $people[$order->telegram_user_id]['name'] ?? $order->name,
+                'username' => $people[$order->telegram_user_id]['username'] ?? $order->username,
+                'amount' => $order->amount,
+                'days' => $order->days,
+                'status' => $order->status,
+                'provider' => $order->provider,
+                'provider_transaction_id' => $order->provider_transaction_id,
+                'created_at' => $order->created_at?->toIso8601String(),
+                'paid_at' => $order->paid_at?->toIso8601String(),
+                'paid_from' => $order->paid_from?->toIso8601String(),
+                'paid_until' => $order->paid_until?->toIso8601String(),
+                'refunded_at' => $order->refunded_at?->toIso8601String(),
+                'tries' => $order->transactions->map(static fn (TelegramBotTransaction $t): array => [
+                    'provider' => $t->provider,
+                    'status' => $t->status,
+                    'reason' => $t->cancel_reason,
+                    'error' => $t->error_code === null ? null : trim($t->error_code . ' ' . (string) $t->error_note),
+                    'at' => $t->create_time->toIso8601String(),
+                ])->values(),
+            ])->values(),
+        ]);
+    }
+
+    public function update(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'bots' => ['sometimes', 'array'],
+            'bots.*.enabled' => ['sometimes', 'boolean'],
+            'bots.*.price' => ['sometimes', 'integer', 'min:0', 'max:100000000'],
+            'bots.*.days' => ['sometimes', 'integer', 'min:1', 'max:366'],
+            'remind_days' => ['sometimes', 'integer', 'min:0', 'max:10'],
+            'fiscal' => ['sometimes', 'array'],
+            'fiscal.code' => ['nullable', 'string', 'max:32'],
+            'fiscal.package_code' => ['nullable', 'string', 'max:32'],
+            'fiscal.vat' => ['sometimes', 'integer', 'min:0', 'max:100'],
+        ]);
+
+        $values = $data;
+        $values['bots'] = array_intersect_key((array) ($data['bots'] ?? []), array_flip(BotPaymentSettings::BOTS));
+
+        /* A receipt field sent empty is cleared. The cashiers are in .env, not here. */
+        foreach (['code', 'package_code'] as $field) {
+            if (isset($values['fiscal']) && array_key_exists($field, $values['fiscal']) && $values['fiscal'][$field] === null) {
+                $values['fiscal'][$field] = '';
+            }
+        }
+
+        $this->settings->save($values);
+
+        $warning = collect(BotPaymentSettings::BOTS)->first(fn (string $bot) => $this->settings->bot($bot)['enabled'] && ! $this->settings->ready($bot));
+
+        return response()->json([
+            'message' => __('driver_check.bot_payments.messages.' . ($warning !== null ? 'saved_not_ready' : 'saved')),
+            'settings' => $this->settings->shown(),
+        ]);
+    }
+
+    private function bot(Request $request): string
+    {
+        $bot = (string) $request->query('bot', BotPaymentSettings::SENDER);
+
+        abort_unless(in_array($bot, BotPaymentSettings::BOTS, true), 404);
+
+        return $bot;
+    }
+}

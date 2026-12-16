@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\SecurityBot;
 
+use App\Application\Telegram\Payments\BotPayments;
+use App\Application\Telegram\Payments\BotPaymentSettings;
 use App\Application\Telegram\Support\BotApiError;
 use App\Models\Telegram\TelegramSecurityBotBurst;
 use App\Models\Telegram\TelegramSecurityBotConnection;
@@ -108,6 +110,11 @@ final class SecurityBotCommands
         $connection = $this->ownerOf($row->from_id);
         $locale = $connection?->locale() ?? ($this->onboarding->person($row->from_id, $from)->language ?? self::localeOf($from));
         $chat = $row->chat_id;
+
+        /* A paid month over and not told yet: shut and told now (the sweep would be a few minutes later). */
+        if ($connection?->access === SecurityBotAccess::PAID && app(BotPayments::class)->lapse(BotPaymentSettings::SECURITY, $row->from_id)) {
+            return;
+        }
 
         try {
             if ($command === null || $command === 'start' || $connection === null || ! SecurityBotAccess::granted($connection->access)) {
@@ -229,6 +236,15 @@ final class SecurityBotCommands
     {
         if ($connection === null) {
             $this->onboarding->howTo($chat, $locale);
+
+            return;
+        }
+
+        /* Not let in or the paid month over, with the payment on: the price and the buttons. */
+        $payments = app(SecurityBotPayments::class);
+
+        if (in_array($connection->access, [SecurityBotAccess::PENDING, SecurityBotAccess::EXPIRED], true) && $payments->ready()) {
+            $payments->offer($connection, $connection->access === SecurityBotAccess::EXPIRED ? 'ended' : 'needed');
 
             return;
         }

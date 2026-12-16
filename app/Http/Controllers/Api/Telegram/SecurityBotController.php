@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\Telegram;
 
+use App\Application\Telegram\Payments\BotPaymentSettings;
 use App\Application\Telegram\SecurityBot\SecurityBotAccess;
 use App\Application\Telegram\SecurityBot\SecurityBotCommands;
 use App\Application\Telegram\SecurityBot\SecurityBotNotifier;
@@ -13,11 +14,13 @@ use App\Application\Telegram\SecurityBot\SecurityBotSettings;
 use App\Application\Telegram\Services\JoinBotSettings;
 use App\Application\Telegram\Support\BotApiError;
 use App\Http\Controllers\Controller;
+use App\Models\Telegram\TelegramBotSubscription;
 use App\Models\Telegram\TelegramSecurityBotConnection;
 use App\Models\Telegram\TelegramSecurityBotUpdate;
 use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -198,8 +201,14 @@ final class SecurityBotController extends Controller
             ->get()
             ->keyBy('connection_id');
 
+        /* Who pays (BotPayments): until when; the free ones have no row. */
+        $paidUntil = TelegramBotSubscription::query()
+            ->where('bot', BotPaymentSettings::SECURITY)
+            ->whereIn('telegram_user_id', $rows->pluck('user_id'))
+            ->pluck('paid_until', 'telegram_user_id');
+
         return response()->json([
-            'profiles' => $rows->map(static function (TelegramSecurityBotConnection $row) use ($numbers, $prefs): array {
+            'profiles' => $rows->map(static function (TelegramSecurityBotConnection $row) use ($numbers, $prefs, $paidUntil): array {
                 $count = $numbers->get($row->connection_id);
                 $messages = (int) ($count->messages ?? 0);
                 $sent = (int) ($count->sent ?? 0);
@@ -222,6 +231,7 @@ final class SecurityBotController extends Controller
                     'chats' => (int) ($count->chats ?? 0),
                     'access' => $row->access ?? SecurityBotAccess::PENDING,
                     'access_at' => $row->access_at?->toIso8601String(),
+                    'paid_until' => isset($paidUntil[$row->user_id]) ? Carbon::parse($paidUntil[$row->user_id])->toIso8601String() : null,
                     'agreed_at' => $row->owner?->agreed_at?->toIso8601String(),
                     'requested_at' => $row->requested_at?->toIso8601String(),
                     'request_error' => $row->request_error,

@@ -77,3 +77,13 @@ Schedule::command('telegram:security-bot-notices')
     ->when(fn () => app(\App\Application\Telegram\SecurityBot\SecurityBotSettings::class)->enabled())
     ->runInBackground()
     ->withoutOverlapping(5);
+
+// The bots' subscriptions (the sender bot, the profile bot): a paid month
+// that ended shuts its person and tells them, with the pay buttons; one
+// ending in a few days is reminded of. Quiet while no bot asks for money.
+Schedule::command('telegram:bot-payments')
+    ->everyFiveMinutes()
+    ->when(fn () => collect(\App\Application\Telegram\Payments\BotPaymentSettings::BOTS)
+        ->contains(fn (string $bot) => app(\App\Application\Telegram\Payments\BotPaymentSettings::class)->ready($bot)))
+    ->runInBackground()
+    ->withoutOverlapping(10);

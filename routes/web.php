@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\Telegram\GroupInviteRankingController;
 use App\Http\Controllers\Api\Telegram\DriverGroupController;
 use App\Http\Controllers\Api\Telegram\GroupInviteBotController;
 use App\Http\Controllers\Api\Telegram\SecurityBotChatsController;
+use App\Http\Controllers\Api\Telegram\BotPaymentController;
 use App\Http\Controllers\Api\Telegram\SecurityBotController;
 use App\Http\Controllers\Api\Telegram\SecurityBotUsersController;
 use App\Http\Controllers\Api\Telegram\SenderBotChatController;
@@ -508,6 +509,14 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 [DriverCheckController::class, 'securityBot']
             )->defaults('page', $securityPage)->name('driver-check.security-bot' . ($securityPath === '' ? '' : '.' . $securityPage));
         }
+
+        /* The bots' payment (Click, Payme): the price, the cashiers, who paid - one page in each bot's section. */
+        Route::get('/sender-bot/payments', [DriverCheckController::class, 'botPayments'])
+            ->defaults('bot', 'sender')
+            ->name('driver-check.sender-bot.payments');
+        Route::get('/security-bot/payments', [DriverCheckController::class, 'botPayments'])
+            ->defaults('bot', 'security')
+            ->name('driver-check.security-bot.payments');
 
         /*
          * Join group: the marked accounts find groups and join them by
@@ -1184,6 +1193,15 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
 
         /* Who of ours uses it and who does not. */
         Route::get('/security-bot/users', [SecurityBotUsersController::class, 'index'])->name('api.telegram.security-bot.users');
+
+        /* The bots' payment: the settings (price per bot, Click and Payme cashiers), the orders, the subscriptions. */
+        Route::prefix('/bot-payments')
+            ->controller(BotPaymentController::class)
+            ->group(function () {
+                Route::get('/', 'show')->name('api.telegram.bot-payments');
+                Route::patch('/', 'update')->name('api.telegram.bot-payments.update');
+                Route::get('/orders', 'orders')->name('api.telegram.bot-payments.orders');
+            });
 
         /*
          * Drivers

@@ -462,6 +462,14 @@ final class DriverCheckController extends Controller
         return view('pages.driver-check.security-bot', ['page' => $page]);
     }
 
+    /** The bots' payment: one view, in the sender bot's section or the profile bot's. */
+    public function botPayments(string $bot)
+    {
+        abort_unless(in_array($bot, ['sender', 'security'], true), 404);
+
+        return view('pages.driver-check.bot-payments', ['bot' => $bot]);
+    }
+
     public function groupJoin()
     {
         return view(

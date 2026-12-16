@@ -286,6 +286,17 @@ final class SecurityBotNotifier
 
         if ($connection->access === SecurityBotAccess::PENDING) {
             $this->requestAccess($connection);
+
+            return;
+        }
+
+        /* Added again after the paid month: the buttons to pay again. */
+        if ($connection->access === SecurityBotAccess::EXPIRED) {
+            try {
+                app(SecurityBotPayments::class)->offer($connection, 'ended');
+            } catch (BotApiError $e) {
+                $connection->forceFill(['welcome_error' => mb_substr($e->reason(), 0, 255)])->save();
+            }
         }
     }
 
@@ -307,7 +318,10 @@ final class SecurityBotNotifier
         }
     }
 
-    /** Not let in yet: the owner told to wait, the admin asked (once). */
+    /**
+     * Not let in yet: the owner told to wait - or, with the payment on,
+     * offered the subscription - and the admin asked (once).
+     */
     public function requestAccess(TelegramSecurityBotConnection $connection): void
     {
         if ($connection->request_notified_at !== null) {
@@ -316,9 +330,12 @@ final class SecurityBotNotifier
 
         $locale = $connection->locale();
         $error = null;
+        $payments = app(SecurityBotPayments::class);
 
         try {
-            $this->out->text($connection->ownerChat(), __('security_bot.pending', [], $locale));
+            $payments->ready()
+                ? $payments->offer($connection, 'offer')
+                : $this->out->text($connection->ownerChat(), __('security_bot.pending', [], $locale));
         } catch (BotApiError $e) {
             $error = 'owner: ' . $e->reason();
         }
@@ -331,8 +348,8 @@ final class SecurityBotNotifier
                     'who' => SecurityBotOut::person($connection->user_id, $connection->name),
                     'username' => $connection->username !== null ? '@' . SecurityBotOut::e($connection->username) : '',
                     'id' => $connection->user_id,
-                ], 'ru'), SecurityBotOut::keyboard([[
-                    SecurityBotOut::button(__('security_bot.buttons.allow', [], 'ru'), 'sb:acc:' . $connection->id . ':1'),
+                ], 'ru') . $payments->adminLine(), SecurityBotOut::keyboard([[
+                    SecurityBotOut::button($payments->allowLabel(), 'sb:acc:' . $connection->id . ':1'),
                     SecurityBotOut::button(__('security_bot.buttons.deny', [], 'ru'), 'sb:acc:' . $connection->id . ':0'),
                 ]]));
             } catch (BotApiError $e) {

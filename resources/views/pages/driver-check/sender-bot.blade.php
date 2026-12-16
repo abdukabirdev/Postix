@@ -374,6 +374,7 @@
                                         </td>
                                         <td>
                                             <span class="dc-tag" :data-tone="userTone(user)" x-text="t.users.status[user.status]"></span>
+                                            <span x-show="user.paid_until" x-cloak class="dc-sub2 tabular-nums font-medium text-gray-700 dark:text-gray-200" x-text="'💳 ' + t.users.paid_until.replace(':time', time(user.paid_until))"></span>
                                             <span class="dc-sub2 tabular-nums" x-text="user.decided_at ? t.users.decided.replace(':time', time(user.decided_at)) : (user.requested_at ? time(user.requested_at) : '')"></span>
                                             {{-- A request waiting: whether the admin heard of it --}}
                                             <template x-if="user.status === 'pending' && noticeLine(user)">
@@ -398,8 +399,8 @@
                                         <td class="whitespace-nowrap tabular-nums text-gray-600 dark:text-gray-300" x-text="user.last_seen_at ? time(user.last_seen_at) : t.users.never"></td>
                                         <td class="dc-acts">
                                             <div class="flex justify-end gap-1.5">
-                                                <template x-if="user.status === 'pending' || user.status === 'rejected' || user.status === 'new'">
-                                                    <x-driver-check.button size="sm" variant="primary" icon="check" x-on:click="decide(user, 'approve')" ::disabled="busy">{{ __('driver_check.sender_bot.users.approve') }}</x-driver-check.button>
+                                                <template x-if="user.status === 'pending' || user.status === 'rejected' || user.status === 'new' || user.status === 'expired'">
+                                                    <x-driver-check.button size="sm" variant="primary" icon="check" x-on:click="decide(user, 'approve')" ::disabled="busy" ::title="user.paid_until || user.status === 'expired' ? t.users.approve_free : ''">{{ __('driver_check.sender_bot.users.approve') }}</x-driver-check.button>
                                                 </template>
                                                 <template x-if="user.status === 'pending' || user.status === 'new'">
                                                     <x-driver-check.button size="icon" x-on:click="decide(user, 'reject')" ::disabled="busy" :title="__('driver_check.sender_bot.users.reject')" :aria-label="__('driver_check.sender_bot.users.reject')"><x-driver-check.icon name="x-circle" class="h-4 w-4" /></x-driver-check.button>
@@ -459,7 +460,7 @@
                                                     </template>
                                                     <div class="mt-1 flex flex-wrap gap-2">
                                                         <x-driver-check.button x-show="user.active_posts + user.paused_posts > 0" size="sm" variant="danger" icon="stop" x-on:click="stopUser(user)" ::disabled="busy">{{ __('driver_check.sender_bot.users.stop_all') }}</x-driver-check.button>
-                                                        <template x-if="user.status === 'approved' && !user.is_admin">
+                                                        <template x-if="(user.status === 'approved' || user.status === 'expired') && !user.is_admin">
                                                             <x-driver-check.button size="sm" variant="ghost" icon="lock" x-on:click="decide(user, 'block')" ::disabled="busy">{{ __('driver_check.sender_bot.users.block') }}</x-driver-check.button>
                                                         </template>
                                                         <template x-if="user.status === 'blocked'">

@@ -150,4 +150,19 @@ return [
         'other' => 'Сообщение без текста',
         'text' => 'Сообщение',
     ],
+
+    /* The subscription (SecurityBotPayments, the owner 12-15): HTML; :price sum for :days days, a Click and a Payme button under it. */
+    'pay' => [
+        'offer' => "🛡 <b>Zanjeer Security — по подписке</b>\n:days дней за <b>:price сум</b>.\nОплатите через Click или Payme — я начну работать сразу после оплаты.",
+        'needed' => "💳 Чтобы Zanjeer Security заработал, оплатите подписку: :days дней за <b>:price сум</b>.",
+        'ended' => "⌛️ <b>Подписка Zanjeer Security закончилась</b>\nУдалённые и изменённые сообщения больше не присылаю. Продлите: :days дней за <b>:price сум</b>.",
+        'ends_soon' => "⏳ Подписка Zanjeer Security закончится <b>:until</b>.\nПродлите заранее: :days дней за <b>:price сум</b> — дни добавятся к оставшимся.",
+        'paid' => "✅ <b>Оплата получена</b> — :price сум.\nZanjeer Security работает до <b>:until</b>.",
+        'refunded' => "↩️ Платёж :price сум возвращён. Подписка теперь до <b>:until</b>.",
+        'refunded_off' => "↩️ Платёж :price сум возвращён, подписка закрыта.\nЧтобы я снова работал, оплатите: :days дней за <b>:price сум</b>.",
+        'allow_free' => '✅ Пропустить бесплатно',
+        'admin_waits' => '💳 Ждёт оплаты подписки. «Пропустить бесплатно» — открыть без оплаты.',
+        'admin_paid' => "💳 <b>Оплата Zanjeer Security</b>: :price сум (:provider)\n:who :username\nID <code>:id</code>\nДо :until",
+        'admin_closed_paid' => "⚠️ <b>Оплатил закрытый вами профиль</b>: :price сум (:provider)\n:who :username\nID <code>:id</code>\nДоступ остаётся закрытым — откройте его в панели или верните деньги.",
+    ],
 ];

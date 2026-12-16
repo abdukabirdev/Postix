@@ -10,7 +10,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * Whoever pressed Start in the sender bot, and where they stand: asked the
- * admin, let in, turned away, or let in and then blocked.
+ * admin, let in, turned away, or let in and then blocked; let in by a paid
+ * subscription that has ended (expired) - paying again lets them back in.
  */
 class TelegramSenderBotUser extends Model
 {
@@ -24,12 +25,16 @@ class TelegramSenderBotUser extends Model
 
     public const STATUS_BLOCKED = 'blocked';
 
+    /** The paid subscription ended (BotPayments): no new posts till paid again or let in by the admin. */
+    public const STATUS_EXPIRED = 'expired';
+
     public const STATUSES = [
         self::STATUS_NEW,
         self::STATUS_PENDING,
         self::STATUS_APPROVED,
         self::STATUS_REJECTED,
         self::STATUS_BLOCKED,
+        self::STATUS_EXPIRED,
     ];
 
     protected $fillable = [

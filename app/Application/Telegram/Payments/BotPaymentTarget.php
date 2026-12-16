@@ -1,0 +1,41 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Application\Telegram\Payments;
+
+use App\Models\Telegram\TelegramBotOrder;
+use Illuminate\Support\Carbon;
+
+/**
+ * A bot that sells its subscription (SenderBotPayments, SecurityBotPayments):
+ * what BotPayments asks of it. Each tells its people in its own words and
+ * keeps its own state (the sender bot's status, the profile bot's access)
+ * in step with the subscription.
+ */
+interface BotPaymentTarget
+{
+    /** May pay now: not shut out by the admin (rejected, blocked, closed). */
+    public function canPay(int $userId): bool;
+
+    /** Paid: let in until $until, told, the admin told. */
+    public function paid(int $userId, Carbon $until, TelegramBotOrder $order): void;
+
+    /** The subscription ended (or a refund took its days back): shut, told, with the pay buttons. */
+    public function ended(int $userId): void;
+
+    /** A refund (Payme): the subscription ends at $until now, or is gone (null). */
+    public function refunded(int $userId, ?Carbon $until, TelegramBotOrder $order): void;
+
+    /** Ends in a few days: told, with the pay buttons. */
+    public function remind(int $userId, Carbon $until): void;
+
+    /**
+     * Names for the panel.
+     *
+     * @param list<int> $userIds
+     *
+     * @return array<int, array{name: string|null, username: string|null}>
+     */
+    public function people(array $userIds): array;
+}

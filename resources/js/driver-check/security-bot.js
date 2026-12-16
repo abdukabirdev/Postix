@@ -335,11 +335,14 @@ export function securityBotPage(config) {
 
         /* Who let the profile in: an operator from the base by itself, the rest by the admin. */
         accessState(row) {
-            const tones = { pending: 'warn', operator: 'ok', allowed: 'ok', admin: 'ok', denied: 'bad' };
+            const tones = { pending: 'warn', operator: 'ok', allowed: 'ok', admin: 'ok', denied: 'bad', paid: 'ok', expired: 'warn' };
+            const until = row.paid_until && ['paid', 'expired'].includes(row.access)
+                ? ' · ' + t.profiles.paid_until.replace(':time', this.time(row.paid_until))
+                : '';
 
             return {
                 tone: tones[row.access] ?? '',
-                text: t.profiles.access_states[row.access] ?? row.access,
+                text: (t.profiles.access_states[row.access] ?? row.access) + until,
                 title: row.request_error ? t.profiles.request_error.replace(':reason', row.request_error) : this.time(row.access_at ?? row.requested_at),
             };
         },

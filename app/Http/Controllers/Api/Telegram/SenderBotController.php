@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Api\Telegram;
 
+use App\Application\Telegram\Payments\BotPaymentSettings;
 use App\Application\Telegram\Services\JoinBotSettings;
 use App\Application\Telegram\Services\SenderBotDialog;
 use App\Application\Telegram\Services\SenderBotCards;
@@ -20,6 +21,7 @@ use App\Application\Telegram\Services\SenderBotSettings;
 use App\Application\Telegram\Services\SenderBotStats;
 use App\Application\Telegram\Support\BotApiError;
 use App\Http\Controllers\Controller;
+use App\Models\Telegram\TelegramBotSubscription;
 use App\Models\Telegram\TelegramListener;
 use App\Models\Telegram\TelegramSenderBotEvent;
 use App\Models\Telegram\TelegramSenderBotGroup;
@@ -30,6 +32,7 @@ use App\Models\Telegram\TelegramSenderBotUser;
 use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -129,6 +132,7 @@ final class SenderBotController extends Controller
                 'approved' => (int) ($users[TelegramSenderBotUser::STATUS_APPROVED] ?? 0),
                 'rejected' => (int) ($users[TelegramSenderBotUser::STATUS_REJECTED] ?? 0),
                 'blocked' => (int) ($users[TelegramSenderBotUser::STATUS_BLOCKED] ?? 0),
+                'expired' => (int) ($users[TelegramSenderBotUser::STATUS_EXPIRED] ?? 0),
                 'new' => (int) ($users[TelegramSenderBotUser::STATUS_NEW] ?? 0),
                 'groups_on' => TelegramSenderBotGroup::query()->usable()->count(),
                 'groups' => TelegramSenderBotGroup::query()->count(),
@@ -415,8 +419,15 @@ final class SenderBotController extends Controller
         $copiesToday = $this->stats->copiesByUser($ids, $today);
         $leads = $this->stats->leadsByUser($ids);
 
+        /* Who pays (BotPayments): until when; the free ones have no row. */
+        $paidUntil = TelegramBotSubscription::query()
+            ->where('bot', BotPaymentSettings::SENDER)
+            ->whereIn('telegram_user_id', $users->pluck('telegram_user_id'))
+            ->pluck('paid_until', 'telegram_user_id');
+
         $rows = $users->map(fn (TelegramSenderBotUser $u) => [
             'id' => $u->id,
+            'paid_until' => isset($paidUntil[$u->telegram_user_id]) ? Carbon::parse($paidUntil[$u->telegram_user_id])->toIso8601String() : null,
             'telegram_user_id' => $u->telegram_user_id,
             'username' => $u->username,
             'name' => trim(($u->first_name ?? '') . ' ' . ($u->last_name ?? '')),
@@ -540,8 +551,8 @@ final class SenderBotController extends Controller
         $verdict = $request->validate(['verdict' => ['required', 'in:approve,reject,block,unblock']])['verdict'];
 
         $allowed = match ($verdict) {
-            'approve', 'reject' => [TelegramSenderBotUser::STATUS_PENDING, TelegramSenderBotUser::STATUS_REJECTED, TelegramSenderBotUser::STATUS_NEW],
-            'block' => [TelegramSenderBotUser::STATUS_APPROVED],
+            'approve', 'reject' => [TelegramSenderBotUser::STATUS_PENDING, TelegramSenderBotUser::STATUS_REJECTED, TelegramSenderBotUser::STATUS_NEW, TelegramSenderBotUser::STATUS_EXPIRED],
+            'block' => [TelegramSenderBotUser::STATUS_APPROVED, TelegramSenderBotUser::STATUS_EXPIRED],
             'unblock' => [TelegramSenderBotUser::STATUS_BLOCKED],
         };
 

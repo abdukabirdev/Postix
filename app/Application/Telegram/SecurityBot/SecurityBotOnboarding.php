@@ -223,6 +223,7 @@ final class SecurityBotOnboarding
         match (true) {
             SecurityBotAccess::granted($access) => $this->notifier->welcome($connection),
             $access === SecurityBotAccess::PENDING => $this->notifier->requestAccess($connection),
+            $access === SecurityBotAccess::EXPIRED => app(SecurityBotPayments::class)->offer($connection, 'ended'),
             default => $this->out->text($chat, __('security_bot.denied', [], $locale)),
         };
     }

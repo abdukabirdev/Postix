@@ -125,6 +125,8 @@
 
         'mail' => '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path stroke-linecap="round" stroke-linejoin="round" d="m4 7 8 6 8-6"/>',
 
+        'card' => '<rect x="3" y="5.5" width="18" height="13" rx="2"/><path stroke-linecap="round" d="M3 10h18M7 15h3"/>',
+
         'upload' => '<path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0L8 8m4-4 4 4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
 
         'trash' => '<path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16M10 11v6m4-6v6M6 7l1 12a2 2 0 0 0 2 1.8h6A2 2 0 0 0 17 19l1-12M9 7V4.5h6V7"/>',

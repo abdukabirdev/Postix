@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\SecurityBot;
 
+use App\Application\Telegram\Payments\BotPayments;
+use App\Application\Telegram\Payments\BotPaymentSettings;
 use App\Application\Telegram\Services\SenderBotSettings;
 use App\Models\Telegram\OperationUser;
 use App\Models\Telegram\TelegramSecurityBotConnection;
@@ -15,6 +17,11 @@ use Illuminate\Support\Facades\Log;
  * sender bot tells of requests), and whoever the admin lets in from the
  * panel or from the request the bot brings them. Of anyone else nothing is
  * kept but the profile itself.
+ *
+ * With the payment on (the owner, 12-15) the rest pay for 30 days
+ * (SecurityBotPayments): paid - let in, the month over - expired. The admin
+ * still lets anyone in for free; ours and the ones let in before pay
+ * nothing.
  */
 final class SecurityBotAccess
 {
@@ -28,11 +35,20 @@ final class SecurityBotAccess
 
     public const ADMIN = 'admin';
 
-    public function __construct(private readonly SenderBotSettings $sender) {}
+    /** Let in by a paid subscription (BotPayments). */
+    public const PAID = 'paid';
+
+    /** The paid subscription ended: shut till paid again or let in by the admin. */
+    public const EXPIRED = 'expired';
+
+    public function __construct(
+        private readonly SenderBotSettings $sender,
+        private readonly BotPayments $payments,
+    ) {}
 
     public static function granted(?string $access): bool
     {
-        return in_array($access, [self::OPERATOR, self::ALLOWED, self::ADMIN], true);
+        return in_array($access, [self::OPERATOR, self::ALLOWED, self::ADMIN, self::PAID], true);
     }
 
     /** The admin's Telegram id (a person, not a group); null: requests only in the panel. */
@@ -44,8 +60,9 @@ final class SecurityBotAccess
     }
 
     /**
-     * The profile's access, settled when it has none yet, is waiting, or
-     * came from OperationUser ($recheck: the operator may have been taken
+     * The profile's access, settled when it has none yet, is waiting, is
+     * paid or ended (the subscription may have run out or been paid since),
+     * or came from OperationUser ($recheck: the operator may have been taken
      * out of it since). Let in or shut out by the admin stays as it is.
      */
     public function settle(TelegramSecurityBotConnection $connection, bool $recheck = false): string
@@ -58,9 +75,14 @@ final class SecurityBotAccess
 
         $operator = $this->operator($connection);
 
+        $subscription = $operator === null ? $this->payments->subscription(BotPaymentSettings::SECURITY, $connection->user_id) : null;
+
         $access = match (true) {
             $this->adminId() !== null && $connection->user_id === $this->adminId() => self::ADMIN,
             $operator !== null => self::OPERATOR,
+            $subscription?->active() === true => self::PAID,
+            /* Paid once and over; with the payment switched off since, the admin decides again. */
+            $subscription !== null && $this->payments->ready(BotPaymentSettings::SECURITY) => self::EXPIRED,
             default => self::PENDING,
         };
 
@@ -82,6 +104,11 @@ final class SecurityBotAccess
     public function decide(TelegramSecurityBotConnection $connection, bool $allow): void
     {
         $connection->forceFill(['access' => $allow ? self::ALLOWED : self::DENIED, 'access_at' => now()])->save();
+
+        /* Let in by the admin: free for good, whatever was paid before (the owner, 12-15). */
+        if ($allow) {
+            $this->payments->forget(BotPaymentSettings::SECURITY, $connection->user_id);
+        }
 
         Log::info('Security bot access decided', ['profile' => $connection->id, 'user_id' => $connection->user_id, 'allowed' => $allow]);
     }

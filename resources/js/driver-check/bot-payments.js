@@ -1,0 +1,284 @@
+/*
+|--------------------------------------------------------------------------
+| The bots' payment (Click, Payme)
+|--------------------------------------------------------------------------
+|
+| One page in the sender bot's section and one in the profile bot's
+| (`bot`: sender / security), the same component:
+|
+|   state          does this bot ask for money now, and why not
+|   price          the price, the days, the reminder; the switch
+|   cashiers       Click and Payme (shared by both bots): set in .env on the
+|                  server, only shown here (a key by its last four characters)
+|   receipt        Payme's receipt line (optional), saved here
+|   subscriptions  who has paid until when
+|   orders         the payments and the tries, by status
+|
+| The data comes from /api/telegram/bot-payments (BotPaymentController).
+|
+*/
+
+import { requestJson } from './monitoring';
+import { notify } from './group-invites-shared';
+import { everyVisible, stages } from './stages';
+import { formatDate, formatNumber, EM_DASH } from './format';
+
+const REFRESH = 30000;
+
+/* The order's tones, as the tags show them. */
+const ORDER_TONES = { paid: 'ok', open: 'run', refunded: 'warn', cancelled: '' };
+
+export function botPaymentsPage(config) {
+    const t = config.translations;
+
+    return {
+        ...stages({ main: 'loadMain', orders: 'loadOrders' }),
+
+        t,
+        bot: config.bot,
+        endpoints: config.endpoints,
+
+        data: null,
+        loaded: false,
+        busy: false,
+        timers: [],
+
+        /* The forms: filled from the first answer, then only by the page. */
+        price: { enabled: false, price: 0, days: 30, remind_days: 3 },
+        fiscal: { code: '', package_code: '', vat: 0 },
+        filled: false,
+
+        orders: [],
+        status: '',
+
+        init() {
+            this.loadStages(['main', 'orders']);
+
+            this.timers.push(everyVisible(REFRESH, () => {
+                if (!this.busy) {
+                    this.loadStages(['main', 'orders']);
+                }
+            }));
+
+            this.$watch('status', () => this.loadStage('orders'));
+        },
+
+        destroy() {
+            this.timers.forEach((stop) => stop());
+            this.timers = [];
+            this.stopStages();
+        },
+
+        async loadMain() {
+            this.data = await requestJson(`${this.endpoints.show}?bot=${this.bot}`);
+            this.loaded = true;
+
+            if (!this.filled) {
+                this.fill(this.data.settings);
+                this.filled = true;
+            }
+        },
+
+        async loadOrders() {
+            const query = new URLSearchParams({ bot: this.bot });
+
+            if (this.status) {
+                query.set('status', this.status);
+            }
+
+            const json = await requestJson(`${this.endpoints.orders}?${query}`);
+            this.orders = json.orders ?? [];
+        },
+
+        fill(settings) {
+            const mine = settings.bots[this.bot];
+
+            this.price = { enabled: mine.enabled, price: mine.price, days: mine.days, remind_days: settings.remind_days };
+            this.fiscal = { ...settings.fiscal };
+        },
+
+        get settings() {
+            return this.data?.settings ?? null;
+        },
+
+        get mine() {
+            return this.settings?.bots?.[this.bot] ?? { enabled: false, price: 0, days: 30, ready: false };
+        },
+
+        get numbers() {
+            return this.data?.numbers ?? {};
+        },
+
+        get subscriptions() {
+            return this.data?.subscriptions ?? [];
+        },
+
+        /* The line at the top: on and ready, on but missing something, or off. */
+        state() {
+            if (!this.loaded) {
+                return { card: 'off', tone: 'bg-gray-300', title: '…', text: '' };
+            }
+
+            const cashiers = [
+                `Click ${this.settings.click.ready ? '✓' : '✗'}`,
+                `Payme ${this.settings.payme.ready ? '✓' : '✗'}${this.settings.payme.test ? ' (' + t.cash.test_short + ')' : ''}`,
+            ].join(' · ');
+            const price = t.state.price.replace(':price', this.sum(this.mine.price)).replace(':days', this.mine.days);
+
+            if (this.mine.ready) {
+                return { card: 'ok', tone: 'bg-success-500', title: t.state.on, text: `${price} · ${cashiers}` };
+            }
+
+            if (this.mine.enabled) {
+                const why = this.mine.price > 0 ? t.state.no_cashier : t.state.no_price;
+
+                return { card: 'warn', tone: 'bg-warning-500', title: t.state.not_ready, text: `${why} · ${cashiers}` };
+            }
+
+            return { card: 'off', tone: 'bg-gray-400', title: t.state.off, text: t.state.off_line };
+        },
+
+        async save(body) {
+            if (this.busy) {
+                return false;
+            }
+
+            this.busy = true;
+
+            try {
+                const json = await requestJson(this.endpoints.update, 'PATCH', body);
+                notify(json.message);
+
+                if (this.data) {
+                    this.data.settings = json.settings;
+                }
+
+                this.loadStage('main');
+
+                return true;
+            } catch (error) {
+                notify(error?.message || t.load_failed, false);
+
+                return false;
+            } finally {
+                this.busy = false;
+            }
+        },
+
+        toggle() {
+            this.price.enabled = !this.price.enabled;
+            this.save({ bots: { [this.bot]: { enabled: this.price.enabled } } }).then((saved) => {
+                if (!saved) {
+                    this.price.enabled = !this.price.enabled;
+                }
+            });
+        },
+
+        savePrice() {
+            this.save({
+                bots: { [this.bot]: { enabled: this.price.enabled, price: Number(this.price.price) || 0, days: Number(this.price.days) || 30 } },
+                remind_days: Number(this.price.remind_days) || 0,
+            });
+        },
+
+        saveFiscal() {
+            this.save({ fiscal: { ...this.fiscal, vat: Number(this.fiscal.vat) || 0 } });
+        },
+
+        /* The two cashiers as .env has them: each line, its value (a key masked). */
+        cashiers() {
+            const click = this.settings?.click ?? {};
+            const payme = this.settings?.payme ?? {};
+
+            return [
+                {
+                    name: 'Click',
+                    ready: click.ready,
+                    test: false,
+                    rows: [
+                        { env: 'CLICK_SERVICE_ID', value: click.service_id },
+                        { env: 'CLICK_MERCHANT_ID', value: click.merchant_id },
+                        { env: 'CLICK_MERCHANT_USER_ID', value: click.merchant_user_id, optional: true },
+                        { env: 'CLICK_SECRET_KEY', value: click.secret_key },
+                    ],
+                },
+                {
+                    name: 'Payme',
+                    ready: payme.ready,
+                    test: payme.test,
+                    rows: [
+                        { env: 'PAYME_MERCHANT_ID', value: payme.merchant_id },
+                        { env: 'PAYME_KEY', value: payme.key },
+                        { env: 'PAYME_TEST', value: payme.test ? 'true' : 'false' },
+                        { env: 'PAYME_TEST_KEY', value: payme.test_key, optional: true },
+                    ],
+                },
+            ];
+        },
+
+        preview() {
+            const price = this.number(Number(this.price.price) || 0);
+
+            return t.price.preview
+                .replace(':price', price)
+                .replace(':days', Number(this.price.days) || 30)
+                .replace(':remind', Number(this.price.remind_days) || 0);
+        },
+
+        orderTone(order) {
+            return ORDER_TONES[order.status] ?? '';
+        },
+
+        /* Each try of Click or Payme on an order: who and how it ended. */
+        triesLine(order) {
+            return (order.tries ?? []).map((one) => {
+                const state = t.orders.states[one.status] ?? one.status;
+                const why = one.reason ? (t.orders.reasons[String(one.reason)] ?? one.reason) : one.error;
+
+                return `${one.provider === 'click' ? 'Click' : 'Payme'}: ${state}${why ? ` (${why})` : ''}`;
+            }).join(' · ');
+        },
+
+        /* The days a payment gave: 16.12.2026 — 15.01.2027. */
+        period(order) {
+            if (!order.paid_until) {
+                return '';
+            }
+
+            const date = (value) => new Date(value).toLocaleDateString('ru-RU');
+
+            return order.paid_from
+                ? t.orders.period.replace(':from', date(order.paid_from)).replace(':until', date(order.paid_until))
+                : t.orders.until.replace(':time', this.time(order.paid_until));
+        },
+
+        person(row) {
+            return row.name || (row.username ? `@${row.username}` : `ID ${row.user_id}`);
+        },
+
+        handle(row) {
+            return [row.username ? `@${row.username}` : null, `ID ${row.user_id}`].filter(Boolean).join(' · ');
+        },
+
+        sum(value) {
+            return `${formatNumber(value ?? 0)} ${t.currency}`;
+        },
+
+        number(value) {
+            return formatNumber(value ?? 0);
+        },
+
+        time(value) {
+            return value ? formatDate(value) : EM_DASH;
+        },
+
+        async copy(value) {
+            try {
+                await navigator.clipboard.writeText(String(value ?? ''));
+                notify(t.copied);
+            } catch (_) {
+                notify(String(value ?? ''));
+            }
+        },
+    };
+}
