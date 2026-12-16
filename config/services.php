@@ -145,8 +145,9 @@ return [
     ],
 
     /*
-     * Payment in the bots (BotPaymentSettings): the Click and the Payme
-     * cashier, shared by the sender bot and the profile bot. Only here - the
+     * Payment in the bots (BotPaymentSettings): each bot has its own Click
+     * cashier (click.bots.sender / .security; empty - the shared click lines),
+     * Payme is one cashier for both. Only here - the
      * panel shows whether they are filled in, the keys by their last four
      * characters, and never changes them. The price and the switch of each
      * bot are in the panel (... > Оплата). A server with a cached config
@@ -157,6 +158,20 @@ return [
         'merchant_id' => env('CLICK_MERCHANT_ID'),
         'merchant_user_id' => env('CLICK_MERCHANT_USER_ID'),
         'secret_key' => env('CLICK_SECRET_KEY'),
+        'bots' => [
+            'sender' => [
+                'service_id' => env('CLICK_SENDER_SERVICE_ID'),
+                'merchant_id' => env('CLICK_SENDER_MERCHANT_ID'),
+                'merchant_user_id' => env('CLICK_SENDER_MERCHANT_USER_ID'),
+                'secret_key' => env('CLICK_SENDER_SECRET_KEY'),
+            ],
+            'security' => [
+                'service_id' => env('CLICK_SECURITY_SERVICE_ID'),
+                'merchant_id' => env('CLICK_SECURITY_MERCHANT_ID'),
+                'merchant_user_id' => env('CLICK_SECURITY_MERCHANT_USER_ID'),
+                'secret_key' => env('CLICK_SECURITY_SECRET_KEY'),
+            ],
+        ],
     ],
 
     'payme' => [

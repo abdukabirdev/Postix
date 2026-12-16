@@ -137,15 +137,17 @@ final class BotPayments
      */
     public function links(TelegramBotOrder $order, string $locale, ?string $back = null): array
     {
-        $now = $this->settings->current();
+        $cashClick = $this->settings->click($order->bot);
+        $cashPayme = $this->settings->current()['payme'];
         $click = null;
         $payme = null;
 
-        if ($this->settings->clickReady()) {
+        /* The order's bot's own Click (or the shared one) and the one Payme (BotPaymentSettings). */
+        if ($this->settings->clickReady($order->bot)) {
             $click = 'https://my.click.uz/services/pay?' . http_build_query(array_filter([
-                'service_id' => $now['click']['service_id'],
-                'merchant_id' => $now['click']['merchant_id'],
-                'merchant_user_id' => $now['click']['merchant_user_id'] !== '' ? $now['click']['merchant_user_id'] : null,
+                'service_id' => $cashClick['service_id'],
+                'merchant_id' => $cashClick['merchant_id'],
+                'merchant_user_id' => $cashClick['merchant_user_id'] !== '' ? $cashClick['merchant_user_id'] : null,
                 'amount' => $order->amount,
                 'transaction_param' => (string) $order->id,
                 'return_url' => $back,
@@ -154,7 +156,7 @@ final class BotPayments
 
         if ($this->settings->paymeReady()) {
             $params = array_filter([
-                'm' => $now['payme']['merchant_id'],
+                'm' => $cashPayme['merchant_id'],
                 'ac.' . BotPaymentSettings::PAYME_FIELD => (string) $order->id,
                 'a' => (string) $order->tiyin(),
                 'l' => in_array($locale, ['ru', 'uz', 'en'], true) ? $locale : 'ru',
@@ -167,7 +169,7 @@ final class BotPayments
                 $pairs[] = $key . '=' . $value;
             }
 
-            $payme = ($now['payme']['test'] ? 'https://test.paycom.uz/' : 'https://checkout.paycom.uz/') . base64_encode(implode(';', $pairs));
+            $payme = ($cashPayme['test'] ? 'https://test.paycom.uz/' : 'https://checkout.paycom.uz/') . base64_encode(implode(';', $pairs));
         }
 
         return ['click' => $click, 'payme' => $payme];

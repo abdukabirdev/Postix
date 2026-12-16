@@ -21,6 +21,10 @@ use Illuminate\Support\Facades\Log;
  *
  * A negative `error` in Complete is Click saying the payment failed: the
  * transaction is cancelled and -9 goes back.
+ *
+ * Each bot has its own Click cashier (BotPaymentSettings): the call's
+ * service_id tells which, its secret checks the signature, and only that
+ * bot's orders are found - a bill of the other bot is "no such order".
  */
 final class ClickMerchant
 {
@@ -54,6 +58,9 @@ final class ClickMerchant
         self::CANCELLED => 'Transaction cancelled',
     ];
 
+    /** @var list<string> the bots of the cashier that called (one call at a time) */
+    private array $bots = [];
+
     private const REQUIRED = ['click_trans_id', 'service_id', 'click_paydoc_id', 'merchant_trans_id', 'amount', 'action', 'sign_time', 'sign_string'];
 
     public function __construct(
@@ -82,14 +89,19 @@ final class ClickMerchant
             return $this->answer($request, self::BAD_REQUEST);
         }
 
+        /* The bots on this service id's cashier: none - not our cashier. */
+        $this->bots = $this->settings->clickBots($field('service_id'));
+
+        if ($this->bots === []) {
+            Log::warning('Click: unknown service_id', ['service_id' => $field('service_id'), 'order' => $field('merchant_trans_id')]);
+
+            return $this->answer($request, self::BAD_REQUEST);
+        }
+
         if (! $this->signed($request, $action)) {
             Log::warning('Click: wrong signature', ['click_trans_id' => $field('click_trans_id'), 'order' => $field('merchant_trans_id')]);
 
             return $this->answer($request, self::SIGN_FAILED);
-        }
-
-        if ($field('service_id') !== $this->settings->current()['click']['service_id']) {
-            return $this->answer($request, self::BAD_REQUEST);
         }
 
         return match ($action) {
@@ -102,26 +114,27 @@ final class ClickMerchant
     /** @param array<string, mixed> $request */
     private function signed(array $request, string $action): bool
     {
-        $secret = $this->settings->current()['click']['secret_key'];
-
-        if ($secret === '') {
-            return false;
-        }
-
         $value = static fn (string $name): string => is_scalar($request[$name] ?? null) ? trim((string) $request[$name]) : '';
 
-        $sign = md5(
-            $value('click_trans_id')
-            . $value('service_id')
-            . $secret
-            . $value('merchant_trans_id')
-            . ($action === '1' ? $value('merchant_prepare_id') : '')
-            . $value('amount')
-            . $action
-            . $value('sign_time')
-        );
+        /* The secret of the cashier with this service id (the bots on it share it). */
+        foreach (array_unique(array_map(fn (string $bot): string => $this->settings->click($bot)['secret_key'], $this->bots)) as $secret) {
+            $sign = md5(
+                $value('click_trans_id')
+                . $value('service_id')
+                . $secret
+                . $value('merchant_trans_id')
+                . ($action === '1' ? $value('merchant_prepare_id') : '')
+                . $value('amount')
+                . $action
+                . $value('sign_time')
+            );
 
-        return hash_equals($sign, strtolower($value('sign_string')));
+            if ($secret !== '' && hash_equals($sign, strtolower($value('sign_string')))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -197,7 +210,7 @@ final class ClickMerchant
 
             $order = TelegramBotOrder::query()->whereKey($transaction->order_id)->lockForUpdate()->first();
 
-            if ($order === null || (string) $order->id !== trim((string) $request['merchant_trans_id'])) {
+            if ($order === null || (string) $order->id !== trim((string) $request['merchant_trans_id']) || ! in_array($order->bot, $this->bots, true)) {
                 return $this->answer($request, self::NO_ORDER);
             }
 
@@ -252,7 +265,8 @@ final class ClickMerchant
     {
         $id = trim((string) $request['merchant_trans_id']);
 
-        return ctype_digit($id) ? TelegramBotOrder::query()->find((int) $id) : null;
+        /* Only the bills of this cashier's bots. */
+        return ctype_digit($id) ? TelegramBotOrder::query()->whereIn('bot', $this->bots)->find((int) $id) : null;
     }
 
     /** @param array<string, mixed> $request */

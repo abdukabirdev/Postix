@@ -7,9 +7,16 @@ namespace App\Application\Telegram\Payments;
 use App\Models\Telegram\TelegramSetting;
 
 /**
- * Payment in the bots (the owner, 12-15): the Click and Payme cashiers
- * (one of each, shared by both bots) and, per bot, whether it asks for
- * money, how much (sum) and for how many days.
+ * Payment in the bots (the owner, 12-15): the Click and Payme cashiers and,
+ * per bot, whether it asks for money, how much (sum) and for how many days.
+ *
+ * Each bot has its own Click cashier (the owner, 12-16: "в клик для каждого
+ * бота отдельная касса"): CLICK_SENDER_* and CLICK_SECURITY_*. A bot whose
+ * own one is not filled in (no service id) uses the shared CLICK_*, as
+ * before. Which bot a Click call is for is told by the cashier that signed
+ * it (service id and secret) - a Click cashier sees only its bot's bills.
+ * Payme is one cashier for both bots (PAYME_*; the owner, 12-16: "пайми как
+ * раньше только с 1").
  *
  * The cashiers' ids and keys are in .env only (config/services.php click /
  * payme; the owner, 12-15): the panel shows whether they are filled in and
@@ -18,7 +25,7 @@ use App\Models\Telegram\TelegramSetting;
  * (TelegramSetting bot_payments) and set in the panel.
  *
  * A bot asks for money only when it is switched on, has a price and at
- * least one of the two cashiers is filled in (ready()); otherwise it lets
+ * least one of its two cashiers is filled in (ready()); otherwise it lets
  * people in as before.
  */
 final class BotPaymentSettings
@@ -49,6 +56,7 @@ final class BotPaymentSettings
      * @return array{
      *     click: array{service_id: string, merchant_id: string, merchant_user_id: string, secret_key: string},
      *     payme: array{merchant_id: string, key: string, test_key: string, test: bool},
+     *     own: array<string, array{click: array{service_id: string, merchant_id: string, merchant_user_id: string, secret_key: string}}>,
      *     bots: array<string, array{enabled: bool, price: int, days: int}>,
      *     remind_days: int,
      *     fiscal: array{code: string, package_code: string, vat: int},
@@ -64,8 +72,20 @@ final class BotPaymentSettings
         $payme = (array) config('services.payme', []);
         $fiscal = is_array($saved['fiscal'] ?? null) ? $saved['fiscal'] : [];
         $bots = [];
+        $own = [];
 
         foreach (self::BOTS as $bot) {
+            /* The bot's own Click cashier (services.click.bots.sender ...): empty - the shared one. */
+            $myClick = is_array($click['bots'][$bot] ?? null) ? $click['bots'][$bot] : [];
+            $own[$bot] = [
+                'click' => [
+                    'service_id' => $str($myClick['service_id'] ?? ''),
+                    'merchant_id' => $str($myClick['merchant_id'] ?? ''),
+                    'merchant_user_id' => $str($myClick['merchant_user_id'] ?? ''),
+                    'secret_key' => $str($myClick['secret_key'] ?? ''),
+                ],
+            ];
+
             $one = is_array($saved['bots'][$bot] ?? null) ? $saved['bots'][$bot] : [];
             $bots[$bot] = [
                 'enabled' => filter_var($one['enabled'] ?? false, FILTER_VALIDATE_BOOLEAN),
@@ -87,6 +107,7 @@ final class BotPaymentSettings
                 'test_key' => $str($payme['test_key'] ?? ''),
                 'test' => filter_var($payme['test'] ?? false, FILTER_VALIDATE_BOOLEAN),
             ],
+            'own' => $own,
             'bots' => $bots,
             'remind_days' => max(0, min(10, (int) ($saved['remind_days'] ?? self::REMIND_DAYS))),
             'fiscal' => [
@@ -97,18 +118,31 @@ final class BotPaymentSettings
         ];
     }
 
-    public function clickReady(): bool
+    /**
+     * The bot's Click cashier: its own when its service id is filled in,
+     * else the shared one.
+     *
+     * @return array{service_id: string, merchant_id: string, merchant_user_id: string, secret_key: string, own: bool}
+     */
+    public function click(string $bot): array
     {
-        $click = $this->current()['click'];
+        $now = $this->current();
+        $own = $now['own'][$bot]['click'] ?? null;
+
+        return $own !== null && $own['service_id'] !== '' ? [...$own, 'own' => true] : [...$now['click'], 'own' => false];
+    }
+
+    public function clickReady(string $bot): bool
+    {
+        $click = $this->click($bot);
 
         return $click['service_id'] !== '' && $click['merchant_id'] !== '' && $click['secret_key'] !== '';
     }
 
+    /** The Payme cashier, one for both bots. */
     public function paymeReady(): bool
     {
-        $payme = $this->current()['payme'];
-
-        return $payme['merchant_id'] !== '' && $this->paymeKey() !== '';
+        return $this->current()['payme']['merchant_id'] !== '' && $this->paymeKey() !== '';
     }
 
     /** The key Payme signs with now: the sandbox's in test mode. */
@@ -119,12 +153,26 @@ final class BotPaymentSettings
         return $payme['test'] ? $payme['test_key'] : $payme['key'];
     }
 
-    /** The bot asks for money: on, with a price, and a cashier to pay into. */
+    /**
+     * The bots whose Click cashier has this service id (two bots on one
+     * shared cashier: both).
+     *
+     * @return list<string>
+     */
+    public function clickBots(string $serviceId): array
+    {
+        return array_values(array_filter(
+            self::BOTS,
+            fn (string $bot): bool => $serviceId !== '' && $this->clickReady($bot) && $this->click($bot)['service_id'] === $serviceId,
+        ));
+    }
+
+    /** The bot asks for money: on, with a price, and a cashier to pay into (its Click, or Payme). */
     public function ready(string $bot): bool
     {
         $one = $this->current()['bots'][$bot] ?? null;
 
-        return $one !== null && $one['enabled'] && $one['price'] > 0 && ($this->clickReady() || $this->paymeReady());
+        return $one !== null && $one['enabled'] && $one['price'] > 0 && ($this->clickReady($bot) || $this->paymeReady());
     }
 
     /** @return array{enabled: bool, price: int, days: int} */
@@ -180,16 +228,20 @@ final class BotPaymentSettings
         $now = $this->current();
         $mask = static fn (string $key): ?string => $key === '' ? null : '••••' . mb_substr($key, -4);
 
+        $clickShown = static fn (array $click): array => [...$click, 'secret_key' => $mask($click['secret_key'])];
+        $paymeShown = static fn (array $payme): array => [...$payme, 'key' => $mask($payme['key']), 'test_key' => $mask($payme['test_key'])];
+
         return [
-            'click' => [...$now['click'], 'secret_key' => $mask($now['click']['secret_key']), 'ready' => $this->clickReady()],
-            'payme' => [
-                ...$now['payme'],
-                'key' => $mask($now['payme']['key']),
-                'test_key' => $mask($now['payme']['test_key']),
-                'ready' => $this->paymeReady(),
-            ],
+            /* The shared Click (CLICK_*: the bots without their own pay into it) and Payme, one for both. */
+            'click' => [...$clickShown($now['click']), 'ready' => $now['click']['service_id'] !== '' && $now['click']['merchant_id'] !== '' && $now['click']['secret_key'] !== ''],
+            'payme' => [...$paymeShown($now['payme']), 'ready' => $this->paymeReady()],
+            /* Each bot: its price and the Click cashier it pays into (own: its own, else the shared). */
             'bots' => array_map(
-                fn (string $bot): array => [...$now['bots'][$bot], 'ready' => $this->ready($bot)],
+                fn (string $bot): array => [
+                    ...$now['bots'][$bot],
+                    'ready' => $this->ready($bot),
+                    'click' => [...$clickShown($this->click($bot)), 'ready' => $this->clickReady($bot)],
+                ],
                 array_combine(self::BOTS, self::BOTS),
             ),
             'remind_days' => $now['remind_days'],
