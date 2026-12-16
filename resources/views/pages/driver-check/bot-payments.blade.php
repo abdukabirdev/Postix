@@ -27,6 +27,7 @@
             show: @js(route('api.telegram.bot-payments')),
             update: @js(route('api.telegram.bot-payments.update')),
             orders: @js(route('api.telegram.bot-payments.orders')),
+            export: @js(route('api.telegram.bot-payments.export')),
         },
         translations: @js(__('driver_check.bot_payments')),
     })"
@@ -249,6 +250,28 @@
                 </x-driver-check.table>
             </div>
         </x-driver-check.block>
+
+        {{-- The Excel workbook: the payments, every bill, the tries and the subscriptions of a period --}}
+        <x-driver-check.surface class="overflow-hidden">
+            <div class="flex flex-wrap items-end gap-4 p-5">
+                <div class="flex min-w-[240px] flex-1 items-start gap-3">
+                    <span class="{{ $headIcon }}"><x-driver-check.icon name="download" class="h-[18px] w-[18px]" /></span>
+                    <div>
+                        <h2 class="text-sm font-semibold text-gray-950 dark:text-white">{{ __('driver_check.bot_payments.export.title') }}</h2>
+                        <p class="mt-0.5 text-[12px] leading-snug text-gray-500">{{ __('driver_check.bot_payments.export.hint') }}</p>
+                    </div>
+                </div>
+                <x-driver-check.field :label="__('driver_check.bot_payments.export.from')">
+                    <x-driver-check.input type="date" x-model="exportFrom" />
+                </x-driver-check.field>
+                <x-driver-check.field :label="__('driver_check.bot_payments.export.to')">
+                    <x-driver-check.input type="date" x-model="exportTo" />
+                </x-driver-check.field>
+                <x-driver-check.button variant="primary" icon="download" href="#" ::href="exportUrl()">
+                    {{ __('driver_check.bot_payments.export.button') }}
+                </x-driver-check.button>
+            </div>
+        </x-driver-check.surface>
 
         {{-- The payments and the tries --}}
         <div class="dc-toolbar">

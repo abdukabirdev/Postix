@@ -6,18 +6,23 @@ namespace App\Http\Controllers\Api\Telegram;
 
 use App\Application\Telegram\Payments\BotPayments;
 use App\Application\Telegram\Payments\BotPaymentSettings;
+use App\Exports\BotPaymentsExport;
 use App\Http\Controllers\Controller;
 use App\Models\Telegram\TelegramBotOrder;
 use App\Models\Telegram\TelegramBotSubscription;
 use App\Models\Telegram\TelegramBotTransaction;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
+use Maatwebsite\Excel\Facades\Excel;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
  * The panel's page «Оплата» (the sender bot's and the profile bot's): the
  * bot's price and switch, the Click and Payme cashiers (shared by both
- * bots, keys masked), the numbers, the subscriptions, the orders.
+ * bots, keys masked), the numbers, the subscriptions, the orders, the
+ * Excel workbook.
  */
 final class BotPaymentController extends Controller
 {
@@ -115,6 +120,31 @@ final class BotPaymentController extends Controller
                 ])->values(),
             ])->values(),
         ]);
+    }
+
+    /**
+     * The workbook of one bot for a period (BotPaymentsExport): from/to
+     * as dates, this month by default.
+     */
+    public function export(Request $request): BinaryFileResponse
+    {
+        $bot = $this->bot($request);
+        $data = $request->validate([
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+
+        $from = isset($data['from']) ? Carbon::createFromFormat('Y-m-d', $data['from'])->startOfDay() : now()->startOfMonth();
+        $to = isset($data['to']) ? Carbon::createFromFormat('Y-m-d', $data['to'])->endOfDay() : now()->endOfDay();
+
+        if ($from->gt($to)) {
+            [$from, $to] = [$to->copy()->startOfDay(), $from->copy()->endOfDay()];
+        }
+
+        return Excel::download(
+            new BotPaymentsExport($bot, $from, $to),
+            sprintf('payments-%s-%s-%s.xlsx', $bot, $from->format('Y-m-d'), $to->format('Y-m-d')),
+        );
     }
 
     public function update(Request $request): JsonResponse

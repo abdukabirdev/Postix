@@ -13,6 +13,7 @@
 |   receipt        Payme's receipt line (optional), saved here
 |   subscriptions  who has paid until when
 |   orders         the payments and the tries, by status
+|   export         the Excel workbook of a period (BotPaymentsExport)
 |
 | The data comes from /api/telegram/bot-payments (BotPaymentController).
 |
@@ -27,6 +28,13 @@ const REFRESH = 30000;
 
 /* The order's tones, as the tags show them. */
 const ORDER_TONES = { paid: 'ok', open: 'run', refunded: 'warn', cancelled: '' };
+
+/* A date as the date inputs take it: 2026-12-16, local. */
+function day(date) {
+    const pad = (n) => String(n).padStart(2, '0');
+
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
 
 export function botPaymentsPage(config) {
     const t = config.translations;
@@ -50,6 +58,10 @@ export function botPaymentsPage(config) {
 
         orders: [],
         status: '',
+
+        /* The Excel workbook's period: this month by default. */
+        exportFrom: day(new Date(new Date().getFullYear(), new Date().getMonth(), 1)),
+        exportTo: day(new Date()),
 
         init() {
             this.loadStages(['main', 'orders']);
@@ -250,6 +262,21 @@ export function botPaymentsPage(config) {
             return order.paid_from
                 ? t.orders.period.replace(':from', date(order.paid_from)).replace(':until', date(order.paid_until))
                 : t.orders.until.replace(':time', this.time(order.paid_until));
+        },
+
+        /* The workbook of this bot for the period chosen. */
+        exportUrl() {
+            const query = new URLSearchParams({ bot: this.bot });
+
+            if (this.exportFrom) {
+                query.set('from', this.exportFrom);
+            }
+
+            if (this.exportTo) {
+                query.set('to', this.exportTo);
+            }
+
+            return `${this.endpoints.export}?${query}`;
         },
 
         person(row) {

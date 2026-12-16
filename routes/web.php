@@ -1201,6 +1201,7 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::get('/', 'show')->name('api.telegram.bot-payments');
                 Route::patch('/', 'update')->name('api.telegram.bot-payments.update');
                 Route::get('/orders', 'orders')->name('api.telegram.bot-payments.orders');
+                Route::get('/export', 'export')->name('api.telegram.bot-payments.export');
             });
 
         /*
