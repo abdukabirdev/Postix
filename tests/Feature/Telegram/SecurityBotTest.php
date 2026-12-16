@@ -56,6 +56,7 @@ final class SecurityBotTest extends TestCase
         (include database_path('migrations/2026_12_14_100000_create_telegram_security_bot_tables.php'))->up();
         (include database_path('migrations/2026_12_14_120000_add_deletion_notices_to_telegram_security_bot.php'))->up();
         (include database_path('migrations/2026_12_14_140000_add_owner_tools_to_telegram_security_bot.php'))->up();
+        (include database_path('migrations/2026_12_16_130000_add_retry_times_to_telegram_security_bot_updates.php'))->up();
         (include database_path('migrations/2026_12_14_160000_create_telegram_security_bot_users_table.php'))->up();
         (include database_path('migrations/2026_12_15_100000_create_telegram_bot_payment_tables.php'))->up();
 
@@ -430,7 +431,13 @@ final class SecurityBotTest extends TestCase
         $this->app->make(SecurityBotSettings::class)->saveOptions(true, false);
         TelegramSecurityBotUpdate::query()->where('update_id', 31)->update(['notice' => null, 'notified_at' => null, 'notify_tries' => 1]);
 
+        /* The gaps grow (the owner, 12-16): a minute after the first try nothing goes yet. */
         $this->sent = [];
+        $this->travel(30)->seconds();
+        $this->artisan('telegram:security-bot-notices')->assertSuccessful();
+        $this->assertSame([], array_values(array_filter($this->sent, static fn (array $call): bool => $call['method'] === 'sendMessage')));
+
+        $this->travel(1)->minutes();
         $this->artisan('telegram:security-bot-notices')->assertSuccessful();
         $this->assertNull(TelegramSecurityBotUpdate::query()->where('update_id', 31)->value('notice'));
 
