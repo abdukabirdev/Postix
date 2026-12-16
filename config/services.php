@@ -100,6 +100,16 @@ return [
         'bot_webhook_secret' => env('TELEGRAM_BOT_WEBHOOK_SECRET'),
 
         /*
+         * Where the sender bot's and the profile bot's webhooks point.
+         * Empty - straight to this site (SenderBotService::WEBHOOK,
+         * SecurityBotService::WEBHOOK). Only to send them through izicrm.uz
+         * again, should the site's certificate die: put its address here,
+         * run config:clear and press "Set again" on the bot's page.
+         */
+        'sender_bot_webhook' => env('TELEGRAM_SENDER_BOT_WEBHOOK'),
+        'security_bot_webhook' => env('TELEGRAM_SECURITY_BOT_WEBHOOK'),
+
+        /*
          * The bearer token of the developer's read-only report
          * (GET /api/telegram/report/group-invites). Empty or shorter than
          * 32 characters - the address answers 404.

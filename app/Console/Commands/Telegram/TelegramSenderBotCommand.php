@@ -13,7 +13,7 @@ use Throwable;
  * The sender bot's posts: what is due goes into the groups. Started by the
  * scheduler every minute while the bot is on in the panel; each start runs
  * for under a minute and ends. The people's messages come by the webhook
- * (izicrm.uz forwards them), never asked for here.
+ * (SenderBotWebhookController), never asked for here.
  */
 final class TelegramSenderBotCommand extends Command
 {

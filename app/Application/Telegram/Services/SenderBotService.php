@@ -13,14 +13,22 @@ use DomainException;
 
 /**
  * The sender bot itself: the token from the panel, the updates (they come
- * by the webhook to izicrm.uz and are forwarded here; the webhook is set
- * from the panel when a token is connected - never polled), the posts that
- * are due, the groups.
+ * by the webhook straight to our server; it is set from the panel when a
+ * token is connected - never polled), the posts that are due, the groups.
+ *
+ * 12-16: the site's certificate is back - Telegram calls us straight, with
+ * SECRET in X-Telegram-Bot-Api-Secret-Token. Until then it went through
+ * izicrm.uz (its TelegramPostixSenderBotController), which sends the same
+ * secret as X-Postix-Secret: still taken, so nothing is lost before the
+ * webhook is set again, and TELEGRAM_SENDER_BOT_WEBHOOK can point it back.
  */
 final class SenderBotService
 {
-    /** izicrm.uz takes the bot's updates and forwards them to /api/telegram/sender-bot/webhook. */
-    public const WEBHOOK = 'https://izicrm.uz/api/telegram/postix-sender-webhook';
+    /** Where Telegram sends the bot's updates (SenderBotWebhookController). */
+    public const WEBHOOK = 'https://postixai.uz/api/telegram/sender-bot/webhook';
+
+    /** The webhook's secret: Telegram sends it back with every update (izicrm sent the same). */
+    public const SECRET = 'c2283uJ2AdZxSQO-oD9XjDNesZ8CLkLnNUhg-K9xuws';
 
     /** The longest sleep between two looks at the posts, seconds. */
     private const NAP = 20;
@@ -37,7 +45,7 @@ final class SenderBotService
 
     /**
      * The token typed in the panel: a bot of its own. Its webhook is pointed
-     * at izicrm.uz (webhook_error: why that failed, null when done); the bot
+     * at our server (webhook_error: why that failed, null when done); the bot
      * before it, if another, stops getting updates, and the groups are
      * checked for the new one (groups_missing: the switched-on groups it is
      * not in; null for the first bot).
@@ -103,15 +111,18 @@ final class SenderBotService
         return $bot;
     }
 
-    /** Where Telegram sends the bot's updates: izicrm.uz, which forwards them here. */
+    /** Where Telegram sends the bot's updates: our server, unless .env says another address. */
     public static function webhookUrl(): string
     {
-        return (string) config('services.telegram.sender_bot_webhook', self::WEBHOOK);
+        $url = config('services.telegram.sender_bot_webhook');
+
+        return is_string($url) && $url !== '' ? $url : self::WEBHOOK;
     }
 
     /**
-     * Points the bot's webhook at izicrm.uz (no more opening the setWebhook
-     * link by hand, the owner, 12-03). Null: done; else Telegram's reason.
+     * Points the bot's webhook at our server with the secret (no more
+     * opening the setWebhook link by hand, the owner, 12-03). Null: done;
+     * else Telegram's reason.
      */
     public function setWebhook(?BotApi $api = null): ?string
     {
@@ -122,7 +133,7 @@ final class SenderBotService
         }
 
         try {
-            $api->call('setWebhook', ['url' => self::webhookUrl()]);
+            $api->call('setWebhook', ['url' => self::webhookUrl(), 'secret_token' => self::SECRET]);
         } catch (BotApiError $e) {
             return $e->reason();
         }

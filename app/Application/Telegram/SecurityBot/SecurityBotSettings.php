@@ -22,7 +22,7 @@ final class SecurityBotSettings
 
     public const STATE_KEY = 'security_bot.state';
 
-    /** The last chain check that came back through izicrm: see SecurityBotService::ping(). */
+    /** The last address check that reached the webhook: see SecurityBotService::ping(). */
     public const PING_KEY = 'security_bot.ping';
 
     /** What the owner is told: see options(). */

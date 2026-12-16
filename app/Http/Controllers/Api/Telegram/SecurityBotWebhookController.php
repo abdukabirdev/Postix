@@ -14,21 +14,21 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * The profile bot's updates (Zanjeer Security). The webhook points at
- * izicrm.uz (our server does not get Telegram's webhooks); its
- * TelegramPostixSenderBotController::zanjeerSecurityWebhook forwards every
- * update here with X-Postix-Secret:
- * Telegram -> https://izicrm.uz/api/telegram/postix-zanjeer-security -> here.
- * The panel sets it when a token is connected (SecurityBotService::setWebhook).
+ * The profile bot's updates (Zanjeer Security):
+ * Telegram -> https://postixai.uz/api/telegram/security-bot/webhook, with the
+ * webhook's secret (SecurityBotService::SECRET) in
+ * X-Telegram-Bot-Api-Secret-Token. The panel sets it when a token is
+ * connected (SecurityBotService::setWebhook).
+ *
+ * The same secret as X-Postix-Secret is taken too: that is how izicrm.uz
+ * (TelegramPostixSenderBotController::zanjeerSecurityWebhook) forwarded the
+ * updates before 12-16, and how it still does until the webhook is set again.
  */
 final class SecurityBotWebhookController extends Controller
 {
-    /** The same secret sits in the izicrm controller. */
-    private const SECRET = 'HeA0T1fbwkshVp795JrpdLIdUZSlnQDp6NDscJ0mOjs';
-
     public function handle(Request $request, SecurityBotService $bot, SecurityBotSettings $settings, SecurityBotHandler $handler): JsonResponse
     {
-        if (! hash_equals(self::SECRET, (string) $request->header('X-Postix-Secret'))) {
+        if (! self::trusted($request)) {
             Log::warning('Security bot webhook: wrong secret', ['ip' => $request->ip()]);
 
             return response()->json(['ok' => false], 403);
@@ -36,7 +36,7 @@ final class SecurityBotWebhookController extends Controller
 
         $update = $request->json()->all();
 
-        /* The chain check (SecurityBotService::ping): it came back through izicrm; nothing is kept. */
+        /* The address check (SecurityBotService::ping): it reached us from outside; nothing is kept. */
         if (is_string($update['postix_ping'] ?? null)) {
             $settings->notePing(mb_substr($update['postix_ping'], 0, 64));
 
@@ -53,7 +53,7 @@ final class SecurityBotWebhookController extends Controller
         }
 
         try {
-            /* Telegram and izicrm may send one update again: the unique update_id keeps it once. */
+            /* Telegram may send one update again: the unique update_id keeps it once. */
             $row = $bot->handleUpdate($update);
 
             /* Kept before, or a profile not let in (yet): their chats are not ours to keep. */
@@ -61,7 +61,7 @@ final class SecurityBotWebhookController extends Controller
                 return response()->json(['ok' => true, 'skipped' => true]);
             }
 
-            /* What the owner is told goes after the answer: izicrm waits 10 s at most, and Telegram holds the next updates meanwhile. */
+            /* What the owner is told goes after the answer: Telegram holds the next updates while it waits. */
             $done = false;
 
             /* Once: a long-lived app (tests, Octane) runs every callback ever registered at each end. */
@@ -87,5 +87,17 @@ final class SecurityBotWebhookController extends Controller
         }
 
         return response()->json(['ok' => true]);
+    }
+
+    /** Telegram's own header, or izicrm's. */
+    private static function trusted(Request $request): bool
+    {
+        foreach (['X-Telegram-Bot-Api-Secret-Token', 'X-Postix-Secret'] as $header) {
+            if (hash_equals(SecurityBotService::SECRET, (string) $request->header($header))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

@@ -33,11 +33,11 @@ Route::post('/login', [AuthController::class, 'login']);
 Route::post('/telegram/webhook', TelegramBotWebhookController::class)
     ->name('telegram.bot.webhook');
 
-// The sender bot's updates, forwarded by izicrm.uz (our own server does not get Telegram's webhooks).
+// The sender bot's updates, straight from Telegram (izicrm.uz forwarded them until the certificate came back, 12-16).
 Route::post('/telegram/sender-bot/webhook', [SenderBotWebhookController::class, 'handle'])
     ->name('telegram.sender-bot.webhook');
 
-// The profile bot's updates (Zanjeer Security), forwarded by izicrm.uz the same way.
+// The profile bot's updates (Zanjeer Security), the same way.
 Route::post('/telegram/security-bot/webhook', [SecurityBotWebhookController::class, 'handle'])
     ->name('telegram.security-bot.webhook');
 

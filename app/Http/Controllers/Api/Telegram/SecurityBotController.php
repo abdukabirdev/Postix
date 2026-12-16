@@ -163,7 +163,7 @@ final class SecurityBotController extends Controller
         ]);
     }
 
-    /** The webhook pointed at izicrm.uz again. */
+    /** The webhook pointed at our server again. */
     public function setWebhook(): JsonResponse
     {
         if ($this->settings->token() === null) {

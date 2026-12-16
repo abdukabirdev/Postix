@@ -213,7 +213,7 @@ final class SenderBotController extends Controller
         return response()->json(['webhook' => $info === null ? null : [...$info, 'expected' => SenderBotService::webhookUrl()]]);
     }
 
-    /** The webhook pointed at izicrm.uz again. */
+    /** The webhook pointed at our server again. */
     public function setWebhook(): JsonResponse
     {
         if ($this->settings->token() === null) {

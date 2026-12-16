@@ -17,8 +17,8 @@ use Illuminate\Http\Request;
  * wrong token gets a 404.
  *
  * ?lines=0..200 (40): how many log lines about the bot.
- * ?ping=1: a test update sent to the izicrm address, which izicrm hands
- * back here: whether the chain Telegram -> izicrm -> postix works.
+ * ?ping=1: a test update sent to the webhook's address over the internet:
+ * whether Telegram can reach it (name, certificate, web server).
  */
 final class SecurityBotReportController extends Controller
 {

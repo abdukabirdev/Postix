@@ -20,17 +20,25 @@ use Illuminate\Support\Str;
  * then sends it every message of that profile's private chats as
  * business_message updates.
  *
- * The updates come by the webhook to izicrm.uz, which forwards them here
- * (our server does not get Telegram's webhooks); the webhook is set from
- * the panel when the token is connected. Every update is kept
+ * The updates come by the webhook straight to our server, with SECRET in
+ * X-Telegram-Bot-Api-Secret-Token; the webhook is set from the panel when
+ * the token is connected. Every update is kept
  * (telegram_security_bot_updates) - of a profile without access only the
  * profile itself (SecurityBotAccess); what the owner is told comes after
  * (SecurityBotNotifier).
+ *
+ * 12-16: the site's certificate is back. Until then the updates went
+ * through izicrm.uz, which sends the same secret as X-Postix-Secret: still
+ * taken until the webhook is set again; TELEGRAM_SECURITY_BOT_WEBHOOK can
+ * point it back.
  */
 final class SecurityBotService
 {
-    /** izicrm.uz takes the bot's updates and forwards them to /api/telegram/security-bot/webhook. */
-    public const WEBHOOK = 'https://izicrm.uz/api/telegram/postix-zanjeer-security';
+    /** Where Telegram sends the bot's updates (SecurityBotWebhookController). */
+    public const WEBHOOK = 'https://postixai.uz/api/telegram/security-bot/webhook';
+
+    /** The webhook's secret: Telegram sends it back with every update (izicrm sent the same). */
+    public const SECRET = 'HeA0T1fbwkshVp795JrpdLIdUZSlnQDp6NDscJ0mOjs';
 
     /** What Telegram sends the bot: the profiles' messages and the bot's own chat. */
     public const UPDATES = [
@@ -73,7 +81,7 @@ final class SecurityBotService
     ) {}
 
     /**
-     * The token typed in the panel. Its webhook is pointed at izicrm.uz
+     * The token typed in the panel. Its webhook is pointed at our server
      * (webhook_error: why that failed, null when done); the bot before it,
      * if another, stops getting updates.
      *
@@ -123,15 +131,17 @@ final class SecurityBotService
         ];
     }
 
-    /** Where Telegram sends the bot's updates: izicrm.uz, which forwards them here. */
+    /** Where Telegram sends the bot's updates: our server, unless .env says another address. */
     public static function webhookUrl(): string
     {
-        return (string) config('services.telegram.security_bot_webhook', self::WEBHOOK);
+        $url = config('services.telegram.security_bot_webhook');
+
+        return is_string($url) && $url !== '' ? $url : self::WEBHOOK;
     }
 
     /**
-     * Points the bot's webhook at izicrm.uz with the business updates
-     * asked for. Null: done; else Telegram's reason.
+     * Points the bot's webhook at our server with the secret and the
+     * business updates asked for. Null: done; else Telegram's reason.
      */
     public function setWebhook(?BotApi $api = null): ?string
     {
@@ -142,7 +152,7 @@ final class SecurityBotService
         }
 
         try {
-            $api->call('setWebhook', ['url' => self::webhookUrl(), 'allowed_updates' => self::UPDATES]);
+            $api->call('setWebhook', ['url' => self::webhookUrl(), 'allowed_updates' => self::UPDATES, 'secret_token' => self::SECRET]);
         } catch (BotApiError $e) {
             return $e->reason();
         }
@@ -162,11 +172,11 @@ final class SecurityBotService
      * @throws BotApiError
      */
     /**
-     * The chain Telegram -> izicrm -> postix, checked from this end: a
-     * test update to the izicrm address, which izicrm hands back here
-     * with the secret (the webhook takes it and keeps nothing). Telegram
-     * never sees izicrm's failures - izicrm answers it 200 whatever
-     * happens - so this is the only way to see them.
+     * The webhook's address checked from outside, as Telegram reaches it:
+     * a test update to it over the internet (the name, the certificate,
+     * the web server), with the secret as Telegram sends it; the webhook
+     * takes it, keeps nothing and notes it came. Through izicrm (the
+     * address in .env) izicrm hands it back with its own header.
      *
      * @return array{url: string, status: int|null, location: string|null, body: string|null, error: string|null, came_back: bool, ms: int}
      */
@@ -179,6 +189,7 @@ final class SecurityBotService
         try {
             $response = Http::timeout(20)
                 ->withOptions(['allow_redirects' => false])
+                ->withHeaders(['X-Telegram-Bot-Api-Secret-Token' => self::SECRET])
                 ->acceptJson()
                 ->asJson()
                 ->post(self::webhookUrl(), ['update_id' => 0, 'postix_ping' => $id]);

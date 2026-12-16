@@ -57,7 +57,7 @@ final class SecurityBotReport
             'state' => $this->settings->state(),
             'webhook' => $webhook === null ? null : [...$webhook, 'expected' => SecurityBotService::webhookUrl()],
             'webhook_error' => $webhookError,
-            /* ?ping=1: a test update through izicrm and back (SecurityBotService::ping). */
+            /* ?ping=1: a test update to the webhook's address from outside (SecurityBotService::ping). */
             'ping' => $ping ? $this->bot->ping() : null,
             'last_ping' => $this->settings->lastPing(),
             'updates' => $this->updates(),

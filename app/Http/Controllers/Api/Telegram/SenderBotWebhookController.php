@@ -14,23 +14,23 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * The sender bot's updates. The webhook points at izicrm.uz (our server
- * does not get Telegram's webhooks); its TelegramPostixSenderBotController
- * forwards every update here with X-Postix-Secret:
- * Telegram -> https://izicrm.uz/api/telegram/postix-sender-webhook -> here.
- * The panel sets it when a token is connected (SenderBotService::setWebhook).
+ * The sender bot's updates: Telegram -> https://postixai.uz/api/telegram/sender-bot/webhook,
+ * with the webhook's secret (SenderBotService::SECRET) in
+ * X-Telegram-Bot-Api-Secret-Token. The panel sets it when a token is
+ * connected (SenderBotService::setWebhook).
+ *
+ * The same secret as X-Postix-Secret is taken too: that is how izicrm.uz
+ * forwarded the updates before 12-16, while the site's certificate was
+ * dead, and how it still does until the webhook is set again.
  */
 final class SenderBotWebhookController extends Controller
 {
-    /** The same secret sits in the izicrm controller. */
-    private const SECRET = 'c2283uJ2AdZxSQO-oD9XjDNesZ8CLkLnNUhg-K9xuws';
-
-    /** One update is handled once (Telegram and izicrm may send it again), seconds. */
+    /** One update is handled once (Telegram may send it again), seconds. */
     private const SEEN_FOR = 86400;
 
     public function handle(Request $request, SenderBotService $bot, SenderBotSettings $settings): JsonResponse
     {
-        if (! hash_equals(self::SECRET, (string) $request->header('X-Postix-Secret'))) {
+        if (! self::trusted($request)) {
             Log::warning('Sender bot webhook: wrong secret', ['ip' => $request->ip()]);
 
             return response()->json(['ok' => false], 403);
@@ -66,5 +66,17 @@ final class SenderBotWebhookController extends Controller
         }
 
         return response()->json(['ok' => true]);
+    }
+
+    /** Telegram's own header, or izicrm's. */
+    private static function trusted(Request $request): bool
+    {
+        foreach (['X-Telegram-Bot-Api-Secret-Token', 'X-Postix-Secret'] as $header) {
+            if (hash_equals(SenderBotService::SECRET, (string) $request->header($header))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
