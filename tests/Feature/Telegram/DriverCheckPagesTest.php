@@ -106,6 +106,26 @@ class DriverCheckPagesTest extends TestCase
         $this->assertNull(DriverCheckNav::locate('/driver-check/profile'));
     }
 
+    public function test_the_sender_bot_is_eleven_pages_and_the_old_addresses_lead_to_them(): void
+    {
+        $section = collect(DriverCheckNav::tree())->firstWhere('key', 'sender_bot');
+
+        $this->assertSame('zanjeer', $section['zone']);
+        $this->assertSame('zanjeer', collect(DriverCheckNav::tree())->firstWhere('key', 'security_bot')['zone']);
+        $this->assertCount(11, collect($section['groups'])->flatMap(static fn (array $group): array => $group['items']));
+
+        /* The history is a tab of the posts. */
+        $this->assertSame('sender_posts', DriverCheckNav::locate('/driver-check/sender-bot/history')['item']['key']);
+        $this->get('/driver-check/sender-bot/history')->assertOk();
+
+        $this->get('/driver-check/sender-bot/days')->assertRedirect(route('driver-check.sender-bot.overview'));
+        $this->get('/driver-check/sender-bot/broadcast')->assertRedirect(route('driver-check.sender-bot'));
+        $this->get('/driver-check/sender-bot/links/time')->assertRedirect(route('driver-check.sender-bot.links', ['tab' => 'days']));
+        $this->get('/driver-check/sender-bot/our-ips')->assertRedirect(route('driver-check.sender-bot.links-people'));
+        $this->get('/driver-check/sender-bot/how')->assertRedirect(route('driver-check.sender-bot.settings'));
+        $this->get('/driver-check/sender-bot/relay')->assertRedirect(route('driver-check.sender-bot.limits'));
+    }
+
     public function test_the_home_page_is_the_whole_map(): void
     {
         $response = $this->get('/driver-check')->assertOk();
