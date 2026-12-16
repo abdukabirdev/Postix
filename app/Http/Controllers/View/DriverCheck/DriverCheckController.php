@@ -421,32 +421,46 @@ final class DriverCheckController extends Controller
     public const SENDER_PAGES = [
         'requests' => 'requests',
         'overview' => 'overview',
-        'days' => 'overview',
-        'top' => 'overview',
-        'groups_today' => 'overview',
-        'broadcast' => 'broadcast',
         'posts' => 'posts',
+        'history' => 'history',
         'chats' => 'chats',
         'leads' => 'leads',
-        'history' => 'history',
         'links' => 'links',
         'links_people' => 'links',
-        'links_groups' => 'links',
-        'links_names' => 'links',
-        'links_time' => 'links',
-        'links_devices' => 'links',
-        'ips' => 'links',
         'groups' => 'groups',
         'settings' => 'settings',
-        'notify' => 'settings',
         'limits' => 'settings',
-        'options' => 'settings',
-        'relay' => 'settings',
-        'flow' => 'settings',
+    ];
+
+    /**
+     * The pages merged away (the owner, 12-16: 25 pages cut to 11) => the
+     * page holding them now and the tab opened there.
+     */
+    public const SENDER_MOVED = [
+        'days' => ['overview', null],
+        'top' => ['overview', null],
+        'groups_today' => ['overview', null],
+        'broadcast' => ['requests', null],
+        'links_groups' => ['links', 'groups'],
+        'links_names' => ['links', 'links'],
+        'links_time' => ['links', 'days'],
+        'links_devices' => ['links', 'devices'],
+        'ips' => ['links_people', null],
+        'notify' => ['settings', null],
+        'flow' => ['settings', null],
+        'options' => ['limits', null],
+        'relay' => ['limits', null],
     ];
 
     public function senderBot(string $page = 'requests')
     {
+        if (isset(self::SENDER_MOVED[$page])) {
+            [$to, $tab] = self::SENDER_MOVED[$page];
+            $name = $to === 'requests' ? 'driver-check.sender-bot' : 'driver-check.sender-bot.' . str_replace('_', '-', $to);
+
+            return redirect()->route($name, $tab === null ? [] : ['tab' => $tab]);
+        }
+
         abort_unless(isset(self::SENDER_PAGES[$page]), 404);
 
         return view('pages.driver-check.sender-bot', ['part' => self::SENDER_PAGES[$page], 'page' => $page]);

@@ -95,6 +95,20 @@
                 @endif
 
                 @if ($part === 'posts' || $part === 'history')
+                {{-- The posts and their history: one menu item, two tabs (the owner, 12-16); the person chosen goes along --}}
+                @php($senderPerson = request()->query('user'))
+                <div class="dc-chips inline-flex max-w-full gap-0.5 self-start overflow-x-auto rounded-lg bg-gray-100 p-0.5 dark:bg-white/[0.06]">
+                    @foreach (['posts' => 'driver-check.sender-bot.posts', 'history' => 'driver-check.sender-bot.history'] as $senderTab => $senderRoute)
+                        <a href="{{ route($senderRoute, is_string($senderPerson) && $senderPerson !== '' ? ['user' => $senderPerson] : []) }}"
+                            @if ($part === $senderTab) aria-current="page" @endif
+                            @class([
+                                'flex h-8 shrink-0 items-center whitespace-nowrap rounded-md px-3 text-[13px] font-medium transition sm:h-7',
+                                'bg-white text-gray-950 shadow-sm dark:bg-gray-700 dark:text-white' => $part === $senderTab,
+                                'text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white' => $part !== $senderTab,
+                            ])>{{ __('driver_check.tree.pages.sender_' . $senderTab) }}</a>
+                    @endforeach
+                </div>
+
                 {{-- One person's list: who, and the way back to everyone --}}
                 <p x-show="personTitle()" x-cloak class="flex flex-wrap items-center gap-2 rounded-xl border border-brand-200 bg-brand-25 px-4 py-2.5 text-[13px] text-brand-800 dark:border-brand-500/30 dark:bg-brand-500/[0.07] dark:text-brand-300">
                     <x-driver-check.icon name="user" class="h-4 w-4 shrink-0" />
@@ -122,7 +136,6 @@
                 <template x-if="stats">
                     <div class="flex flex-col gap-5">
 
-                        @if ($page === 'overview')
                         {{-- Today, with yesterday and the week under each reading --}}
                         <div>
                             <p class="mb-2 text-[12px] font-semibold uppercase tracking-wide text-gray-500">{{ __('driver_check.sender_bot.overview.today') }}</p>
@@ -187,10 +200,9 @@
                                 </template>
                             </div>
                         </x-driver-check.block>
-                        @endif
 
-                        <div class="flex flex-col gap-5">
-                            @if ($page === 'days')
+                        {{-- A line a day and who posts the most, side by side (the owner, 12-16: one page) --}}
+                        <div class="grid items-start gap-5 xl:grid-cols-2">
                             {{-- A line a day --}}
                             <x-driver-check.block :title="__('driver_check.sender_bot.overview.days.title')">
                                 <x-driver-check.table min="480px">
@@ -225,9 +237,7 @@
                                     </tbody>
                                 </x-driver-check.table>
                             </x-driver-check.block>
-                            @endif
 
-                            @if ($page === 'top')
                             {{-- Who posts the most --}}
                             <x-driver-check.block :title="__('driver_check.sender_bot.overview.top.title')">
                                 <p x-show="stats.top.length === 0" class="dc-none">{{ __('driver_check.sender_bot.overview.top.empty') }}</p>
@@ -257,10 +267,8 @@
                                     </x-driver-check.table>
                                 </div>
                             </x-driver-check.block>
-                            @endif
                         </div>
 
-                        @if ($page === 'groups_today')
                         {{-- Each group today, the ones in trouble first --}}
                         <x-driver-check.block :title="__('driver_check.sender_bot.overview.groups.title')" count="number(stats.groups.length)">
                             <x-slot:actions>
@@ -304,28 +312,8 @@
                                 </x-driver-check.table>
                             </div>
                         </x-driver-check.block>
-                        @endif
                     </div>
                 </template>
-                @endif
-
-                @if ($part === 'broadcast')
-                {{-- ===================== A word to everyone let in ===================== --}}
-                <x-driver-check.block :title="__('driver_check.sender_bot.overview.broadcast.title')" :flush="false">
-                    <form class="flex flex-col gap-3" x-on:submit.prevent="broadcast()">
-                        <p class="text-[12.5px] text-gray-500" x-text="t.overview.broadcast.hint.replace(':count', number(counts.approved ?? 0))"></p>
-                        <textarea
-                            x-model="broadcastText"
-                            rows="3"
-                            maxlength="3500"
-                            class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-[13px] text-gray-900 outline-none focus:border-brand-500 focus:ring-[3px] focus:ring-brand-500/15 dark:border-gray-700 dark:bg-gray-950 dark:text-white"
-                            placeholder="{{ __('driver_check.sender_bot.overview.broadcast.placeholder') }}"
-                        ></textarea>
-                        <div>
-                            <x-driver-check.button type="submit" variant="primary" icon="send" ::disabled="busy || !bot.connected || broadcastText.trim() === '' || !counts.approved">{{ __('driver_check.sender_bot.overview.broadcast.send') }}</x-driver-check.button>
-                        </div>
-                    </form>
-                </x-driver-check.block>
                 @endif
 
                 @if ($part === 'requests')
@@ -475,6 +463,25 @@
                             </template>
                         </x-driver-check.table>
                     </div>
+                </x-driver-check.block>
+                @endif
+
+                @if ($part === 'requests')
+                {{-- A word to everyone let in (the owner, 12-16: on the users page, no page of its own) --}}
+                <x-driver-check.block :title="__('driver_check.sender_bot.overview.broadcast.title')" :flush="false">
+                    <form class="flex flex-col gap-3" x-on:submit.prevent="broadcast()">
+                        <p class="text-[12.5px] text-gray-500" x-text="t.overview.broadcast.hint.replace(':count', number(counts.approved ?? 0))"></p>
+                        <textarea
+                            x-model="broadcastText"
+                            rows="3"
+                            maxlength="3500"
+                            class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-[13px] text-gray-900 outline-none focus:border-brand-500 focus:ring-[3px] focus:ring-brand-500/15 dark:border-gray-700 dark:bg-gray-950 dark:text-white"
+                            placeholder="{{ __('driver_check.sender_bot.overview.broadcast.placeholder') }}"
+                        ></textarea>
+                        <div>
+                            <x-driver-check.button type="submit" variant="primary" icon="send" ::disabled="busy || !bot.connected || broadcastText.trim() === '' || !counts.approved">{{ __('driver_check.sender_bot.overview.broadcast.send') }}</x-driver-check.button>
+                        </div>
+                    </form>
                 </x-driver-check.block>
                 @endif
 
@@ -1293,7 +1300,7 @@
                 </template>
                 @endif
 
-                @if ($part === 'links' && $page !== 'ips')
+                @if ($part === 'links')
                 {{-- ===================== Link visits ===================== --}}
                 {{-- The filters: the period, whose visits; the rest behind "Filters" (the owner, 12-04: not all at once). --}}
                 <x-driver-check.surface class="flex flex-col gap-3 p-3">
@@ -1405,11 +1412,12 @@
 
                         <div x-show="extra.totals.opens > 0 || extra.totals.gone > 0" class="flex flex-col gap-5">
                             @if ($page !== 'links_people')
-                            {{-- One table a page (the owner, 12-04): by post, group, link, day and hour, device. A row opens its people. --}}
+                            {{-- One page, the tables as tabs (the owner, 12-16): by post, group, link, day and hour, device. A row opens its people. --}}
+                            <x-driver-check.chips items="linkTabs()" selected="linkTab" action="setLinkTab" />
+
                             <x-driver-check.surface class="overflow-hidden">
-                                @if ($page === 'links')
                                 {{-- By post --}}
-                                <div>
+                                <div x-show="linkTab === 'posts'">
                                     <p x-show="!extra.posts.length" class="dc-none px-4 py-4">{{ __('driver_check.sender_bot.links.by_post_hint') }}</p>
                                     <div x-show="extra.posts.length">
                                         <x-driver-check.table min="640px">
@@ -1433,11 +1441,9 @@
                                         </x-driver-check.table>
                                     </div>
                                 </div>
-                                @endif
 
-                                @if ($page === 'links_groups')
                                 {{-- By group --}}
-                                <div>
+                                <div x-show="linkTab === 'groups'" x-cloak>
                                     <p x-show="!extra.groups.length" class="dc-none px-4 py-4">—</p>
                                     <div x-show="extra.groups.length">
                                         <x-driver-check.table min="600px">
@@ -1458,11 +1464,9 @@
                                         </x-driver-check.table>
                                     </div>
                                 </div>
-                                @endif
 
-                                @if ($page === 'links_names')
                                 {{-- By link --}}
-                                <div>
+                                <div x-show="linkTab === 'links'" x-cloak>
                                     <x-driver-check.table min="600px">
                                         <thead>
                                             <tr>
@@ -1486,9 +1490,8 @@
                                         </tbody>
                                     </x-driver-check.table>
                                 </div>
-                                @endif
 
-                                @if ($page === 'links_time')
+                                <div x-show="linkTab === 'days'" x-cloak>
                                 {{-- By day --}}
                                 <p class="border-b border-gray-100 px-4 py-2.5 text-[13px] font-semibold text-gray-900 dark:border-gray-800 dark:text-white">{{ __('driver_check.sender_bot.links.tabs.days') }}</p>
                                 <div>
@@ -1534,11 +1537,10 @@
                                         </tbody>
                                     </x-driver-check.table>
                                 </div>
-                                @endif
+                                </div>
 
-                                @if ($page === 'links_devices')
                                 {{-- By device --}}
-                                <div>
+                                <div x-show="linkTab === 'devices'" x-cloak>
                                     <x-driver-check.table min="560px">
                                         <thead>
                                             <tr>
@@ -1559,7 +1561,6 @@
                                         </tbody>
                                     </x-driver-check.table>
                                 </div>
-                                @endif
                             </x-driver-check.surface>
                             @endif
 
@@ -1627,8 +1628,9 @@
                 </template>
                 @endif
 
-                @if ($page === 'ips')
-                {{-- ===================== Our addresses ===================== --}}
+                @if ($page === 'links_people')
+                {{-- ===================== Our addresses (the owner, 12-16: under the visits, no page of its own) ===================== --}}
+                <p class="text-[13px] font-semibold text-gray-900 dark:text-white">{{ __('driver_check.tree.pages.sender_ips') }}</p>
                 <x-driver-check.surface class="flex flex-col gap-3 p-4">
                     <x-driver-check.field :label="__('driver_check.sender_bot.links.ours.ips_label')">
                         <x-driver-check.input type="text" x-model="ipsDraft" x-on:keydown.enter.prevent="saveIps()" placeholder="93.188.81.10, 93.188.81.0/24" />
@@ -1916,7 +1918,7 @@
                 @endif
 
                 <div class="flex flex-col gap-5">
-                    @if ($page === 'notify')
+                    @if ($page === 'settings')
                     {{-- Who hears of a new request, and how --}}
                     <x-driver-check.surface class="flex flex-col overflow-hidden">
                         <div class="flex items-start gap-3 border-b border-gray-100 px-5 py-4 dark:border-gray-800">
@@ -2059,7 +2061,7 @@
                     @endif
                 </div>
 
-                @if ($page === 'options')
+                @if ($page === 'limits')
                 {{-- Drivers: what they get when they forward a post --}}
                 <x-driver-check.surface class="overflow-hidden">
                     <div class="flex items-start gap-3 border-b border-gray-100 px-5 py-4 dark:border-gray-800">
@@ -2105,7 +2107,7 @@
                 </x-driver-check.surface>
                 @endif
 
-                @if ($page === 'relay')
+                @if ($page === 'limits')
                 {{-- The cargo requests of the channel, posted on behalf of their managers --}}
                 <x-driver-check.surface class="overflow-hidden">
                     <div class="flex items-start gap-3 border-b border-gray-100 px-5 py-4 dark:border-gray-800">
@@ -2182,7 +2184,7 @@
                 </x-driver-check.surface>
                 @endif
 
-                @if ($page === 'flow')
+                @if ($page === 'settings')
                 {{-- How it goes, from Start to the groups --}}
                 <x-driver-check.surface class="overflow-hidden">
                     <div class="border-b border-gray-100 px-5 py-4 dark:border-gray-800">

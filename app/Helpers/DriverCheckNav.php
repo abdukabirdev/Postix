@@ -22,7 +22,10 @@ final class DriverCheckNav
     public const HOME = '/driver-check';
 
     /**
-     * [section key, zone, icon, [subsection key => [[page key, path, icon, also?], ...]]]
+     * [section key, zone, icon, [subsection key => [[page key, path, icon, also?, tabs?], ...]]]
+     *
+     * tabs: the paths of the page's tabs - pages of their own, opened from
+     * the page, not listed in the menu, shown there as the page itself.
      */
     private const MAP = [
         ['checks', 'check', 'check-circle', [
@@ -145,44 +148,31 @@ final class DriverCheckNav
                 ['spam_messages', 'group-invites/spam/messages', 'trash'],
             ],
         ]],
-        ['sender_bot', 'groups', 'message', [
+        /*
+         * Zanjeer (the owner, 12-16): both bots in a zone of their own, apart
+         * from the drivers and the groups. The sender bot cut from 25 pages to
+         * 11 (the owner, 12-16): what belongs together is one page.
+         */
+        ['sender_bot', 'zanjeer', 'message', [
             'work' => [
                 ['sender_overview', 'sender-bot/overview', 'pulse'],
                 ['sender_requests', 'sender-bot', 'users'],
                 ['sender_chats', 'sender-bot/chats', 'message'],
-                ['sender_posts', 'sender-bot/posts', 'send'],
+                ['sender_posts', 'sender-bot/posts', 'send', false, ['sender-bot/history']],
                 ['sender_leads', 'sender-bot/leads', 'truck'],
-                ['sender_broadcast', 'sender-bot/broadcast', 'mail'],
-                ['sender_history', 'sender-bot/history', 'clock'],
-            ],
-            /* The owner, 12-04: one thing a page, so the numbers, the visits and the settings are cut into pages. */
-            'stats' => [
-                ['sender_days', 'sender-bot/days', 'calendar'],
-                ['sender_top', 'sender-bot/top', 'trending'],
-                ['sender_groups_today', 'sender-bot/groups-today', 'chart'],
             ],
             'links' => [
                 ['sender_links', 'sender-bot/links', 'link'],
                 ['sender_links_people', 'sender-bot/links/people', 'eye'],
-                ['sender_links_groups', 'sender-bot/links/groups', 'users'],
-                ['sender_links_names', 'sender-bot/links/names', 'hash'],
-                ['sender_links_time', 'sender-bot/links/time', 'clock'],
-                ['sender_links_devices', 'sender-bot/links/devices', 'phone'],
             ],
             'setup' => [
                 ['sender_settings', 'sender-bot/settings', 'bot'],
                 ['sender_groups', 'sender-bot/groups', 'users'],
-                ['sender_notify', 'sender-bot/notify', 'mail'],
                 ['sender_limits', 'sender-bot/limits', 'sliders-h'],
                 ['sender_payments', 'sender-bot/payments', 'card'],
-                ['sender_options', 'sender-bot/drivers', 'truck'],
-                ['sender_relay', 'sender-bot/relay', 'send'],
-                ['sender_ips', 'sender-bot/our-ips', 'shield'],
-                ['sender_flow', 'sender-bot/how', 'book'],
             ],
         ]],
-        /* Zanjeer Security (12-14): a zone of its own, apart from the drivers and the groups. */
-        ['security_bot', 'security', 'shield', [
+        ['security_bot', 'zanjeer', 'shield', [
             'bot' => [
                 ['security_connection', 'security-bot', 'key'],
                 ['security_users', 'security-bot/users', 'user'],
@@ -271,6 +261,7 @@ final class DriverCheckNav
                         'path' => self::HOME . '/' . $page[1],
                         'icon' => $page[2],
                         'also' => $page[3] ?? false,
+                        'tabs' => array_map(static fn (string $tab): string => self::HOME . '/' . $tab, $page[4] ?? []),
                     ];
                 }
 
@@ -314,13 +305,19 @@ final class DriverCheckNav
                         continue;
                     }
 
-                    $hit = $path === $item['path'] || str_starts_with($path, $item['path'] . '/');
+                    foreach ([$item['path'], ...$item['tabs']] as $own) {
+                        $hit = $path === $own || str_starts_with($path, $own . '/');
 
-                    if ($hit && ($found === null || strlen($item['path']) > strlen($found['item']['path']))) {
-                        $found = ['section' => $section, 'group' => $group, 'item' => $item];
+                        if ($hit && ($found === null || strlen($own) > $found['length'])) {
+                            $found = ['section' => $section, 'group' => $group, 'item' => $item, 'length' => strlen($own)];
+                        }
                     }
                 }
             }
+        }
+
+        if ($found !== null) {
+            unset($found['length']);
         }
 
         return $found;

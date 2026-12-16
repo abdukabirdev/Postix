@@ -484,14 +484,20 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
             [DriverCheckController::class, 'senderBot']
         )->name('driver-check.sender-bot');
 
-        /* The page => its address (the owner, 12-04: one thing a page). */
+        /*
+         * The page => its address. The owner, 12-16: cut from 25 pages to 11;
+         * the addresses of the pages merged away stay and lead to the page
+         * that holds them now (DriverCheckController::SENDER_MOVED).
+         */
         foreach ([
-            'overview' => 'overview', 'days' => 'days', 'top' => 'top', 'groups_today' => 'groups-today',
-            'broadcast' => 'broadcast', 'posts' => 'posts', 'chats' => 'chats', 'leads' => 'leads', 'history' => 'history',
-            'links' => 'links', 'links_people' => 'links/people', 'links_groups' => 'links/groups',
-            'links_names' => 'links/names', 'links_time' => 'links/time', 'links_devices' => 'links/devices',
-            'groups' => 'groups', 'settings' => 'settings', 'notify' => 'notify', 'limits' => 'limits',
-            'options' => 'drivers', 'relay' => 'relay', 'ips' => 'our-ips', 'flow' => 'how',
+            'overview' => 'overview', 'posts' => 'posts', 'chats' => 'chats', 'leads' => 'leads', 'history' => 'history',
+            'links' => 'links', 'links_people' => 'links/people',
+            'groups' => 'groups', 'settings' => 'settings', 'limits' => 'limits',
+            /* merged away */
+            'days' => 'days', 'top' => 'top', 'groups_today' => 'groups-today', 'broadcast' => 'broadcast',
+            'links_groups' => 'links/groups', 'links_names' => 'links/names', 'links_time' => 'links/time',
+            'links_devices' => 'links/devices', 'ips' => 'our-ips',
+            'notify' => 'notify', 'flow' => 'how', 'options' => 'drivers', 'relay' => 'relay',
         ] as $senderPage => $senderPath) {
             Route::get(
                 "/sender-bot/{$senderPath}",

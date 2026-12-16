@@ -123,7 +123,14 @@ const LINK_PERIODS = ['today', 'yesterday', '7d', '30d', 'month', 'last_month', 
 const LINK_SORTED_TABS = ['posts', 'groups', 'links', 'devices'];
 
 /* The table each links page shows. */
-const LINK_PAGE_TABS = { links: 'posts', links_groups: 'groups', links_names: 'links', links_time: 'days', links_devices: 'devices' };
+/* The links page's tables, one tab each (the owner, 12-16: one page, was five); ?tab= opens one. */
+const LINK_TABS = ['posts', 'groups', 'links', 'days', 'devices'];
+
+function firstLinkTab() {
+    const asked = new URLSearchParams(window.location.search).get('tab');
+
+    return LINK_TABS.includes(asked) ? asked : 'posts';
+}
 
 /* The filters behind the "Filters" button. */
 const LINK_MORE = ['group', 'name', 'kind', 'device'];
@@ -183,7 +190,7 @@ export function senderBotPage(config) {
 
         /* The links page: the filters, the table shown, its order. */
         links: config.part === 'links' ? savedLinks() : { ...LINK_FILTERS },
-        linkTab: LINK_PAGE_TABS[config.page] ?? 'posts',
+        linkTab: firstLinkTab(),
         /* The filters behind the "Filters" button shown. */
         linkMore: false,
         /* The groups page: the "add a group" form open. */
@@ -311,7 +318,7 @@ export function senderBotPage(config) {
                 }
 
                 /* Our addresses: the list in the box once it is known. */
-                if (this.page === 'ips' && this.ipsDraft === null && this.extra?.our_ips) {
+                if (this.page === 'links_people' && this.ipsDraft === null && this.extra?.our_ips) {
                     this.editIps();
                 }
 
@@ -1816,6 +1823,25 @@ export function senderBotPage(config) {
             if (l.visitor) chips.push({ key: 'visitor', label: `${f.person}: ${l.visitor.slice(0, 6)}` });
 
             return chips;
+        },
+
+        linkTabs() {
+            return LINK_TABS.map((value) => ({ value, label: value === 'days' ? t.links.tabs.time : t.links.tabs[value] }));
+        },
+
+        /* A tab shown, kept in the address so a reload opens it again. */
+        setLinkTab(value) {
+            this.linkTab = value;
+
+            const url = new URL(window.location.href);
+
+            if (value === 'posts') {
+                url.searchParams.delete('tab');
+            } else {
+                url.searchParams.set('tab', value);
+            }
+
+            window.history.replaceState(null, '', url);
         },
 
         linkSorted(list) {
