@@ -25,7 +25,7 @@ use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 /**
- * The profile bot (Zanjeer Security): the webhook forwarded by izicrm.uz
+ * The profile bot (Zanjeer Security): the webhook (straight from Telegram)
  * keeps every update once, the profiles the bot is added to, the token
  * and the webhook set from the panel. Telegram is faked at the HTTP level.
  */
@@ -57,6 +57,7 @@ final class SecurityBotTest extends TestCase
         (include database_path('migrations/2026_12_14_120000_add_deletion_notices_to_telegram_security_bot.php'))->up();
         (include database_path('migrations/2026_12_14_140000_add_owner_tools_to_telegram_security_bot.php'))->up();
         (include database_path('migrations/2026_12_14_160000_create_telegram_security_bot_users_table.php'))->up();
+        (include database_path('migrations/2026_12_15_100000_create_telegram_bot_payment_tables.php'))->up();
 
         $this->storage = sys_get_temp_dir() . '/security-bot-test-' . uniqid();
         $this->app->useStoragePath($this->storage);
@@ -107,12 +108,13 @@ final class SecurityBotTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_a_forwarded_update_needs_the_secret_and_is_kept_once(): void
+    public function test_an_update_needs_the_secret_and_is_kept_once(): void
     {
         $this->connected();
         $update = ['update_id' => 10, 'business_message' => $this->businessMessage('Salom', from: self::CLIENT)];
 
         $this->postJson('/api/telegram/security-bot/webhook', $update)->assertForbidden();
+        $this->postJson('/api/telegram/security-bot/webhook', $update, ['X-Telegram-Bot-Api-Secret-Token' => 'wrong'])->assertForbidden();
         $this->postJson('/api/telegram/security-bot/webhook', $update, ['X-Postix-Secret' => 'wrong'])->assertForbidden();
         $this->assertSame(0, TelegramSecurityBotUpdate::query()->count());
 
@@ -127,6 +129,12 @@ final class SecurityBotTest extends TestCase
         $this->assertSame('Client Bek', $row->from_name);
         $this->assertSame($update, $row->payload);
         $this->assertNotNull($this->app->make(SecurityBotSettings::class)->state()['update_at']);
+
+        /* As izicrm forwarded it before 12-16, until the webhook is set again: still taken. */
+        $this->postJson('/api/telegram/security-bot/webhook', ['update_id' => 11, 'business_message' => $this->businessMessage('Yana', from: self::CLIENT)], ['X-Postix-Secret' => self::SECRET])
+            ->assertOk()
+            ->assertExactJson(['ok' => true]);
+        $this->assertSame(2, TelegramSecurityBotUpdate::query()->count());
     }
 
     public function test_the_bot_added_to_a_profile_is_kept_and_tells_who_wrote_each_message(): void
@@ -189,7 +197,7 @@ final class SecurityBotTest extends TestCase
         $this->assertSame(0, TelegramSecurityBotUpdate::query()->count());
     }
 
-    public function test_a_connected_bot_gets_its_webhook_to_izicrm_with_the_business_updates(): void
+    public function test_a_connected_bot_gets_its_webhook_straight_to_our_site_with_the_secret_and_the_business_updates(): void
     {
         $bot = $this->app->make(SecurityBotService::class)->connect(self::TOKEN);
 
@@ -199,7 +207,8 @@ final class SecurityBotTest extends TestCase
         $this->assertSame(['getMe', 'setWebhook'], collect($this->sent)->pluck('method')->all());
 
         $hook = collect($this->sent)->where('method', 'setWebhook')->last()['params'];
-        $this->assertSame('https://izicrm.uz/api/telegram/postix-zanjeer-security', $hook['url']);
+        $this->assertSame('https://postixai.uz/api/telegram/security-bot/webhook', $hook['url']);
+        $this->assertSame(SecurityBotService::SECRET, $hook['secret_token']);
         $this->assertContains('business_message', $hook['allowed_updates']);
         $this->assertContains('business_connection', $hook['allowed_updates']);
         $this->assertContains('deleted_business_messages', $hook['allowed_updates']);
@@ -230,12 +239,12 @@ final class SecurityBotTest extends TestCase
 
         $this->getJson(route('api.telegram.security-bot'))->assertOk()->assertJson([
             'bot' => ['connected' => true, 'enabled' => true, 'username' => 'zanjeer_security_bot', 'business' => false],
-            'webhook_url' => 'https://izicrm.uz/api/telegram/postix-zanjeer-security',
+            'webhook_url' => 'https://postixai.uz/api/telegram/security-bot/webhook',
         ]);
 
         /* Turned on in @BotFather since: the webhook page asks the bot again. */
         unset($this->answers['getMe']);
-        $this->answers['getWebhookInfo'] = fn () => ['ok' => true, 'result' => ['url' => 'https://izicrm.uz/api/telegram/postix-zanjeer-security', 'pending_update_count' => 0, 'allowed_updates' => ['message', 'business_message']]];
+        $this->answers['getWebhookInfo'] = fn () => ['ok' => true, 'result' => ['url' => 'https://postixai.uz/api/telegram/security-bot/webhook', 'pending_update_count' => 0, 'allowed_updates' => ['message', 'business_message']]];
 
         $this->getJson(route('api.telegram.security-bot.hook'))->assertOk()->assertJson([
             'webhook' => ['ours' => true, 'business' => true, 'pending' => 0],
@@ -512,7 +521,7 @@ final class SecurityBotTest extends TestCase
         $this->assertStringNotContainsString(self::TOKEN, $report->getContent());
     }
 
-    public function test_the_chain_check_goes_through_izicrm_and_tells_whether_it_came_back(): void
+    public function test_the_address_check_reaches_the_webhook_from_outside_and_tells_whether_it_came(): void
     {
         config(['services.telegram.report_token' => str_repeat('r', 40)]);
         $this->connected();
@@ -526,8 +535,8 @@ final class SecurityBotTest extends TestCase
         $this->postJson('/api/telegram/security-bot/webhook', ['postix_ping' => 'evil'])->assertForbidden();
         $this->app->make(SecurityBotSettings::class)->setEnabled(true);
 
-        /* izicrm hands it back: came_back. */
-        $this->answers['postix-zanjeer-security'] = function (array $params) {
+        /* It reaches the webhook: came_back. */
+        $this->answers['webhook'] = function (array $params) {
             $this->app->make(SecurityBotSettings::class)->notePing($params['postix_ping']);
 
             return ['ok' => true];
@@ -535,13 +544,17 @@ final class SecurityBotTest extends TestCase
 
         $this->getJson('/api/telegram/report/security-bot?ping=1', $auth)
             ->assertOk()
-            ->assertJson(['ping' => ['url' => 'https://izicrm.uz/api/telegram/postix-zanjeer-security', 'status' => 200, 'came_back' => true]]);
+            ->assertJson(['ping' => ['url' => 'https://postixai.uz/api/telegram/security-bot/webhook', 'status' => 200, 'came_back' => true]]);
 
-        $call = collect($this->sent)->firstWhere('method', 'postix-zanjeer-security');
+        $call = collect($this->sent)->firstWhere('method', 'webhook');
         $this->assertSame(0, $call['params']['update_id']);
 
-        /* izicrm says ok but its hand-off fails (the expired certificate): not came_back. */
-        $this->answers['postix-zanjeer-security'] = fn () => ['ok' => true];
+        /* With the secret, as Telegram sends it. */
+        Http::assertSent(fn (Request $request): bool => $request->url() === SecurityBotService::WEBHOOK
+            && $request->header('X-Telegram-Bot-Api-Secret-Token') === [SecurityBotService::SECRET]);
+
+        /* Something answers ok but the webhook never sees it: not came_back. */
+        $this->answers['webhook'] = fn () => ['ok' => true];
 
         $this->getJson('/api/telegram/report/security-bot?ping=1', $auth)
             ->assertOk()
@@ -1286,7 +1299,7 @@ final class SecurityBotTest extends TestCase
 
     private function webhook(array $update): \Illuminate\Testing\TestResponse
     {
-        return $this->postJson('/api/telegram/security-bot/webhook', $update, ['X-Postix-Secret' => self::SECRET]);
+        return $this->postJson('/api/telegram/security-bot/webhook', $update, ['X-Telegram-Bot-Api-Secret-Token' => self::SECRET]);
     }
 
     private function connection(string $id, int $owner, string $username = 'owner_ali'): array

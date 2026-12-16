@@ -287,7 +287,8 @@ final class SenderBotRelayTest extends TestCase
         $this->assertNull(collect($sent['entities'] ?? [])->first(fn (array $e) => $e['type'] === 'text_link' && $e['offset'] === $nameAt), 'no link on the name');
         $this->assertStringNotContainsString('t.me', json_encode($sent['entities'] ?? []), 'no t.me link anywhere in the text');
         $this->assertStringNotContainsString('ismoil_m', json_encode($sent['entities'] ?? []), 'no link to the manager in the text (12-07)');
-        $this->assertSame('https://t.me/ismoil_m', $sent['reply_markup']['inline_keyboard'][0][0]['url'], 'the button opens Telegram straight (12-07)');
+        $group = TelegramSenderBotGroup::query()->where('chat_id', -1001)->value('id');
+        $this->assertSame('https://postixai.uz/t/ismoil_m?k=a&p=' . $post->id . '&g=' . $group, $sent['reply_markup']['inline_keyboard'][0][0]['url'], 'the button goes through our site again (12-16)');
         $this->assertSame('success', $sent['reply_markup']['inline_keyboard'][0][0]['style']);
 
         /* 5 times, an hour apart (the owner, 12-02): the first round went, 4 are queued. */

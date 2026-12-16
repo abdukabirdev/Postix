@@ -59,6 +59,7 @@ final class SenderBotTest extends TestCase
         (include database_path('migrations/2026_12_02_180000_create_telegram_sender_bot_messages_table.php'))->up();
         (include database_path('migrations/2026_12_04_120000_add_whole_dialog_to_telegram_sender_bot_messages.php'))->up();
         (include database_path('migrations/2026_12_04_180000_add_chat_extras_to_telegram_sender_bot_messages.php'))->up();
+        (include database_path('migrations/2026_12_15_100000_create_telegram_bot_payment_tables.php'))->up();
 
         /* Our people: the bot lets them in at once. */
         Schema::create('operation_users', function (Blueprint $table): void {
@@ -251,7 +252,7 @@ final class SenderBotTest extends TestCase
                 'from' => ['id' => self::ADMIN],
                 'new_chat_member' => ['status' => 'administrator', 'user' => ['id' => 900]],
             ],
-        ], ['X-Postix-Secret' => 'c2283uJ2AdZxSQO-oD9XjDNesZ8CLkLnNUhg-K9xuws'])->assertOk();
+        ], ['X-Telegram-Bot-Api-Secret-Token' => SenderBotService::SECRET])->assertOk();
 
         $group = TelegramSenderBotGroup::query()->sole();
         $this->assertSame(-1009, $group->chat_id);
@@ -272,7 +273,7 @@ final class SenderBotTest extends TestCase
         $this->assertEmpty(array_intersect($methods, ['getUpdates', 'setWebhook', 'deleteWebhook']));
     }
 
-    public function test_a_connected_bot_gets_its_webhook_to_izicrm(): void
+    public function test_a_connected_bot_gets_its_webhook_straight_to_our_site_with_the_secret(): void
     {
         $this->app->make(SenderBotSettings::class)->forget();
 
@@ -280,7 +281,7 @@ final class SenderBotTest extends TestCase
 
         $this->assertSame(self::TOKEN, $this->app->make(SenderBotSettings::class)->token());
         $this->assertSame(['getMe', 'setWebhook', 'setMyCommands'], collect($this->sent)->pluck('method')->all());
-        $this->assertSame(['url' => 'https://izicrm.uz/api/telegram/postix-sender-webhook'], $this->last('setWebhook'));
+        $this->assertSame(['url' => 'https://postixai.uz/api/telegram/sender-bot/webhook', 'secret_token' => SenderBotService::SECRET], $this->last('setWebhook'));
         $this->assertNull($bot['webhook_error']);
         $this->assertSame(555, $bot['id']);
     }
@@ -310,33 +311,41 @@ final class SenderBotTest extends TestCase
         $this->answers['getWebhookInfo'] = fn () => ['ok' => true, 'result' => ['url' => '', 'pending_update_count' => 3, 'last_error_message' => 'Wrong response', 'last_error_date' => 1764750000]];
 
         $this->getJson(route('api.telegram.sender-bot.hook'))->assertOk()->assertJson(['webhook' => [
-            'url' => '', 'ours' => false, 'pending' => 3, 'error' => 'Wrong response', 'expected' => 'https://izicrm.uz/api/telegram/postix-sender-webhook',
+            'url' => '', 'ours' => false, 'pending' => 3, 'error' => 'Wrong response', 'expected' => 'https://postixai.uz/api/telegram/sender-bot/webhook',
         ]]);
 
         $this->postJson(route('api.telegram.sender-bot.hook.set'))->assertOk();
-        $this->assertSame(['url' => 'https://izicrm.uz/api/telegram/postix-sender-webhook'], $this->last('setWebhook'));
+        $this->assertSame(['url' => 'https://postixai.uz/api/telegram/sender-bot/webhook', 'secret_token' => SenderBotService::SECRET], $this->last('setWebhook'));
 
         $this->answers['setWebhook'] = fn () => ['ok' => false, 'error_code' => 400, 'description' => 'Bad Request: bad webhook'];
         $this->postJson(route('api.telegram.sender-bot.hook.set'))->assertStatus(422);
     }
 
-    public function test_a_forwarded_update_needs_the_secret_and_is_answered_once(): void
+    public function test_an_update_needs_the_secret_and_is_answered_once(): void
     {
         $update = ['update_id' => 50, 'message' => $this->message('/start')];
 
         $this->postJson('/api/telegram/sender-bot/webhook', $update)->assertForbidden();
+        $this->postJson('/api/telegram/sender-bot/webhook', $update, ['X-Telegram-Bot-Api-Secret-Token' => 'wrong'])->assertForbidden();
         $this->assertSame(0, TelegramSenderBotUser::query()->count());
 
-        $headers = ['X-Postix-Secret' => 'c2283uJ2AdZxSQO-oD9XjDNesZ8CLkLnNUhg-K9xuws'];
+        /* As Telegram sends it now. */
+        $headers = ['X-Telegram-Bot-Api-Secret-Token' => SenderBotService::SECRET];
 
         $this->postJson('/api/telegram/sender-bot/webhook', $update, $headers)->assertOk()->assertJson(['ok' => true]);
         $this->assertSame(TelegramSenderBotUser::STATUS_NEW, $this->person()->status);
         $this->assertSame(['lang:ru', 'lang:uz'], array_column($this->last('sendMessage')['reply_markup']['inline_keyboard'][0], 'callback_data'));
 
-        /* The same update again (Telegram or izicrm retried): not answered twice. */
+        /* The same update again (Telegram retried): not answered twice. */
         $this->sent = [];
         $this->postJson('/api/telegram/sender-bot/webhook', $update, $headers)->assertOk()->assertJson(['skipped' => 'duplicate']);
         $this->assertSame([], $this->sent);
+
+        /* As izicrm forwarded it before 12-16, until the webhook is set again: still taken. */
+        $this->postJson('/api/telegram/sender-bot/webhook', ['update_id' => 51, 'message' => $this->message('/start')], ['X-Postix-Secret' => SenderBotService::SECRET])
+            ->assertOk()
+            ->assertJson(['ok' => true]);
+        $this->assertNotSame([], $this->sent);
     }
 
     public function test_the_report_shows_the_bot_the_runner_and_the_overdue_posts_to_the_token_only(): void
@@ -976,31 +985,32 @@ final class SenderBotTest extends TestCase
         /* The person's text as it is, their name under the line (the owner, 12-02). */
         $this->assertSame("Нужны водители 🚛\n\n" . SenderBotWatermark::LINE . "\n👤 E'lon egasi: " . $operator->name() . "\n" . SenderBotSettings::DEFAULT_OPTIONS['channel_text'], $sent['text']);
 
-        /* The person's own entities stay; their name is no link, the button leads to them (the owner, 12-07: our site's SSL died). */
+        /* The person's own entities stay; their name is no link (the owner, 12-07), the button leads to them. */
+        $tag = '&p=' . $post->id . '&g=' . $group->id;
         $entities = collect($sent['entities']);
         $this->assertSame(['type' => 'bold', 'offset' => 0, 'length' => 5], $entities->first());
         $this->assertNull($entities->firstWhere('type', 'text_mention'));
-        $this->assertSame(['https://t.me/egsgrouplogisticsrequest'], $entities->where('type', 'text_link')->pluck('url')->values()->all(), 'only the channel line is a link, straight to t.me');
+        $this->assertSame(['https://postixai.uz/t/egsgrouplogisticsrequest?k=c' . $tag], $entities->where('type', 'text_link')->pluck('url')->values()->all(), 'only the channel line is a link, through our site');
         $channel = $entities->firstWhere('type', 'text_link');
         $this->assertSame(SenderBotSettings::DEFAULT_OPTIONS['channel_text'], $this->cut($sent['text'], $channel['offset'], $channel['length']));
-        $this->assertStringNotContainsString('postixai.uz', json_encode($sent, JSON_UNESCAPED_SLASHES));
+        $this->assertStringNotContainsString('https://t.me/', json_encode($sent, JSON_UNESCAPED_SLASHES));
 
         /* No link cards under a post (the owner, 12-02). */
         $this->assertSame(['is_disabled' => true], $sent['link_preview_options']);
 
         $rows = $sent['reply_markup']['inline_keyboard'];
         $this->assertSame([['success'], ['primary', 'danger']], array_map(fn ($row) => array_column($row, 'style'), $rows));
-        /* The buttons open Telegram straight (12-07). */
-        $this->assertSame('https://t.me/ali_uz', $rows[0][0]['url']);
-        $this->assertSame('https://t.me/egsgrouplogisticsrequest', $rows[1][0]['url']);
-        $this->assertSame('https://t.me/our_sender_bot?start', $rows[1][1]['url']);
+        /* The buttons go through our site, which counts who opened them (12-16: its certificate is back). */
+        $this->assertSame('https://postixai.uz/t/ali_uz?k=a' . $tag, $rows[0][0]['url']);
+        $this->assertSame('https://postixai.uz/t/egsgrouplogisticsrequest?k=c' . $tag, $rows[1][0]['url']);
+        $this->assertSame('https://postixai.uz/t/our_sender_bot?k=b&start=' . $tag, $rows[1][1]['url']);
         $this->assertSame(1, TelegramSenderBotSend::query()->whereNull('error')->count());
     }
 
-    public function test_links_go_through_our_site_when_it_is_switched_back_on(): void
+    public function test_links_go_straight_to_telegram_when_the_site_is_switched_off(): void
     {
-        /* Off since 12-07 (the SSL certificate died); the code stays for when the site is back. */
-        config(['services.telegram.sender_bot_via_site' => true]);
+        /* As 12-07..12-16, while the site's certificate was dead: the switch in .env brings it back. */
+        config(['services.telegram.sender_bot_via_site' => false]);
         TelegramSetting::set(SenderBotSettings::OPTIONS_KEY, ['driver_contacts' => true, 'contact_button' => false, 'watermark' => true, 'via_site' => false]);
         $this->assertArrayNotHasKey('via_site', $this->app->make(SenderBotSettings::class)->options());
 
@@ -1013,12 +1023,11 @@ final class SenderBotTest extends TestCase
         $this->app->make(SenderBotDelivery::class)->dispatch($this->api, fn () => null);
 
         $sent = collect($this->sent)->where('method', 'sendMessage')->firstWhere('params.chat_id', -1001)['params'];
-        $tag = '&p=' . $post->id . '&g=' . TelegramSenderBotGroup::query()->value('id');
         $rows = $sent['reply_markup']['inline_keyboard'];
-        $this->assertSame('https://postixai.uz/t/ali_uz?k=a' . $tag, $rows[0][0]['url']);
-        $this->assertSame('https://postixai.uz/t/egsgrouplogisticsrequest?k=c' . $tag, $rows[1][0]['url']);
-        $this->assertSame('https://postixai.uz/t/our_sender_bot?k=b&start=' . $tag, $rows[1][1]['url']);
-        $this->assertStringNotContainsString('https://t.me/', json_encode($sent, JSON_UNESCAPED_SLASHES));
+        $this->assertSame('https://t.me/ali_uz', $rows[0][0]['url']);
+        $this->assertSame('https://t.me/egsgrouplogisticsrequest', $rows[1][0]['url']);
+        $this->assertSame('https://t.me/our_sender_bot?start', $rows[1][1]['url']);
+        $this->assertStringNotContainsString('postixai.uz', json_encode($sent, JSON_UNESCAPED_SLASHES));
     }
 
     public function test_an_author_without_a_username_gets_a_button_that_opens_the_bot(): void
@@ -1034,7 +1043,7 @@ final class SenderBotTest extends TestCase
         $this->assertStringStartsWith("Фура на Москву\n\n" . SenderBotWatermark::LINE, $sent['caption']);
         /* No @username: the name is plain text (12-07, no links in the text), the button opens the bot with the post. */
         $this->assertNull(collect($sent['caption_entities'])->firstWhere('type', 'text_mention'));
-        $this->assertSame('https://t.me/our_sender_bot?start=p' . $post->id, $sent['reply_markup']['inline_keyboard'][0][0]['url']);
+        $this->assertSame('https://postixai.uz/t/our_sender_bot?k=p&start=p' . $post->id . '&p=' . $post->id . '&g=' . $group->id, $sent['reply_markup']['inline_keyboard'][0][0]['url']);
     }
 
     public function test_a_copy_telegram_refuses_with_the_watermark_goes_plain(): void
@@ -1485,7 +1494,7 @@ final class SenderBotTest extends TestCase
     {
         static $id = 1000;
 
-        $this->postJson('/api/telegram/sender-bot/webhook', ['update_id' => ++$id, ...$update], ['X-Postix-Secret' => 'c2283uJ2AdZxSQO-oD9XjDNesZ8CLkLnNUhg-K9xuws'])
+        $this->postJson('/api/telegram/sender-bot/webhook', ['update_id' => ++$id, ...$update], ['X-Telegram-Bot-Api-Secret-Token' => SenderBotService::SECRET])
             ->assertOk()
             ->assertJsonMissingPath('error');
     }

@@ -31,11 +31,13 @@ final class TelegramGoPageTest extends TestCase
         (include database_path('migrations/2026_12_01_120000_add_relay_to_telegram_sender_bot.php'))->up();
         (include database_path('migrations/2026_12_02_120000_add_operators_to_telegram_sender_bot.php'))->up();
         (include database_path('migrations/2026_12_02_140000_create_telegram_link_clicks_table.php'))->up();
+        (include database_path('migrations/2026_12_04_100000_create_telegram_link_visitors_table.php'))->up();
     }
 
-    public function test_links_go_straight_to_telegram_while_the_site_is_off(): void
+    public function test_links_go_straight_to_telegram_when_the_site_is_off(): void
     {
-        /* 12-07: the site's SSL certificate died. */
+        /* 12-07..12-16 the site's SSL certificate was dead: the switch brings that back. */
+        config(['services.telegram.sender_bot_via_site' => false]);
         $this->assertSame('https://t.me/egs_channel', SenderBotLinks::site('https://t.me/egs_channel', 'c'));
         $this->assertSame('', SenderBotLinks::base());
         $this->assertSame(['url' => 'https://t.me/x'], SenderBotLinks::tag(['url' => 'https://t.me/x'], 1, 1));
@@ -43,7 +45,7 @@ final class TelegramGoPageTest extends TestCase
 
     public function test_links_go_through_our_site(): void
     {
-        config(['services.telegram.sender_bot_via_site' => true]);
+        /* 12-16: the certificate is back - through the site by itself, no switch needed. */
         $this->assertSame('https://postixai.uz/t/egs_channel?k=c', SenderBotLinks::site('https://t.me/egs_channel', 'c'));
         $this->assertSame('https://postixai.uz/t/our_bot?k=p&start=p12', SenderBotLinks::site('https://t.me/our_bot?start=p12', 'p'));
         $this->assertSame('https://postixai.uz/t/our_bot?k=b&start=', SenderBotLinks::site('https://t.me/our_bot?start', 'b'));
@@ -53,7 +55,6 @@ final class TelegramGoPageTest extends TestCase
 
     public function test_each_copy_tags_our_links_with_the_post_and_the_group(): void
     {
-        config(['services.telegram.sender_bot_via_site' => true]);
         $tagged = SenderBotLinks::tag([
             'entities' => [['type' => 'text_link', 'url' => 'https://postixai.uz/t/ali_uz?k=a'], ['type' => 'bold']],
             'inline_keyboard' => [[['url' => 'https://postixai.uz/t/our_bot?k=b&start='], ['url' => 'https://t.me/x_chan']]],
