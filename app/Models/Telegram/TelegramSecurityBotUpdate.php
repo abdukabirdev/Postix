@@ -29,6 +29,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property \Illuminate\Support\Carbon|null $notified_at
  * @property string|null $notify_error
  * @property int         $notify_tries
+ * @property \Illuminate\Support\Carbon|null $notify_tried_at
  * @property string|null $deleted_by     owner / other / mixed (see DELETED_BY_*)
  * @property int|null    $burst_id
  * @property string|null $file_uid       the file's file_unique_id
@@ -37,6 +38,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property \Illuminate\Support\Carbon|null $media_saved_at
  * @property string|null $media_error
  * @property int         $media_tries
+ * @property \Illuminate\Support\Carbon|null $media_tried_at
  * @property string|null $warned         the warning given on this message
  * @property \Illuminate\Support\Carbon|null $reminded_at
  */
@@ -101,6 +103,7 @@ class TelegramSecurityBotUpdate extends Model
         'notified_at',
         'notify_error',
         'notify_tries',
+        'notify_tried_at',
         'deleted_by',
         'burst_id',
         'file_uid',
@@ -109,6 +112,7 @@ class TelegramSecurityBotUpdate extends Model
         'media_saved_at',
         'media_error',
         'media_tries',
+        'media_tried_at',
         'warned',
         'reminded_at',
     ];
@@ -125,10 +129,12 @@ class TelegramSecurityBotUpdate extends Model
             'deleted_at' => 'datetime',
             'notified_at' => 'datetime',
             'notify_tries' => 'integer',
+            'notify_tried_at' => 'datetime',
             'burst_id' => 'integer',
             'media_size' => 'integer',
             'media_saved_at' => 'datetime',
             'media_tries' => 'integer',
+            'media_tried_at' => 'datetime',
             'reminded_at' => 'datetime',
         ];
     }

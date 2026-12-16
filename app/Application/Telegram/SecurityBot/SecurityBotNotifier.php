@@ -7,6 +7,7 @@ namespace App\Application\Telegram\SecurityBot;
 use App\Application\Telegram\Support\BotApiError;
 use App\Models\Telegram\TelegramSecurityBotConnection;
 use App\Models\Telegram\TelegramSecurityBotUpdate;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -26,11 +27,16 @@ use Throwable;
  * The owner's own deletions and edits only when asked for (/settings); a
  * silenced chat and a pause tell nothing. Runs after the webhook has
  * answered; a deletion's notice Telegram could not take is tried again by
- * telegram:security-bot-notices, at most TRIES times, for a day.
+ * telegram:security-bot-notices, the gaps growing (RETRY_MINUTES), for a
+ * day. The owner, 12-16: the server loses Telegram for a few minutes now
+ * and then - three tries a minute apart all fell into one such gap.
  */
 final class SecurityBotNotifier
 {
-    public const TRIES = 3;
+    /** The wait before the next try, after try 1, 2, ... minutes; then it is given up (TRIES). */
+    public const RETRY_MINUTES = [1, 3, 10, 30, 60, 180];
+
+    public const TRIES = 7;
 
     /** Telegram's profile settings, where «Автоматизация чатов» is (the owner, 12-14). */
     public const SETTINGS_LINK = 'tg://settings/edit';
@@ -83,13 +89,13 @@ final class SecurityBotNotifier
             ->where('created_at', '>=', now()->subDay())
             /*
              * Only what is not being sent right now: one Telegram turned
-             * down for a while (an error kept), or one left behind - not
-             * tried after the webhook, or a run that died midway.
+             * down, once its gap is over (RETRY_MINUTES); one never tried
+             * after the webhook; one whose run died midway (no error kept).
              */
             ->where(fn ($q) => $q
-                ->where(fn ($failed) => $failed->where('notify_tries', '>', 0)->whereNotNull('notify_error'))
+                ->where(fn ($failed) => self::due($failed->whereNotNull('notify_error'), 'notify'))
                 ->orWhere(fn ($left) => $left->where('notify_tries', 0)->where('created_at', '<', now()->subMinutes(2)))
-                ->orWhere('created_at', '<', now()->subMinutes(10)))
+                ->orWhere(fn ($died) => $died->where('notify_tries', '>', 0)->whereNull('notify_error')->where(fn ($at) => $at->whereNull('notify_tried_at')->orWhere('notify_tried_at', '<', now()->subMinutes(10)))))
             ->orderBy('id')
             ->limit(50)
             ->get();
@@ -112,6 +118,23 @@ final class SecurityBotNotifier
     }
 
     /**
+     * The rows whose last try was long enough ago for their count of tries
+     * (RETRY_MINUTES): notify_* here, media_* for the files kept (SecurityBotMedia).
+     */
+    public static function due(Builder $query, string $prefix): Builder
+    {
+        return $query->where(function (Builder $any) use ($prefix): void {
+            foreach (self::RETRY_MINUTES as $i => $minutes) {
+                $any->orWhere(fn (Builder $one) => $one
+                    ->where($prefix . '_tries', $i + 1)
+                    ->where(fn (Builder $at) => $at
+                        ->whereNull($prefix . '_tried_at')
+                        ->orWhere($prefix . '_tried_at', '<=', now()->subMinutes($minutes)->addSeconds(5))));
+            }
+        });
+    }
+
+    /**
      * A deletion: the messages it took away, as the base has them, to the
      * owner. One message: one notice; several: a head and then each one;
      * many one after another: a mass deletion.
@@ -125,7 +148,7 @@ final class SecurityBotNotifier
             ->whereKey($row->id)
             ->whereNull('notice')
             ->where('notify_tries', $tries)
-            ->update(['notify_tries' => $tries + 1]);
+            ->update(['notify_tries' => $tries + 1, 'notify_tried_at' => now()]);
 
         if ($claimed === 0) {
             return;

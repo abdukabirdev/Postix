@@ -17,9 +17,10 @@ use Throwable;
  * The profile bot's minute, started by the scheduler while the bot is on:
  *
  *   - notices of deleted messages that did not go after the webhook, again
- *     (at most SecurityBotNotifier::TRIES times, for a day);
+ *     (the gaps growing: SecurityBotNotifier::RETRY_MINUTES, for a day);
  *   - mass deletions gone quiet for 5 minutes: their file to the owner;
- *   - the chats' files downloaded to keep (30 days, up to 20 MB each);
+ *   - the chats' files downloaded to keep (30 days, up to 20 MB each),
+ *     Telegram out of reach: again with the same growing gaps;
  *   - "no answer for an hour" reminders;
  *   - files older than 30 days and profiles taken off 30 days ago removed
  *     (once an hour);

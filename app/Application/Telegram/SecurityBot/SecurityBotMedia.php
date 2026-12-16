@@ -26,7 +26,8 @@ final class SecurityBotMedia
 
     public const KEEP_DAYS = 30;
 
-    private const TRIES = 3;
+    /** Telegram unreachable: tried again with the notices' growing gaps (the owner, 12-16). */
+    private const TRIES = SecurityBotNotifier::TRIES;
 
     public function __construct(private readonly SecurityBotSettings $settings) {}
 
@@ -69,6 +70,8 @@ final class SecurityBotMedia
             ->whereNull('media_path')
             ->whereNull('media_error')
             ->where('media_tries', '<', self::TRIES)
+            /* Never tried, or its gap after the last try is over. */
+            ->where(fn ($q) => $q->where('media_tries', 0)->orWhere(fn ($late) => SecurityBotNotifier::due($late, 'media')))
             ->where('created_at', '>=', now()->subDays(self::KEEP_DAYS))
             ->orderBy('id')
             ->limit($limit)
@@ -123,6 +126,7 @@ final class SecurityBotMedia
             } catch (BotApiError $e) {
                 $row->forceFill([
                     'media_tries' => $row->media_tries + 1,
+                    'media_tried_at' => now(),
                     'media_error' => $e->transient && $row->media_tries + 1 < self::TRIES ? null : mb_substr($e->reason(), 0, 255),
                 ])->save();
 

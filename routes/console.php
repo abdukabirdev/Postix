@@ -70,8 +70,8 @@ Schedule::command('telegram:group-join-watchdog')
     ->runInBackground();
 
 // The profile bot (Zanjeer Security): a notice of a deleted message that
-// Telegram did not take right after the webhook goes again, at most three
-// times, for a day. Quiet while the bot is off or not connected.
+// Telegram did not take right after the webhook goes again, the gaps growing
+// (1, 3, 10, 30, 60, 180 minutes), for a day. Quiet while the bot is off.
 Schedule::command('telegram:security-bot-notices')
     ->everyMinute()
     ->when(fn () => app(\App\Application\Telegram\SecurityBot\SecurityBotSettings::class)->enabled())
