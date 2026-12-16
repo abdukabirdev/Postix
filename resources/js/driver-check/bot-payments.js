@@ -8,7 +8,8 @@
 |
 |   state          does this bot ask for money now, and why not
 |   price          the price, the days, the reminder; the switch
-|   cashiers       Click and Payme (shared by both bots): set in .env on the
+|   cashiers       this bot's own Click (CLICK_SENDER_* ...; empty - the shared
+|                  CLICK_*) and Payme, one for both bots: set in .env on the
 |                  server, only shown here (a key by its last four characters)
 |   receipt        Payme's receipt line (optional), saved here
 |   subscriptions  who has paid until when
@@ -131,9 +132,11 @@ export function botPaymentsPage(config) {
                 return { card: 'off', tone: 'bg-gray-300', title: '…', text: '' };
             }
 
+            const click = this.mine.click ?? {};
+            const payme = this.settings.payme ?? {};
             const cashiers = [
-                `Click ${this.settings.click.ready ? '✓' : '✗'}`,
-                `Payme ${this.settings.payme.ready ? '✓' : '✗'}${this.settings.payme.test ? ' (' + t.cash.test_short + ')' : ''}`,
+                `Click ${click.ready ? '✓' : '✗'}`,
+                `Payme ${payme.ready ? '✓' : '✗'}${payme.test ? ' (' + t.cash.test_short + ')' : ''}`,
             ].join(' · ');
             const price = t.state.price.replace(':price', this.sum(this.mine.price)).replace(':days', this.mine.days);
 
@@ -197,26 +200,34 @@ export function botPaymentsPage(config) {
             this.save({ fiscal: { ...this.fiscal, vat: Number(this.fiscal.vat) || 0 } });
         },
 
-        /* The two cashiers as .env has them: each line, its value (a key masked). */
+        /*
+         * This bot's two cashiers as .env has them: each line, its value (a
+         * key masked). Click: its own lines (CLICK_SENDER_* ...) when filled
+         * in, else the shared ones (CLICK_*), marked. Payme: one for both.
+         */
         cashiers() {
-            const click = this.settings?.click ?? {};
+            const click = this.mine.click ?? {};
             const payme = this.settings?.payme ?? {};
+            const bot = String(this.bot).toUpperCase();
+            const clickEnv = click.own ? `CLICK_${bot}_` : 'CLICK_';
 
             return [
                 {
                     name: 'Click',
                     ready: click.ready,
+                    own: !!click.own,
                     test: false,
                     rows: [
-                        { env: 'CLICK_SERVICE_ID', value: click.service_id },
-                        { env: 'CLICK_MERCHANT_ID', value: click.merchant_id },
-                        { env: 'CLICK_MERCHANT_USER_ID', value: click.merchant_user_id, optional: true },
-                        { env: 'CLICK_SECRET_KEY', value: click.secret_key },
+                        { env: `${clickEnv}SERVICE_ID`, value: click.service_id },
+                        { env: `${clickEnv}MERCHANT_ID`, value: click.merchant_id },
+                        { env: `${clickEnv}MERCHANT_USER_ID`, value: click.merchant_user_id, optional: true },
+                        { env: `${clickEnv}SECRET_KEY`, value: click.secret_key },
                     ],
                 },
                 {
                     name: 'Payme',
                     ready: payme.ready,
+                    own: null,
                     test: payme.test,
                     rows: [
                         { env: 'PAYME_MERCHANT_ID', value: payme.merchant_id },
@@ -226,6 +237,11 @@ export function botPaymentsPage(config) {
                     ],
                 },
             ];
+        },
+
+        /* The .env lines of this bot's own Click cashier, for the hint. */
+        ownPrefix() {
+            return `CLICK_${String(this.bot).toUpperCase()}_*`;
         },
 
         preview() {

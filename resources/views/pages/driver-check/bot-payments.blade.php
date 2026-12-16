@@ -6,7 +6,8 @@
     The bots' payment (the owner, 12-15): a subscription paid by a Click or
     a Payme link. One view in the sender bot's section and in the profile
     bot's ($bot: sender / security). The price and the switch are the
-    bot's own; the Click and Payme cashiers are shared by both bots and set
+    bot's own; so is the Click cashier (CLICK_SENDER_* ...; a bot without
+    its own pays into the shared CLICK_*); Payme is one for both bots. Set
     in .env only - shown here, never changed. The data comes from
     /api/telegram/bot-payments (BotPaymentController).
 --}}
@@ -145,7 +146,7 @@
             </x-driver-check.surface>
         </div>
 
-        {{-- The cashiers: Click and Payme, shared by both bots; set in .env only --}}
+        {{-- The cashiers: this bot's own Click (or the shared one) and the one Payme; set in .env only --}}
         <x-driver-check.surface class="overflow-hidden">
             <div class="{{ $head }}">
                 <span class="{{ $headIcon }}"><x-driver-check.icon name="key" class="h-[18px] w-[18px]" /></span>
@@ -162,6 +163,7 @@
                             <p class="flex items-center gap-2 text-[13px] font-semibold text-gray-900 dark:text-white">
                                 <span x-text="cashier.name"></span>
                                 <span class="dc-tag" :data-tone="cashier.ready ? 'ok' : 'warn'" x-text="cashier.ready ? t.cash.ready : t.cash.not_ready"></span>
+                                <span x-show="cashier.own !== null" class="dc-tag" :data-tone="cashier.own ? 'ok' : ''" x-text="cashier.own ? t.cash.own : t.cash.shared"></span>
                                 <span x-show="cashier.test" x-cloak class="dc-tag" data-tone="run" x-text="t.cash.test_short"></span>
                             </p>
                             <dl class="divide-y divide-gray-100 rounded-xl border border-gray-100 text-[12.5px] dark:divide-gray-800 dark:border-gray-800">
@@ -176,7 +178,7 @@
                     </template>
                 </div>
 
-                <p class="rounded-xl bg-gray-50 px-4 py-3 text-[12.5px] leading-relaxed text-gray-600 dark:bg-white/[0.03] dark:text-gray-300">{{ __('driver_check.bot_payments.cash.env_hint') }}</p>
+                <p class="rounded-xl bg-gray-50 px-4 py-3 text-[12.5px] leading-relaxed text-gray-600 dark:bg-white/[0.03] dark:text-gray-300">{{ __('driver_check.bot_payments.cash.env_hint') }} <span class="font-mono text-[12px]" x-text="ownPrefix()"></span></p>
 
                 {{-- What Click and Payme are to be given --}}
                 <div class="rounded-xl bg-gray-50 px-4 py-3 text-[12.5px] leading-relaxed text-gray-700 dark:bg-white/[0.03] dark:text-gray-300">

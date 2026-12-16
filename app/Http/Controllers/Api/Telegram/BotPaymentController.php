@@ -20,8 +20,8 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
  * The panel's page «Оплата» (the sender bot's and the profile bot's): the
- * bot's price and switch, the Click and Payme cashiers (shared by both
- * bots, keys masked), the numbers, the subscriptions, the orders, the
+ * bot's price and switch, its Click cashier (its own, else the shared one)
+ * and the one Payme (keys masked), the numbers, the subscriptions, the orders, the
  * Excel workbook.
  */
 final class BotPaymentController extends Controller
