@@ -41,11 +41,12 @@
         translations: @js(__('driver_check.security_bot')),
     })"
 >
-    <x-driver-check.shell>
+    <x-driver-check.shell class="dc-calm">
 
         <x-driver-check.page-header
             :title="__('driver_check.tree.pages.security_' . $page)"
             :description="__('driver_check.security_bot.description.' . $page)"
+            fold
         >
             @if ($page !== 'connection')
                 <x-slot:actions>
@@ -151,7 +152,7 @@
                     </p>
                     <p x-show="hookError || stages.hook.error" class="mt-0.5 text-[12.5px] text-error-600 dark:text-error-400" x-text="hookError || stages.hook.error"></p>
                     <p x-show="hook?.error" class="mt-0.5 text-[12px] text-gray-500" x-text="t.bot.webhook_error.replace(':time', time(hook?.error_at)).replace(':error', hook?.error)"></p>
-                    <p class="mt-0.5 break-all text-[11.5px] text-gray-400">{{ __('driver_check.security_bot.bot.webhook_hint', ['url' => \App\Application\Telegram\SecurityBot\SecurityBotService::webhookUrl()]) }}</p>
+                    <p class="dc-fold-hint mt-0.5 break-all text-[11.5px] text-gray-400">{{ __('driver_check.security_bot.bot.webhook_hint', ['url' => \App\Application\Telegram\SecurityBot\SecurityBotService::webhookUrl()]) }}</p>
                 </div>
                 <x-driver-check.button size="sm" icon="sync" x-on:click="setHook()" ::disabled="busy">{{ __('driver_check.security_bot.bot.webhook_set') }}</x-driver-check.button>
             </div>
@@ -189,7 +190,7 @@
                     <label class="flex cursor-pointer items-start justify-between gap-4" @if ($option === 'own') x-show="options.deleted" @endif>
                         <span class="min-w-0">
                             <span class="block text-[13.5px] font-medium text-gray-900 dark:text-gray-100">{{ __('driver_check.security_bot.notices.' . $option) }}</span>
-                            <span class="mt-0.5 block text-[12.5px] text-gray-500">{{ __('driver_check.security_bot.notices.' . $option . '_hint') }}</span>
+                            <span class="dc-fold-hint mt-0.5 block text-[12.5px] text-gray-500">{{ __('driver_check.security_bot.notices.' . $option . '_hint') }}</span>
                         </span>
                         <span class="relative mt-0.5 inline-flex h-6 w-10 shrink-0 items-center">
                             <input type="checkbox" class="peer sr-only" x-model="options.{{ $option }}" :disabled="busy" x-on:change="saveOptions()">
@@ -198,7 +199,10 @@
                         </span>
                     </label>
                 @endforeach
-                <p class="border-t border-gray-100 pt-3 text-[12px] text-gray-400 dark:border-gray-800">{{ __('driver_check.security_bot.notices.note') }}</p>
+                <details class="dc-more border-t border-gray-100 pt-3 dark:border-gray-800">
+                    <summary>{{ __('driver_check.nav.more_about') }}</summary>
+                <p class="text-[12.5px] text-gray-500">{{ __('driver_check.security_bot.notices.note') }}</p>
+                </details>
             </div>
         </x-driver-check.block>
 
