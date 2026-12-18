@@ -2162,6 +2162,7 @@ Removed by: :who",
     |--------------------------------------------------------------------------
     */
     'sender_bot' => [
+        'more' => 'Show more',
         'load_failed' => 'Could not load the sender bot',
         'needs_bot' => 'Connect the bot first: paste its token in the settings.',
         'save' => 'Save',
@@ -2208,6 +2209,7 @@ Removed by: :who",
                 'groups' => 'Groups receiving',
             ],
             'days' => [
+                'empty' => 'Nothing was sent in the last days.',
                 'title' => 'By day',
                 'cols' => [
                     'day' => 'Day',

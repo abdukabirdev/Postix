@@ -39,6 +39,9 @@ const EVENT_TONES = {
 
 const FIRST_FILTER = { requests: 'pending' };
 
+/* The rows of a long list drawn at first, and added by "show more". */
+const PAGE_ROWS = 25;
+
 /* The conversations page: a person's colour by their id. */
 /* The voice and audio of the dialog play through one player. */
 let chatPlayer = null;
@@ -175,6 +178,9 @@ export function senderBotPage(config) {
         /* The users and posts lists: the search box, "today only". */
         search: '',
         todayOnly: false,
+
+        /* How many rows of a long list are drawn (12-18: the posts page ran to 120 rows); more on a press. */
+        shown: PAGE_ROWS,
 
         /* The user row opened for managing, and what is typed in it. */
         manage: null,
@@ -473,7 +479,18 @@ export function senderBotPage(config) {
         /* The search box (x-driver-check.search): as you type, and the cross. */
         applyFilters() {
             this.rowsLoaded = false;
+            this.shown = PAGE_ROWS;
             this.load();
+        },
+
+        /* The overview's days that had anything at all (12-18: a table of zeros said nothing). */
+        busyDays() {
+            return (this.stats?.days ?? []).filter((day) => day.posts || day.copies || day.failed || day.leads);
+        },
+
+        /* "Show more": the next rows of a long list. */
+        more() {
+            this.shown += PAGE_ROWS;
         },
 
         clearSearch() {
@@ -493,6 +510,7 @@ export function senderBotPage(config) {
 
             this.filter = value;
             this.rowsLoaded = false;
+            this.shown = PAGE_ROWS;
             this.load();
         },
 

@@ -55,11 +55,12 @@
         translations: @js(__('driver_check.sender_bot')),
     })"
 >
-    <x-driver-check.shell>
+    <x-driver-check.shell class="dc-calm">
 
         <x-driver-check.page-header
             :title="__('driver_check.tree.pages.sender_' . $page)"
             :description="__('driver_check.sender_bot.about.' . $page)"
+            fold
         >
             <x-slot:actions>
                 <x-driver-check.button
@@ -88,7 +89,14 @@
                     <a href="{{ route('driver-check.sender-bot.settings') }}" class="font-semibold underline-offset-2 hover:underline">{{ __('driver_check.tree.pages.sender_settings') }} →</a>
                 </p>
 
-                <p x-show="bot.connected && state().key !== 'on'" x-cloak class="flex items-center gap-2 rounded-xl border border-gray-200 bg-gray-50 px-4 py-2.5 text-[12.5px] text-gray-600 dark:border-gray-800 dark:bg-white/[0.03] dark:text-gray-300">
+                {{-- Always shown (12-18: "can't tell what is going on"): green when the bot works, yellow when it does not answer --}}
+                <p x-show="bot.connected" x-cloak
+                    class="flex items-center gap-2.5 rounded-xl border px-4 py-3 text-[14px] font-medium"
+                    :class="{
+                        'border-success-200 bg-success-25 text-success-800 dark:border-success-500/30 dark:bg-success-500/[0.07] dark:text-success-300': state().key === 'on',
+                        'border-warning-200 bg-warning-25 text-warning-800 dark:border-warning-500/30 dark:bg-warning-500/[0.07] dark:text-warning-300': state().key === 'stale',
+                        'border-gray-200 bg-gray-50 text-gray-700 dark:border-gray-800 dark:bg-white/[0.03] dark:text-gray-300': state().key !== 'on' && state().key !== 'stale',
+                    }">
                     <span class="dc-dot shrink-0" :class="state().tone"></span>
                     <span x-text="state().text"></span>
                 </p>
@@ -186,7 +194,7 @@
                         </x-driver-check.block>
 
                         {{-- Today by hour: a bar an hour --}}
-                        <x-driver-check.block :title="__('driver_check.sender_bot.overview.hours.title')" :hint="__('driver_check.sender_bot.overview.hours.hint')" :flush="false">
+                        <x-driver-check.block :title="__('driver_check.sender_bot.overview.hours.title')" :hint="__('driver_check.sender_bot.overview.hours.hint')" :flush="false" x-show="stats.hours.some(h => h.copies || h.failed)">
                             <div class="flex h-28 items-end gap-[3px]">
                                 <template x-for="h in stats.hours" :key="h.hour">
                                     <div class="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" :title="String(h.hour).padStart(2, '0') + ':00 · ' + number(h.copies) + (h.failed ? ' · ⚠️ ' + number(h.failed) : '')">
@@ -205,6 +213,8 @@
                         <div class="grid items-start gap-5 xl:grid-cols-2">
                             {{-- A line a day --}}
                             <x-driver-check.block :title="__('driver_check.sender_bot.overview.days.title')">
+                                <p x-show="busyDays().length === 0" class="dc-none">{{ __('driver_check.sender_bot.overview.days.empty') }}</p>
+                                <div x-show="busyDays().length > 0">
                                 <x-driver-check.table min="480px">
                                     <thead>
                                         <tr>
@@ -217,8 +227,8 @@
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        <template x-for="day in stats.days" :key="day.day">
-                                            <tr :data-off="(day.posts === 0 && day.copies === 0) || null">
+                                        <template x-for="day in busyDays()" :key="day.day">
+                                            <tr>
                                                 <td class="whitespace-nowrap tabular-nums text-gray-700 dark:text-gray-200" x-text="dayLabel(day.day)"></td>
                                                 <td class="dc-num" x-text="number(day.posts)"></td>
                                                 <td class="dc-num" x-text="number(day.posters)"></td>
@@ -236,6 +246,7 @@
                                         </template>
                                     </tbody>
                                 </x-driver-check.table>
+                                </div>
                             </x-driver-check.block>
 
                             {{-- Who posts the most --}}
@@ -527,7 +538,7 @@
                                     <th class="dc-acts"></th>
                                 </tr>
                             </thead>
-                            <template x-for="post in rows" :key="post.id">
+                            <template x-for="post in rows.slice(0, shown)" :key="post.id">
                                 <tbody>
                                     <tr :data-off="(post.status !== 'active' && post.status !== 'paused') || null">
                                         <td class="dc-num text-gray-500" x-text="post.id"></td>
@@ -568,16 +579,16 @@
                                             <span x-show="post.failed > 0" class="dc-sub2 text-error-600 dark:text-error-400" :title="post.last_error || ''" x-text="t.posts.failed_copies.replace(':count', post.failed)"></span>
                                         </td>
                                         <td class="dc-num" x-text="post.leads ? number(post.leads) : '—'"></td>
-                                        <td>
+                                        <td class="min-w-[150px] whitespace-nowrap">
                                             <span class="dc-tag" :data-tone="postTone(post)" :title="post.last_error || ''" x-text="postStatus(post)"></span>
                                             <span x-show="post.delete_asked_at && !post.copies_deleted_at" class="dc-sub2 text-warning-600" x-text="t.posts.deleting"></span>
                                         </td>
                                         <td class="dc-acts">
                                             <div class="flex justify-end gap-1">
-                                                <x-driver-check.button x-show="post.status === 'active'" size="icon" variant="ghost" x-on:click="postAction(post, 'pause')" ::disabled="busy" :title="__('driver_check.sender_bot.posts.actions.pause')" :aria-label="__('driver_check.sender_bot.posts.actions.pause')"><x-driver-check.icon name="clock" class="h-4 w-4" /></x-driver-check.button>
+                                                <x-driver-check.button x-show="post.status === 'active'" size="icon" variant="ghost" x-on:click="postAction(post, 'pause')" ::disabled="busy" :title="__('driver_check.sender_bot.posts.actions.pause')" :aria-label="__('driver_check.sender_bot.posts.actions.pause')"><x-driver-check.icon name="pause" class="h-4 w-4" /></x-driver-check.button>
                                                 <x-driver-check.button x-show="post.status === 'paused'" size="icon" x-on:click="postAction(post, 'resume')" ::disabled="busy" :title="__('driver_check.sender_bot.posts.actions.resume')" :aria-label="__('driver_check.sender_bot.posts.actions.resume')"><x-driver-check.icon name="play" class="h-4 w-4" /></x-driver-check.button>
                                                 <x-driver-check.button x-show="post.status === 'active' || post.status === 'paused'" size="icon" variant="ghost" x-on:click="postAction(post, 'now')" ::disabled="busy" :title="__('driver_check.sender_bot.posts.actions.now')" :aria-label="__('driver_check.sender_bot.posts.actions.now')"><x-driver-check.icon name="send" class="h-4 w-4" /></x-driver-check.button>
-                                                <x-driver-check.button x-show="post.status === 'active' || post.status === 'paused'" size="icon" variant="danger" x-on:click="stopPost(post)" ::disabled="busy" :title="__('driver_check.sender_bot.posts.stop')" :aria-label="__('driver_check.sender_bot.posts.stop')"><x-driver-check.icon name="stop" class="h-4 w-4" /></x-driver-check.button>
+                                                <x-driver-check.button x-show="post.status === 'active' || post.status === 'paused'" size="icon" variant="ghost" class="text-error-600 hover:bg-error-50 dark:text-error-400 dark:hover:bg-error-500/10" x-on:click="stopPost(post)" ::disabled="busy" :title="__('driver_check.sender_bot.posts.stop')" :aria-label="__('driver_check.sender_bot.posts.stop')"><x-driver-check.icon name="stop" class="h-4 w-4" /></x-driver-check.button>
                                                 <x-driver-check.button x-show="post.deletable > 0 && !post.delete_asked_at" size="icon" variant="ghost" x-on:click="postAction(post, 'delete')" ::disabled="busy" :title="__('driver_check.sender_bot.posts.actions.delete')" :aria-label="__('driver_check.sender_bot.posts.actions.delete')">
                                                     <x-driver-check.icon name="trash" class="h-4 w-4" />
                                                 </x-driver-check.button>
@@ -663,6 +674,10 @@
                                 </tbody>
                             </template>
                         </x-driver-check.table>
+                        <div x-show="rows.length > shown" class="flex items-center justify-center gap-3 border-t border-gray-100 px-4 py-3 dark:border-gray-800">
+                            <x-driver-check.button icon="chevron-down" x-on:click="more()">{{ __('driver_check.sender_bot.more') }}</x-driver-check.button>
+                            <span class="text-[13px] text-gray-500" x-text="number(Math.min(shown, rows.length)) + ' / ' + number(rows.length)"></span>
+                        </div>
                     </div>
                 </x-driver-check.block>
                 @endif
@@ -688,7 +703,7 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                <template x-for="lead in rows" :key="lead.id">
+                                <template x-for="lead in rows.slice(0, shown)" :key="lead.id">
                                     <tr>
                                         <td>
                                             <template x-if="driverLink(lead.driver)">
@@ -720,6 +735,10 @@
                                 </template>
                             </tbody>
                         </x-driver-check.table>
+                        <div x-show="rows.length > shown" class="flex items-center justify-center gap-3 border-t border-gray-100 px-4 py-3 dark:border-gray-800">
+                            <x-driver-check.button icon="chevron-down" x-on:click="more()">{{ __('driver_check.sender_bot.more') }}</x-driver-check.button>
+                            <span class="text-[13px] text-gray-500" x-text="number(Math.min(shown, rows.length)) + ' / ' + number(rows.length)"></span>
+                        </div>
                     </div>
                 </x-driver-check.block>
                 @endif
@@ -1679,7 +1698,7 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                <template x-for="event in rows" :key="event.id">
+                                <template x-for="event in rows.slice(0, shown)" :key="event.id">
                                     <tr>
                                         <td class="whitespace-nowrap tabular-nums text-gray-600 dark:text-gray-300" x-text="time(event.at)"></td>
                                         <td class="!whitespace-normal">
@@ -1702,6 +1721,10 @@
                                 </template>
                             </tbody>
                         </x-driver-check.table>
+                        <div x-show="rows.length > shown" class="flex items-center justify-center gap-3 border-t border-gray-100 px-4 py-3 dark:border-gray-800">
+                            <x-driver-check.button icon="chevron-down" x-on:click="more()">{{ __('driver_check.sender_bot.more') }}</x-driver-check.button>
+                            <span class="text-[13px] text-gray-500" x-text="number(Math.min(shown, rows.length)) + ' / ' + number(rows.length)"></span>
+                        </div>
 
                         <div x-show="more" class="border-t border-gray-100 px-4 py-3 text-center dark:border-gray-800">
                             <x-driver-check.button size="sm" x-on:click="loadMore()" ::disabled="busy">{{ __('driver_check.sender_bot.history.more') }}</x-driver-check.button>
@@ -1927,7 +1950,7 @@
                             </span>
                             <div>
                                 <h2 class="text-sm font-semibold text-gray-950 dark:text-white">{{ __('driver_check.sender_bot.notify.title') }}</h2>
-                                <p class="mt-0.5 text-[12px] leading-snug text-gray-500">{{ __('driver_check.sender_bot.notify.hint') }}</p>
+                                <p class="dc-fold-hint mt-0.5 text-[12px] leading-snug text-gray-500">{{ __('driver_check.sender_bot.notify.hint') }}</p>
                             </div>
                         </div>
 
@@ -1955,7 +1978,7 @@
                                 </span>
                                 <span class="text-[12.5px] leading-snug">
                                     <span class="block font-medium text-gray-800 dark:text-gray-100">{{ __('driver_check.sender_bot.notify.via_bot') }}</span>
-                                    <span class="block text-gray-500">{{ __('driver_check.sender_bot.notify.via_bot_hint') }}</span>
+                                    <span class="dc-fold-hint block text-gray-500">{{ __('driver_check.sender_bot.notify.via_bot_hint') }}</span>
                                 </span>
                             </label>
 
@@ -1967,7 +1990,7 @@
                                 </span>
                                 <span class="text-[12.5px] leading-snug">
                                     <span class="block font-medium text-gray-800 dark:text-gray-100">{{ __('driver_check.sender_bot.notify.new_posts') }}</span>
-                                    <span class="block text-gray-500">{{ __('driver_check.sender_bot.notify.new_posts_hint') }}</span>
+                                    <span class="dc-fold-hint block text-gray-500">{{ __('driver_check.sender_bot.notify.new_posts_hint') }}</span>
                                 </span>
                             </label>
 
@@ -2005,7 +2028,7 @@
                             </span>
                             <div>
                                 <h2 class="text-sm font-semibold text-gray-950 dark:text-white">{{ __('driver_check.sender_bot.limits.title') }}</h2>
-                                <p class="mt-0.5 text-[12px] leading-snug text-gray-500">{{ __('driver_check.sender_bot.limits.hint') }}</p>
+                                <p class="dc-fold-hint mt-0.5 text-[12px] leading-snug text-gray-500">{{ __('driver_check.sender_bot.limits.hint') }}</p>
                             </div>
                         </div>
 
@@ -2070,7 +2093,7 @@
                         </span>
                         <div>
                             <h2 class="text-sm font-semibold text-gray-950 dark:text-white">{{ __('driver_check.sender_bot.options.title') }}</h2>
-                            <p class="mt-0.5 text-[12px] leading-snug text-gray-500">{{ __('driver_check.sender_bot.options.hint') }}</p>
+                            <p class="dc-fold-hint mt-0.5 text-[12px] leading-snug text-gray-500">{{ __('driver_check.sender_bot.options.hint') }}</p>
                         </div>
                     </div>
 
@@ -2084,7 +2107,7 @@
                                 </span>
                                 <span class="text-[12.5px] leading-snug">
                                     <span class="block font-medium text-gray-800 dark:text-gray-100">{{ __('driver_check.sender_bot.options.' . $option) }}</span>
-                                    <span class="block text-gray-500">{{ __('driver_check.sender_bot.options.' . $option . '_hint') }}</span>
+                                    <span class="dc-fold-hint block text-gray-500">{{ __('driver_check.sender_bot.options.' . $option . '_hint') }}</span>
                                 </span>
                             </label>
                         @endforeach
@@ -2116,7 +2139,7 @@
                         </span>
                         <div>
                             <h2 class="text-sm font-semibold text-gray-950 dark:text-white">{{ __('driver_check.sender_bot.relay.title') }}</h2>
-                            <p class="mt-0.5 text-[12px] leading-snug text-gray-500">{{ __('driver_check.sender_bot.relay.hint') }}</p>
+                            <p class="dc-fold-hint mt-0.5 text-[12px] leading-snug text-gray-500">{{ __('driver_check.sender_bot.relay.hint') }}</p>
                         </div>
                     </div>
 
@@ -2129,7 +2152,7 @@
                             </span>
                             <span class="text-[12.5px] leading-snug">
                                 <span class="block font-medium text-gray-800 dark:text-gray-100">{{ __('driver_check.sender_bot.relay.enabled') }}</span>
-                                <span class="block text-gray-500">{{ __('driver_check.sender_bot.relay.enabled_hint') }}</span>
+                                <span class="dc-fold-hint block text-gray-500">{{ __('driver_check.sender_bot.relay.enabled_hint') }}</span>
                             </span>
                         </label>
 
@@ -2167,7 +2190,7 @@
                             </span>
                             <span class="text-[12.5px] leading-snug">
                                 <span class="block font-medium text-gray-800 dark:text-gray-100">{{ __('driver_check.sender_bot.relay.notify_authors') }}</span>
-                                <span class="block text-gray-500">{{ __('driver_check.sender_bot.relay.notify_authors_hint') }}</span>
+                                <span class="dc-fold-hint block text-gray-500">{{ __('driver_check.sender_bot.relay.notify_authors_hint') }}</span>
                             </span>
                         </label>
 
@@ -2185,11 +2208,10 @@
                 @endif
 
                 @if ($page === 'settings')
-                {{-- How it goes, from Start to the groups --}}
+                {{-- How it goes, from Start to the groups: folded, read once (12-18) --}}
+                <details class="dc-more">
+                    <summary>{{ __('driver_check.sender_bot.flow.title') }}</summary>
                 <x-driver-check.surface class="overflow-hidden">
-                    <div class="border-b border-gray-100 px-5 py-4 dark:border-gray-800">
-                        <h2 class="text-sm font-semibold text-gray-950 dark:text-white">{{ __('driver_check.sender_bot.flow.title') }}</h2>
-                    </div>
                     <ol class="grid gap-px bg-gray-100 sm:grid-cols-2 xl:grid-cols-3 dark:bg-gray-800">
                         @foreach (__('driver_check.sender_bot.flow.steps') as $i => $step)
                             <li class="flex gap-3 bg-white px-5 py-4 dark:bg-gray-900">
@@ -2202,6 +2224,7 @@
                         @endforeach
                     </ol>
                 </x-driver-check.surface>
+                </details>
                 @endif
                 @endif
 

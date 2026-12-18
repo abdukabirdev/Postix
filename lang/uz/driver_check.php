@@ -2162,6 +2162,7 @@ Chiqargan: :who",
     |--------------------------------------------------------------------------
     */
     'sender_bot' => [
+        'more' => 'Yana ko‘rsatish',
         'load_failed' => 'Xabar botini yuklab bo\'lmadi',
         'needs_bot' => 'Avval botni ulang: tokenini sozlamalarga kiriting.',
         'save' => 'Saqlash',
@@ -2208,6 +2209,7 @@ Chiqargan: :who",
                 'groups' => 'Qabul qiluvchi guruhlar',
             ],
             'days' => [
+                'empty' => 'Oxirgi kunlarda yuborish bo‘lmadi.',
                 'title' => 'Kunlar bo\'yicha',
                 'cols' => [
                     'day' => 'Kun',
