@@ -4,6 +4,7 @@
     'description' => null,
     'eyebrow' => null,
     'tone' => null,
+    'fold' => false,
 ])
 
 {{--
@@ -37,7 +38,18 @@
             {{ $title }}
         </h1>
 
-        @if ($description)
+        @if ($description && $fold)
+            {{-- Folded: the page explains itself only when asked (the bots, 12-18: "too much text") --}}
+            <div x-data="{ about: false }" class="mt-1">
+                <button type="button" class="inline-flex items-center gap-1 text-[12.5px] font-medium text-gray-400 transition hover:text-gray-700 dark:hover:text-gray-200" x-on:click="about = !about" :aria-expanded="about">
+                    <x-driver-check.icon name="book" class="h-3.5 w-3.5" />
+                    {{ __('driver_check.nav.about_page') }}
+                </button>
+                <p x-show="about" x-cloak x-transition.opacity class="mt-1 max-w-3xl text-[13px] leading-relaxed text-gray-500 dark:text-gray-400">
+                    {{ $description }}
+                </p>
+            </div>
+        @elseif ($description)
             <p class="mt-1 max-w-3xl text-[13px] leading-relaxed text-gray-500 dark:text-gray-400">
                 {{ $description }}
             </p>

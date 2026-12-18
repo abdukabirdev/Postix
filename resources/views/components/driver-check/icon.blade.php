@@ -87,6 +87,8 @@
 
         'stop' => '<rect x="6" y="6" width="12" height="12" rx="2.5"/>',
 
+        'pause' => '<path stroke-linecap="round" d="M9 6v12M15 6v12"/>',
+
         'spark' => '<path stroke-linecap="round" stroke-linejoin="round" d="M12 3.5 13.8 9l5.7 1.8-5.7 1.8L12 18.2l-1.8-5.6L4.5 10.8 10.2 9 12 3.5Z"/>',
 
         'menu' => '<path stroke-linecap="round" d="M4 7h16M4 12h16M4 17h10"/>',

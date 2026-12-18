@@ -18,6 +18,9 @@ return [
         'account' => 'Account',
         'to_postix' => 'Back to Postix',
         'where' => 'Where you are',
+        'about_page' => 'What is on this page?',
+        'hint' => 'Hint',
+        'more_about' => 'More about it',
     ],
 
     'list' => [

@@ -18,6 +18,9 @@ return [
         'account' => 'Аккаунт',
         'to_postix' => 'Вернуться в Postix',
         'where' => 'Где вы',
+        'about_page' => 'Что на этой странице?',
+        'hint' => 'Подсказка',
+        'more_about' => 'Подробнее',
     ],
 
     'list' => [

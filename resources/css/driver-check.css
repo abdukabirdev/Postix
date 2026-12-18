@@ -1572,6 +1572,147 @@ input.dc-search[type='search']::-webkit-search-decoration {
     background: color-mix(in srgb, var(--color-brand-500) 14%, transparent);
     color: var(--color-brand-300);
   }
+
+  /*
+   * The calm pages (the two Zanjeer bots, 12-18 - the owner: "too much text,
+   * cramped and small, unclear where to press"): bigger letters in tables and
+   * readings, more air between rows, the explanations folded away.
+   */
+  .dc-calm .dc-table {
+    font-size: 14px;
+    line-height: 1.45;
+  }
+
+  .dc-calm .dc-table th {
+    padding: 10px 14px;
+    font-size: 12.5px;
+  }
+
+  .dc-calm .dc-table td {
+    padding: 12px 14px;
+  }
+
+  .dc-calm .dc-stat {
+    padding: 14px 16px 15px;
+  }
+
+  .dc-calm .dc-stat__label {
+    font-size: 13px;
+  }
+
+  .dc-calm .dc-stat__value {
+    margin-top: 5px;
+    font-size: 26px;
+  }
+
+  .dc-calm .dc-block__head {
+    min-height: 52px;
+    padding: 9px 12px 9px 16px;
+  }
+
+  .dc-calm .dc-block__title {
+    font-size: 15px;
+  }
+
+  /* A folded explanation: one line to open, the text only when asked. */
+  .dc-more {
+    border-radius: 8px;
+  }
+
+  .dc-more > summary {
+    display: inline-flex;
+    cursor: pointer;
+    list-style: none;
+    align-items: center;
+    gap: 6px;
+    color: var(--color-gray-500);
+    font-size: 13px;
+    font-weight: 560;
+  }
+
+  .dc-more > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .dc-more > summary::before {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-right: 1.6px solid currentColor;
+    border-bottom: 1.6px solid currentColor;
+    transform: rotate(-45deg);
+    transition: transform 120ms;
+  }
+
+  .dc-more[open] > summary::before {
+    transform: rotate(45deg);
+  }
+
+  .dc-more > summary:hover {
+    color: var(--color-gray-900);
+  }
+
+  html.dark .dc-more > summary:hover {
+    color: #fff;
+  }
+
+  .dc-more[open] > summary {
+    margin-bottom: 10px;
+  }
+
+  /* A field's help behind a "?" (x-driver-check.field): only on the calm pages. */
+  .dc-tip-btn {
+    display: none;
+  }
+
+  .dc-calm .dc-tip-btn {
+    display: inline-flex;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    background: var(--color-gray-100);
+    color: var(--color-gray-500);
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1;
+    transition: background-color 120ms, color 120ms;
+  }
+
+  .dc-calm .dc-tip-btn:hover,
+  .dc-calm .dc-tip-btn[aria-expanded='true'] {
+    background: var(--color-brand-500);
+    color: #fff;
+  }
+
+  html.dark .dc-calm .dc-tip-btn {
+    background: rgb(255 255 255 / 0.08);
+    color: var(--color-gray-400);
+  }
+
+  .dc-calm .dc-field__hint:not([data-open]) {
+    display: none;
+  }
+
+  .dc-calm .dc-field__hint {
+    font-size: 12.5px;
+  }
+
+  /* A switch's explanation: one line, the rest on pointing at the row. */
+  .dc-calm .dc-fold-hint {
+    display: -webkit-box !important;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
+  }
+
+  .dc-calm :hover > .dc-fold-hint,
+  .dc-calm :focus-within > .dc-fold-hint,
+  .dc-calm .dc-fold-hint:hover {
+    -webkit-line-clamp: unset;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

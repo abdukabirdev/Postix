@@ -18,6 +18,9 @@ return [
         'account' => 'Hisob',
         'to_postix' => 'Postix\'ga qaytish',
         'where' => 'Siz qayerdasiz',
+        'about_page' => 'Bu sahifada nima bor?',
+        'hint' => 'Izoh',
+        'more_about' => 'Batafsil',
     ],
 
     'list' => [
