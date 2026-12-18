@@ -2981,6 +2981,7 @@ Removed by: :who",
             ],
         ],
         'cash' => [
+            'folded' => 'Click and Payme cashiers, receipt — set once',
             'title' => 'Click and Payme cashiers',
             'hint' => 'Each bot has its own Click cashier; Payme is one for both bots. The ids and keys are set only in the .env file on the server - here you see what is filled in; keys by their last 4 characters.',
             'env_hint' => 'To change: write the lines into .env on the server and run php artisan config:clear. While the bot\'s own Click lines are empty it pays into the shared Click cashier (CLICK_*). Payme cannot change the key itself: put a new key into PAYME_KEY. This bot\'s own Click lines:',

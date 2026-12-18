@@ -2981,6 +2981,7 @@ Chiqargan: :who",
             ],
         ],
         'cash' => [
+            'folded' => 'Click va Payme kassalari, chek — bir marta sozlanadi',
             'title' => 'Click va Payme kassalari',
             'hint' => "Har bir botning o'z Click kassasi bor, Payme ikkala bot uchun bitta. ID va kalitlar faqat serverdagi .env faylida beriladi — bu yerda nima to'ldirilgani ko'rinadi; kalitlar oxirgi 4 belgisi bilan.",
             'env_hint' => "O'zgartirish uchun: serverdagi .env ga qatorlarni yozing va php artisan config:clear ni bajaring. Botning o'z Click qatorlari bo'sh bo'lsa, u umumiy Click kassasiga to'laydi (CLICK_*). Payme kalitni o'zi almashtira olmaydi: yangi kalitni PAYME_KEY ga yozing. Shu botning o'z Click qatorlari:",

@@ -33,11 +33,12 @@
         translations: @js(__('driver_check.bot_payments')),
     })"
 >
-    <x-driver-check.shell>
+    <x-driver-check.shell class="dc-calm">
 
         <x-driver-check.page-header
             :title="__('driver_check.tree.pages.' . $bot . '_payments')"
             :description="__('driver_check.bot_payments.description.' . $bot)"
+            fold
         >
             <x-slot:actions>
                 <x-driver-check.button
@@ -98,7 +99,7 @@
             </div>
         </div>
 
-        <div class="grid gap-4 lg:grid-cols-2">
+        <div class="flex flex-col gap-3">
             {{-- The price of this bot --}}
             <x-driver-check.surface class="flex flex-col overflow-hidden">
                 <div class="{{ $head }}">
@@ -130,94 +131,16 @@
                 </form>
             </x-driver-check.surface>
 
-            {{-- How it goes, who pays --}}
-            <x-driver-check.surface class="overflow-hidden">
-                <div class="{{ $head }}">
-                    <span class="{{ $headIcon }}"><x-driver-check.icon name="book" class="h-[18px] w-[18px]" /></span>
-                    <div>
-                        <h2 class="text-sm font-semibold text-gray-950 dark:text-white">{{ __('driver_check.bot_payments.how.title') }}</h2>
-                    </div>
-                </div>
-                <ol class="flex list-decimal flex-col gap-2 py-4 pl-10 pr-5 text-[12.5px] leading-relaxed text-gray-700 dark:text-gray-300">
+            {{-- How it goes, who pays: folded, read once (12-18: "too much text") --}}
+            <details class="dc-more px-1">
+                <summary>{{ __('driver_check.bot_payments.how.title') }}</summary>
+                <ol class="flex list-decimal flex-col gap-2 pl-5 text-[13px] leading-relaxed text-gray-700 dark:text-gray-300">
                     @foreach (__('driver_check.bot_payments.how.steps.' . $bot) as $step)
                         <li>{{ $step }}</li>
                     @endforeach
                 </ol>
-            </x-driver-check.surface>
+            </details>
         </div>
-
-        {{-- The cashiers: this bot's own Click (or the shared one) and the one Payme; set in .env only --}}
-        <x-driver-check.surface class="overflow-hidden">
-            <div class="{{ $head }}">
-                <span class="{{ $headIcon }}"><x-driver-check.icon name="key" class="h-[18px] w-[18px]" /></span>
-                <div>
-                    <h2 class="text-sm font-semibold text-gray-950 dark:text-white">{{ __('driver_check.bot_payments.cash.title') }}</h2>
-                    <p class="mt-0.5 text-[12px] leading-snug text-gray-500">{{ __('driver_check.bot_payments.cash.hint') }}</p>
-                </div>
-            </div>
-
-            <div class="flex flex-col gap-6 p-5">
-                <div class="grid gap-6 lg:grid-cols-2">
-                    <template x-for="cashier in cashiers()" :key="cashier.name">
-                        <div class="flex flex-col gap-2">
-                            <p class="flex items-center gap-2 text-[13px] font-semibold text-gray-900 dark:text-white">
-                                <span x-text="cashier.name"></span>
-                                <span class="dc-tag" :data-tone="cashier.ready ? 'ok' : 'warn'" x-text="cashier.ready ? t.cash.ready : t.cash.not_ready"></span>
-                                <span x-show="cashier.own !== null" class="dc-tag" :data-tone="cashier.own ? 'ok' : ''" x-text="cashier.own ? t.cash.own : t.cash.shared"></span>
-                                <span x-show="cashier.test" x-cloak class="dc-tag" data-tone="run" x-text="t.cash.test_short"></span>
-                            </p>
-                            <dl class="divide-y divide-gray-100 rounded-xl border border-gray-100 text-[12.5px] dark:divide-gray-800 dark:border-gray-800">
-                                <template x-for="row in cashier.rows" :key="row.env">
-                                    <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-3.5 py-2">
-                                        <dt class="font-mono text-[12px] text-gray-500" x-text="row.env"></dt>
-                                        <dd class="tabular-nums" :class="row.value ? 'text-gray-900 dark:text-gray-100' : 'text-gray-400'" x-text="row.value || (row.optional ? t.cash.optional : t.cash.key_none)"></dd>
-                                    </div>
-                                </template>
-                            </dl>
-                        </div>
-                    </template>
-                </div>
-
-                <p class="rounded-xl bg-gray-50 px-4 py-3 text-[12.5px] leading-relaxed text-gray-600 dark:bg-white/[0.03] dark:text-gray-300">{{ __('driver_check.bot_payments.cash.env_hint') }} <span class="font-mono text-[12px]" x-text="ownPrefix()"></span></p>
-
-                {{-- What Click and Payme are to be given --}}
-                <div class="rounded-xl bg-gray-50 px-4 py-3 text-[12.5px] leading-relaxed text-gray-700 dark:bg-white/[0.03] dark:text-gray-300">
-                    <p class="mb-2 font-semibold text-gray-900 dark:text-white">{{ __('driver_check.bot_payments.cash.give') }}</p>
-                    <template x-for="line in [
-                        { label: t.cash.give_click, value: settings?.addresses?.click },
-                        { label: t.cash.give_payme, value: settings?.addresses?.payme },
-                        { label: t.cash.give_field, value: settings?.addresses?.payme_field },
-                    ]" :key="line.label">
-                        <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 py-0.5">
-                            <span class="text-gray-500" x-text="line.label"></span>
-                            <code class="rounded bg-white px-1.5 py-0.5 text-[12px] text-gray-900 dark:bg-gray-900 dark:text-gray-100" x-text="line.value || '—'"></code>
-                            <button type="button" class="text-[12px] font-medium text-brand-600 hover:underline dark:text-brand-400" x-on:click="copy(line.value)" x-text="t.copy"></button>
-                        </div>
-                    </template>
-                </div>
-            </div>
-        </x-driver-check.surface>
-
-        {{-- The receipt (optional), kept in the base --}}
-        <x-driver-check.surface class="overflow-hidden">
-            <form class="flex flex-col gap-3 p-5" x-on:submit.prevent="saveFiscal()" autocomplete="off">
-                <p class="text-[13px] font-semibold text-gray-900 dark:text-white">{{ __('driver_check.bot_payments.cash.fiscal') }}</p>
-                <div class="grid gap-3 sm:grid-cols-3">
-                    <x-driver-check.field :label="__('driver_check.bot_payments.cash.fiscal_code')" :hint="__('driver_check.bot_payments.cash.fiscal_hint')">
-                        <x-driver-check.input x-model="fiscal.code" />
-                    </x-driver-check.field>
-                    <x-driver-check.field :label="__('driver_check.bot_payments.cash.fiscal_package')">
-                        <x-driver-check.input x-model="fiscal.package_code" />
-                    </x-driver-check.field>
-                    <x-driver-check.field :label="__('driver_check.bot_payments.cash.fiscal_vat')">
-                        <x-driver-check.input type="number" min="0" max="100" x-model.number="fiscal.vat" />
-                    </x-driver-check.field>
-                </div>
-                <div>
-                    <x-driver-check.button type="submit" variant="primary" ::disabled="busy">{{ __('driver_check.bot_payments.save') }}</x-driver-check.button>
-                </div>
-            </form>
-        </x-driver-check.surface>
 
         {{-- Who has paid until when --}}
         <x-driver-check.block :title="__('driver_check.bot_payments.subscriptions.title')" stage="main" count="number(subscriptions.length)">
@@ -338,6 +261,88 @@
                 </x-driver-check.table>
             </div>
         </x-driver-check.block>
+
+        {{-- The cashiers and the receipt: set once, folded at the bottom (12-18); a cashier not ready shows on the line --}}
+        <details class="dc-more">
+            <summary>
+                {{ __('driver_check.bot_payments.cash.folded') }}
+                <span x-show="cashiers().some((cashier) => !cashier.ready)" x-cloak class="dc-tag" data-tone="warn" x-text="t.cash.not_ready"></span>
+            </summary>
+        <div class="flex flex-col gap-5">
+        {{-- The cashiers: this bot's own Click (or the shared one) and the one Payme; set in .env only --}}
+        <x-driver-check.surface class="overflow-hidden">
+            <div class="{{ $head }}">
+                <span class="{{ $headIcon }}"><x-driver-check.icon name="key" class="h-[18px] w-[18px]" /></span>
+                <div>
+                    <h2 class="text-sm font-semibold text-gray-950 dark:text-white">{{ __('driver_check.bot_payments.cash.title') }}</h2>
+                    <p class="mt-0.5 text-[12px] leading-snug text-gray-500">{{ __('driver_check.bot_payments.cash.hint') }}</p>
+                </div>
+            </div>
+
+            <div class="flex flex-col gap-6 p-5">
+                <div class="grid gap-6 lg:grid-cols-2">
+                    <template x-for="cashier in cashiers()" :key="cashier.name">
+                        <div class="flex flex-col gap-2">
+                            <p class="flex items-center gap-2 text-[13px] font-semibold text-gray-900 dark:text-white">
+                                <span x-text="cashier.name"></span>
+                                <span class="dc-tag" :data-tone="cashier.ready ? 'ok' : 'warn'" x-text="cashier.ready ? t.cash.ready : t.cash.not_ready"></span>
+                                <span x-show="cashier.own !== null" class="dc-tag" :data-tone="cashier.own ? 'ok' : ''" x-text="cashier.own ? t.cash.own : t.cash.shared"></span>
+                                <span x-show="cashier.test" x-cloak class="dc-tag" data-tone="run" x-text="t.cash.test_short"></span>
+                            </p>
+                            <dl class="divide-y divide-gray-100 rounded-xl border border-gray-100 text-[12.5px] dark:divide-gray-800 dark:border-gray-800">
+                                <template x-for="row in cashier.rows" :key="row.env">
+                                    <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-3.5 py-2">
+                                        <dt class="font-mono text-[12px] text-gray-500" x-text="row.env"></dt>
+                                        <dd class="tabular-nums" :class="row.value ? 'text-gray-900 dark:text-gray-100' : 'text-gray-400'" x-text="row.value || (row.optional ? t.cash.optional : t.cash.key_none)"></dd>
+                                    </div>
+                                </template>
+                            </dl>
+                        </div>
+                    </template>
+                </div>
+
+                <p class="rounded-xl bg-gray-50 px-4 py-3 text-[12.5px] leading-relaxed text-gray-600 dark:bg-white/[0.03] dark:text-gray-300">{{ __('driver_check.bot_payments.cash.env_hint') }} <span class="font-mono text-[12px]" x-text="ownPrefix()"></span></p>
+
+                {{-- What Click and Payme are to be given --}}
+                <div class="rounded-xl bg-gray-50 px-4 py-3 text-[12.5px] leading-relaxed text-gray-700 dark:bg-white/[0.03] dark:text-gray-300">
+                    <p class="mb-2 font-semibold text-gray-900 dark:text-white">{{ __('driver_check.bot_payments.cash.give') }}</p>
+                    <template x-for="line in [
+                        { label: t.cash.give_click, value: settings?.addresses?.click },
+                        { label: t.cash.give_payme, value: settings?.addresses?.payme },
+                        { label: t.cash.give_field, value: settings?.addresses?.payme_field },
+                    ]" :key="line.label">
+                        <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 py-0.5">
+                            <span class="text-gray-500" x-text="line.label"></span>
+                            <code class="rounded bg-white px-1.5 py-0.5 text-[12px] text-gray-900 dark:bg-gray-900 dark:text-gray-100" x-text="line.value || '—'"></code>
+                            <button type="button" class="text-[12px] font-medium text-brand-600 hover:underline dark:text-brand-400" x-on:click="copy(line.value)" x-text="t.copy"></button>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </x-driver-check.surface>
+
+        {{-- The receipt (optional), kept in the base --}}
+        <x-driver-check.surface class="overflow-hidden">
+            <form class="flex flex-col gap-3 p-5" x-on:submit.prevent="saveFiscal()" autocomplete="off">
+                <p class="text-[13px] font-semibold text-gray-900 dark:text-white">{{ __('driver_check.bot_payments.cash.fiscal') }}</p>
+                <div class="grid gap-3 sm:grid-cols-3">
+                    <x-driver-check.field :label="__('driver_check.bot_payments.cash.fiscal_code')" :hint="__('driver_check.bot_payments.cash.fiscal_hint')">
+                        <x-driver-check.input x-model="fiscal.code" />
+                    </x-driver-check.field>
+                    <x-driver-check.field :label="__('driver_check.bot_payments.cash.fiscal_package')">
+                        <x-driver-check.input x-model="fiscal.package_code" />
+                    </x-driver-check.field>
+                    <x-driver-check.field :label="__('driver_check.bot_payments.cash.fiscal_vat')">
+                        <x-driver-check.input type="number" min="0" max="100" x-model.number="fiscal.vat" />
+                    </x-driver-check.field>
+                </div>
+                <div>
+                    <x-driver-check.button type="submit" variant="primary" ::disabled="busy">{{ __('driver_check.bot_payments.save') }}</x-driver-check.button>
+                </div>
+            </form>
+        </x-driver-check.surface>
+        </div>
+        </details>
 
     </x-driver-check.shell>
 </div>
