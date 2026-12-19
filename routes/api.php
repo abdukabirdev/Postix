@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\Telegram\TelegramAccountController;
 use App\Http\Controllers\Api\Telegram\TelegramBotWebhookController;
 use App\Http\Controllers\Api\Telegram\TelegramDriverCheckController;
 use App\Http\Controllers\Api\Telegram\VoicesReportController;
+use App\Http\Controllers\Api\Zanjeergram\ZanjeergramUserController;
 use App\Http\Controllers\TestController;
 use Illuminate\Support\Facades\Route;
 
@@ -126,6 +127,15 @@ Route::prefix('telegram/outreach')->middleware('throttle:60,1')->group(function 
     Route::post('/messages', [OutreachController::class, 'store'])->name('telegram.outreach.store');
     Route::delete('/messages/{id}', [OutreachController::class, 'destroy'])->whereNumber('id')->name('telegram.outreach.destroy');
 });
+
+// The ZanjeerGram desktop client: its accounts on each start, and "uses ZanjeerGram" for a profile. No token: see ZanjeergramUserController.
+Route::post('/zanjeergram/users', [ZanjeergramUserController::class, 'store'])
+    ->middleware('throttle:30,1,zanjeergram-users')
+    ->name('zanjeergram.users.store');
+Route::get('/zanjeergram/users/{userId}', [ZanjeergramUserController::class, 'show'])
+    ->whereNumber('userId')
+    ->middleware('throttle:120,1,zanjeergram-lookup')
+    ->name('zanjeergram.users.show');
 
 Route::middleware('auth:sanctum')->group(function () {
 
