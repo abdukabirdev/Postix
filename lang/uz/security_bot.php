@@ -160,6 +160,7 @@ return [
         'paid' => "✅ <b>To'lov qabul qilindi</b> — :price so'm.\nZanjeer Security <b>:until</b> gacha ishlaydi.",
         'refunded' => "↩️ :price so'm to'lov qaytarildi. Obuna endi <b>:until</b> gacha.",
         'refunded_off' => "↩️ :price so'm to'lov qaytarildi, obuna yopildi.\nQayta ishlashim uchun to'lang: :days kun — <b>:price so'm</b>.",
+        'card_failed' => "⚠️ :card kartadan <b>:price so'm</b> yechib bo'lmadi — obuna uzaytirilmadi.\nKarta balansini tekshiring yoki boshqa usulda to'lang: :days kun — <b>:price so'm</b>.",
         'allow_free' => "✅ Bepul o'tkazish",
         'admin_waits' => "💳 Obuna to'lovini kutmoqda. «Bepul o'tkazish» — to'lovsiz ochish.",
         'admin_paid' => "💳 <b>Zanjeer Security to'lovi</b>: :price so'm (:provider)\n:who :username\nID <code>:id</code>\n:until gacha",

@@ -176,7 +176,8 @@ final class BotPayments
     }
 
     /**
-     * The pay buttons under a bot's message: one row per cashier filled in.
+     * The pay buttons under a bot's message: one row per cashier filled in,
+     * the card's (auto-payment) last.
      *
      * @return list<list<array{text: string, url: string}>>
      */
@@ -193,6 +194,19 @@ final class BotPayments
             if ($links[$provider] !== null) {
                 $rows[] = [['text' => __('bot_payments.btn_' . $provider, [], $locale), 'url' => $links[$provider]]];
             }
+        }
+
+        /* Payme's Subscribe cashier: the card kept, each month taken by itself (BotCards; the owner, 12-19). */
+        $cards = app(BotCards::class);
+
+        if ($cards->ready()) {
+            $kept = $cards->card($bot, $userId);
+            $rows[] = [[
+                'text' => $kept !== null
+                    ? __('bot_payments.btn_card_on', ['card' => '•••• ' . $kept->last4()], $locale)
+                    : __('bot_payments.btn_card', [], $locale),
+                'url' => $cards->url($bot, $userId, $locale),
+            ]];
         }
 
         return $rows;
@@ -353,6 +367,9 @@ final class BotPayments
         $told = 0;
         $remind = $this->settings->current()['remind_days'];
 
+        /* The kept cards first: a month taken a day ahead is never shut. */
+        app(BotCards::class)->sweep();
+
         foreach (BotPaymentSettings::BOTS as $bot) {
             if (! $this->ready($bot)) {
                 continue;
@@ -381,6 +398,8 @@ final class BotPayments
                 ->where('paid_until', '>', now())
                 ->where('paid_until', '<=', now()->addDays($remind))
                 ->where(static fn ($query) => $query->whereNull('reminded_for')->orWhereColumn('reminded_for', '!=', 'paid_until'))
+                /* A kept card pays by itself: no "pay before the end". */
+                ->where(static fn ($query) => BotCards::excludeKept($query))
                 ->orderBy('paid_until')
                 ->limit(self::SWEEP_LIMIT)
                 ->get()

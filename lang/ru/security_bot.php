@@ -160,6 +160,7 @@ return [
         'paid' => "✅ <b>Оплата получена</b> — :price сум.\nZanjeer Security работает до <b>:until</b>.",
         'refunded' => "↩️ Платёж :price сум возвращён. Подписка теперь до <b>:until</b>.",
         'refunded_off' => "↩️ Платёж :price сум возвращён, подписка закрыта.\nЧтобы я снова работал, оплатите: :days дней за <b>:price сум</b>.",
+        'card_failed' => "⚠️ Не удалось списать <b>:price сум</b> с карты :card — подписка не продлена.\nПроверьте баланс карты или оплатите иначе: :days дней за <b>:price сум</b>.",
         'allow_free' => '✅ Пропустить бесплатно',
         'admin_waits' => '💳 Ждёт оплаты подписки. «Пропустить бесплатно» — открыть без оплаты.',
         'admin_paid' => "💳 <b>Оплата Zanjeer Security</b>: :price сум (:provider)\n:who :username\nID <code>:id</code>\nДо :until",

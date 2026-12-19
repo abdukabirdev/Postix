@@ -214,6 +214,18 @@ final class SenderBotPayments implements BotPaymentTarget
         }
     }
 
+    public function cardFailed(int $userId, string $card): void
+    {
+        $user = $this->user($userId);
+        $api = $this->settings->api();
+
+        if ($user === null || $api === null) {
+            return;
+        }
+
+        $this->quietly(fn () => $this->offer($api, $user, 'card_failed', ['card' => '•••• ' . $card]));
+    }
+
     public function remind(int $userId, Carbon $until): void
     {
         $user = $this->user($userId);

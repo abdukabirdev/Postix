@@ -173,6 +173,17 @@ final class SecurityBotPayments implements BotPaymentTarget
         }
     }
 
+    public function cardFailed(int $userId, string $card): void
+    {
+        $latest = $this->latest($userId);
+
+        if ($latest === null) {
+            return;
+        }
+
+        $this->quietly(fn () => $this->offer($latest, 'card_failed', ['card' => '•••• ' . $card]));
+    }
+
     public function remind(int $userId, Carbon $until): void
     {
         $latest = $this->latest($userId);

@@ -224,12 +224,12 @@ final class BotPaymentSettings
         ));
     }
 
-    /** The bot asks for money: on, with a price, and a cashier to pay into (its Click, or Payme). */
+    /** The bot asks for money: on, with a price, and a cashier to pay into (its Click, Payme, or Payme's card cashier). */
     public function ready(string $bot): bool
     {
         $one = $this->current()['bots'][$bot] ?? null;
 
-        return $one !== null && $one['enabled'] && $one['price'] > 0 && ($this->clickReady($bot) || $this->paymeReady());
+        return $one !== null && $one['enabled'] && $one['price'] > 0 && ($this->clickReady($bot) || $this->paymeReady() || $this->subscribeReady());
     }
 
     /** @return array{enabled: bool, price: int, days: int} */

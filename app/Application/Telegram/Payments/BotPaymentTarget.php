@@ -27,6 +27,9 @@ interface BotPaymentTarget
     /** A refund (Payme): the subscription ends at $until now, or is gone (null). */
     public function refunded(int $userId, ?Carbon $until, TelegramBotOrder $order): void;
 
+    /** The month could not be taken from the kept card ($card: its last digits): told, with the pay buttons. */
+    public function cardFailed(int $userId, string $card): void;
+
     /** Ends in a few days: told, with the pay buttons. */
     public function remind(int $userId, Carbon $until): void;
 
