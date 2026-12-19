@@ -115,21 +115,11 @@ final class PaymeMerchant
         $order = $this->payableOrder($params);
 
         $result = ['allow' => true];
-        $fiscal = $this->settings->current()['fiscal'];
+        $detail = $this->settings->receiptDetail($order);
 
         /* The receipt's line, when the panel has the product's code (ИКПУ). */
-        if ($fiscal['code'] !== '') {
-            $result['detail'] = [
-                'receipt_type' => 0,
-                'items' => [array_filter([
-                    'title' => __('bot_payments.receipt.' . $order->bot, ['days' => $order->days], 'ru'),
-                    'price' => $order->tiyin(),
-                    'count' => 1,
-                    'code' => $fiscal['code'],
-                    'package_code' => $fiscal['package_code'] !== '' ? $fiscal['package_code'] : null,
-                    'vat_percent' => $fiscal['vat'],
-                ], static fn ($value) => $value !== null)],
-            ];
+        if ($detail !== null) {
+            $result['detail'] = $detail;
         }
 
         return $result;

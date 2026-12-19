@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Payments;
 
+use App\Models\Telegram\TelegramBotOrder;
 use App\Models\Telegram\TelegramSetting;
 
 /**
@@ -143,6 +144,33 @@ final class BotPaymentSettings
     public function paymeReady(): bool
     {
         return $this->current()['payme']['merchant_id'] !== '' && $this->paymeKey() !== '';
+    }
+
+    /**
+     * The receipt's line for Payme (the Merchant API's check, the Subscribe
+     * API's bill), when the panel has the product's code (ИКПУ); else none.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function receiptDetail(TelegramBotOrder $order): ?array
+    {
+        $fiscal = $this->current()['fiscal'];
+
+        if ($fiscal['code'] === '') {
+            return null;
+        }
+
+        return [
+            'receipt_type' => 0,
+            'items' => [array_filter([
+                'title' => __('bot_payments.receipt.' . $order->bot, ['days' => $order->days], 'ru'),
+                'price' => $order->tiyin(),
+                'count' => 1,
+                'code' => $fiscal['code'],
+                'package_code' => $fiscal['package_code'] !== '' ? $fiscal['package_code'] : null,
+                'vat_percent' => $fiscal['vat'],
+            ], static fn ($value) => $value !== null)],
+        ];
     }
 
     /** The key Payme signs with now: the sandbox's in test mode. */
