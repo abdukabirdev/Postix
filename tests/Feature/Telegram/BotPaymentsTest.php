@@ -12,6 +12,7 @@ use App\Application\Telegram\Services\SenderBotSettings;
 use App\Application\Telegram\Support\BotApi;
 use App\Exports\BotPaymentsExport;
 use App\Models\Role;
+use App\Models\Telegram\TelegramBotCard;
 use App\Models\Telegram\TelegramBotOrder;
 use App\Models\Telegram\TelegramBotSubscription;
 use App\Models\Telegram\TelegramBotTransaction;
@@ -25,6 +26,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Testing\TestResponse;
 use Maatwebsite\Excel\Facades\Excel;
 use Tests\TestCase;
@@ -61,6 +63,12 @@ final class BotPaymentsTest extends TestCase
 
     private BotApi $api;
 
+    /** @var list<array{method: string, params: array<string, mixed>, auth: string|null, url: string}> */
+    private array $paymeCalls = [];
+
+    /** @var \Closure(string, array<string, mixed>): array<string, mixed> */
+    private \Closure $paymeAnswer;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -82,6 +90,7 @@ final class BotPaymentsTest extends TestCase
             '2026_12_14_140000_add_owner_tools_to_telegram_security_bot',
             '2026_12_14_160000_create_telegram_security_bot_users_table',
             '2026_12_15_100000_create_telegram_bot_payment_tables',
+            '2026_12_19_100000_create_telegram_bot_cards_table',
         ] as $migration) {
             (include database_path("migrations/{$migration}.php"))->up();
         }
@@ -119,8 +128,17 @@ final class BotPaymentsTest extends TestCase
         ]);
 
         $this->api = new BotApi(self::SENDER_TOKEN);
+        $this->paymeAnswer = fn (string $method, array $params): array => $this->paymeOk($method, $params);
 
         Http::fake(function (Request $request) {
+            /* Payme's Subscribe API: answered by $this->paymeAnswer (method, params) -> result or ['error' => ...]. */
+            if (str_contains($request->url(), 'paycom.uz')) {
+                $this->paymeCalls[] = ['method' => $request['method'], 'params' => $request['params'], 'auth' => $request->header('X-Auth')[0] ?? null, 'url' => $request->url()];
+                $answer = ($this->paymeAnswer)($request['method'], $request['params']);
+
+                return Http::response(isset($answer['error']) ? ['jsonrpc' => '2.0', 'id' => $request['id'], 'error' => $answer['error']] : ['jsonrpc' => '2.0', 'id' => $request['id'], 'result' => $answer]);
+            }
+
             $path = (string) parse_url($request->url(), PHP_URL_PATH);
             $method = basename($path);
             $this->sent[] = [
@@ -657,7 +675,175 @@ final class BotPaymentsTest extends TestCase
         $this->get(route('api.telegram.bot-payments.export', ['bot' => 'nope']))->assertNotFound();
     }
 
+    /* ======================================================== the kept card (Payme's Subscribe API) */
+
+    public function test_the_card_button_opens_a_page_that_keeps_the_card_and_takes_the_month(): void
+    {
+        $this->subscribeCashier();
+        $person = $this->pending();
+
+        $rows = $this->payments()->buttons('sender', self::PERSON, 'ru', 'https://t.me/our_sender_bot');
+        $this->assertCount(3, $rows);
+        $this->assertSame('🔁 Привязать карту (Payme, автооплата)', $rows[2][0]['text']);
+        $page = $rows[2][0]['url'];
+
+        $this->get($page)->assertOk()->assertSee('Автооплата подписки')->assertSee('Получить SMS-код');
+        $this->get(route('telegram.card', ['bot' => 'sender', 'user' => self::PERSON, 'l' => 'ru']))->assertForbidden();
+
+        $start = $this->postJson($this->signed('telegram.card.start'), ['number' => '8600 0691 9540 6311', 'expire' => '03/99'])->assertOk()->json();
+        $this->assertSame(['ok' => true, 'token' => 'tok-1', 'phone' => '99890*****31', 'wait' => 60000], $start);
+
+        $this->sent = [];
+        $done = $this->postJson($this->signed('telegram.card.confirm'), ['token' => 'tok-1', 'code' => '666666'])->assertOk()->json();
+        $this->assertTrue($done['ok']);
+        $this->assertTrue($done['charged']);
+        $this->assertSame('6311', $done['card']);
+        $this->assertSame(now()->addDays(30)->format('d.m.Y'), $done['until']);
+
+        /* The calls, as Payme wants them: the card ones with the id only, the rest with id:key. */
+        $this->assertSame(
+            ['cards.create', 'cards.get_verify_code', 'cards.verify', 'cards.check', 'receipts.create', 'receipts.pay'],
+            array_column($this->paymeCalls, 'method'),
+        );
+        $this->assertSame(['sub-id', 'sub-id', 'sub-id', 'sub-id:sub-key'], array_column(array_slice($this->paymeCalls, 0, 4), 'auth'));
+        $this->assertSame('https://checkout.paycom.uz/api', $this->paymeCalls[0]['url']);
+        $this->assertSame(['number' => '8600069195406311', 'expire' => '0399'], $this->paymeCalls[0]['params']['card']);
+        $order = TelegramBotOrder::query()->sole();
+        $this->assertSame(['amount' => 5000000, 'account' => ['order_id' => (string) $order->id]], $this->paymeCalls[4]['params']);
+        $this->assertSame(['id' => 'rc-1', 'token' => 'tok-1'], $this->paymeCalls[5]['params']);
+
+        $order->refresh();
+        $this->assertSame([TelegramBotOrder::PAID, 'paymesub', 'rc-1'], [$order->status, $order->provider, $order->provider_transaction_id]);
+        $this->assertSame(TelegramSenderBotUser::STATUS_APPROVED, $person->fresh()->status);
+        $this->assertStringContainsString('Оплата получена', $this->to(self::PERSON)[0]['text']);
+
+        /* Only Payme's token is kept, encrypted. */
+        $card = TelegramBotCard::query()->sole();
+        $this->assertSame(['tok-1', '860006******6311', '03/99', true], [$card->token, $card->number, $card->expire, $card->is_active]);
+        $this->assertNotSame('tok-1', \Illuminate\Support\Facades\DB::table('telegram_bot_cards')->value('token'));
+
+        /* The button shows the card now; the page offers to remove it - Payme forgets it too. */
+        $this->assertSame('🔁 Карта •••• 6311 — автооплата', $this->payments()->buttons('sender', self::PERSON, 'ru')[2][0]['text']);
+        $this->get($page)->assertOk()->assertSee('860006******6311')->assertSee('Отвязать карту');
+        $this->postJson($this->signed('telegram.card.remove'))->assertOk()->assertJson(['ok' => true]);
+        $this->assertFalse($card->fresh()->is_active);
+        $this->assertSame('cards.remove', collect($this->paymeCalls)->last()['method']);
+        $this->assertSame('🔁 Привязать карту (Payme, автооплата)', $this->payments()->buttons('sender', self::PERSON, 'ru')[2][0]['text']);
+    }
+
+    public function test_a_wrong_code_or_card_is_said_and_nothing_is_kept(): void
+    {
+        $this->subscribeCashier();
+        $this->pending();
+        $this->paymeAnswer = fn (string $method, array $params): array => $method === 'cards.verify'
+            ? ['error' => ['code' => -31103, 'message' => ['ru' => 'Неверный код', 'uz' => "Kod noto'g'ri"]]]
+            : $this->paymeOk($method, $params);
+
+        $this->postJson($this->signed('telegram.card.start'), ['number' => '8600', 'expire' => '0399'])->assertJson(['ok' => false, 'error' => 'card']);
+        $this->postJson($this->signed('telegram.card.confirm'), ['token' => 'tok-1', 'code' => '1'])->assertJson(['ok' => false, 'error' => 'said', 'message' => 'Неверный код']);
+
+        $this->assertSame(0, TelegramBotCard::query()->count());
+        $this->assertSame(0, TelegramBotTransaction::query()->count());
+    }
+
+    public function test_the_sweep_takes_the_month_from_the_card_a_day_ahead_and_tells_after_three_failed_tries(): void
+    {
+        $this->subscribeCashier();
+        $person = $this->pending();
+        $this->payViaClick($this->payments()->order('sender', self::PERSON));
+        $this->postJson($this->signed('telegram.card.start'), ['number' => '8600069195406311', 'expire' => '0399'])->assertJson(['ok' => true]);
+        $this->postJson($this->signed('telegram.card.confirm'), ['token' => 'tok-1', 'code' => '666666'])->assertJson(['ok' => true, 'charged' => false]);
+        $this->assertSame(['cards.create', 'cards.get_verify_code', 'cards.verify', 'cards.check'], array_column($this->paymeCalls, 'method'));
+
+        /* Two days left: no "pay before the end" for a kept card, nothing taken yet. */
+        TelegramBotSubscription::query()->update(['paid_until' => now()->addDays(2)]);
+        $this->sent = [];
+        $this->payments()->sweep();
+        $this->assertSame([], $this->to(self::PERSON));
+        $this->assertSame(1, TelegramBotOrder::query()->where('status', 'paid')->count());
+
+        /* A day left: taken, 30 days on top. */
+        $end = now()->addHours(20)->startOfSecond();
+        TelegramBotSubscription::query()->update(['paid_until' => $end]);
+        $this->payments()->sweep();
+        $this->assertSame(1, TelegramBotOrder::query()->where('status', 'paid')->where('provider', 'paymesub')->count());
+        $this->assertTrue($this->subscription('sender', self::PERSON)->paid_until->equalTo($end->copy()->addDays(30)));
+        $this->assertStringContainsString('Оплата получена', $this->to(self::PERSON)[0]['text']);
+
+        /* The next month the card has no money: three tries 6 hours apart, then the person is told. */
+        $this->paymeAnswer = fn (string $method, array $params): array => $method === 'receipts.pay'
+            ? ['error' => ['code' => -31630, 'message' => ['ru' => 'Недостаточно средств']]]
+            : $this->paymeOk($method, $params);
+        TelegramBotSubscription::query()->update(['paid_until' => now()->addHours(20)]);
+        $this->sent = [];
+
+        $this->payments()->sweep();
+        $this->payments()->sweep();
+        $this->assertSame(1, TelegramBotCard::query()->sole()->charge_tries);
+        $this->travel(7)->hours();
+        $this->payments()->sweep();
+        $this->assertSame([], $this->to(self::PERSON));
+        $this->travel(7)->hours();
+        $this->payments()->sweep();
+
+        $card = TelegramBotCard::query()->sole();
+        $this->assertSame(3, $card->charge_tries);
+        $this->assertStringContainsString('Недостаточно средств', (string) $card->error);
+        $told = $this->to(self::PERSON);
+        $this->assertCount(1, $told);
+        $this->assertStringContainsString('Не удалось списать 50 000 сум с карты •••• 6311', $told[0]['text']);
+        $this->assertCount(3, $told[0]['reply_markup']['inline_keyboard']);
+        $this->assertSame(3, collect($this->paymeCalls)->where('method', 'receipts.cancel')->count());
+
+        /* The end comes: shut as before. */
+        $this->travel(1)->days();
+        $this->payments()->sweep();
+        $this->assertSame(TelegramSenderBotUser::STATUS_EXPIRED, $person->fresh()->status);
+    }
+
+    public function test_the_sandbox_uses_the_test_address_and_key(): void
+    {
+        $this->subscribeCashier();
+        config(['services.payme.test' => true, 'services.payme.test_key' => 'merchant-test']);
+        $this->pending();
+
+        $this->postJson($this->signed('telegram.card.start'), ['number' => '8600069195406311', 'expire' => '0399'])->assertJson(['ok' => true]);
+        $this->postJson($this->signed('telegram.card.confirm'), ['token' => 'tok-1', 'code' => '666666'])->assertJson(['ok' => true, 'charged' => true]);
+
+        $this->assertSame('https://checkout.test.paycom.uz/api', $this->paymeCalls[0]['url']);
+        $this->assertSame('sub-id:sub-test-key', $this->paymeCalls[3]['auth']);
+    }
+
     /* ======================================================== helpers */
+
+    private function subscribeCashier(): void
+    {
+        config(['services.payme.subscribe' => ['id' => 'sub-id', 'key' => 'sub-key', 'test_key' => 'sub-test-key']]);
+    }
+
+    /** A card page's call, signed as the page gets it. */
+    private function signed(string $route): string
+    {
+        return URL::temporarySignedRoute($route, now()->addHours(2), ['bot' => 'sender', 'user' => self::PERSON, 'l' => 'ru']);
+    }
+
+    /** Payme's Subscribe API when all goes well. */
+    private function paymeOk(string $method, array $params): array
+    {
+        $card = ['number' => '860006******6311', 'expire' => '03/99', 'token' => 'tok-1', 'recurrent' => true, 'verify' => false];
+        static $receipt = 0;
+
+        return match ($method) {
+            'cards.create' => ['card' => $card],
+            'cards.get_verify_code' => ['sent' => true, 'phone' => '99890*****31', 'wait' => 60000],
+            'cards.verify', 'cards.check' => ['card' => [...$card, 'verify' => true]],
+            'cards.remove' => ['success' => true],
+            'receipts.create' => ['receipt' => ['_id' => 'rc-' . ++$receipt, 'state' => 0, 'amount' => $params['amount']]],
+            'receipts.pay' => ['receipt' => ['_id' => $params['id'], 'state' => 4]],
+            'receipts.cancel' => ['receipt' => ['_id' => $params['id'], 'state' => 50]],
+            default => ['error' => ['code' => -32601, 'message' => 'no']],
+        };
+    }
 
     private function payments(): BotPayments
     {
