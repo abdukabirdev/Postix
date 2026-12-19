@@ -52,6 +52,7 @@ use App\Http\Controllers\View\Admin\SuperAdminUserController;
 use App\Http\Controllers\View\Admin\UserController as AdminUserController;
 use App\Http\Controllers\View\AuthController;
 use App\Http\Controllers\View\BanController;
+use App\Http\Controllers\View\BotCardController;
 use App\Http\Controllers\View\CatalogController;
 use App\Http\Controllers\View\Department\DepartmentController;
 use App\Http\Controllers\View\Department\UserDepartmenIndexController;
@@ -71,6 +72,16 @@ require __DIR__.'/methods/web.php';
 // The sender bot's buttons open this page, not Telegram straight (public, no login).
 Route::get('/t/{name}', TelegramGoController::class)->where('name', '[A-Za-z][A-Za-z0-9_]{3,31}')->name('telegram.go');
 Route::get('/t/{name}/go', [TelegramGoController::class, 'on'])->where('name', '[A-Za-z][A-Za-z0-9_]{3,31}')->name('telegram.go.on');
+
+// The bots' card page (Payme's Subscribe API, auto-payment): public, opened by a link the bot signs (BotCards::url).
+Route::middleware('signed')->group(function () {
+    Route::get('/pay/card', [BotCardController::class, 'show'])->name('telegram.card');
+    Route::middleware('throttle:10,1')->group(function () {
+        Route::post('/pay/card/start', [BotCardController::class, 'start'])->name('telegram.card.start');
+        Route::post('/pay/card/confirm', [BotCardController::class, 'confirm'])->name('telegram.card.confirm');
+        Route::post('/pay/card/remove', [BotCardController::class, 'remove'])->name('telegram.card.remove');
+    });
+});
 
 Route::get('/login', [AuthController::class, 'login'])->name('login');
 Route::post('/login', [AuthController::class, 'authenticate']);
