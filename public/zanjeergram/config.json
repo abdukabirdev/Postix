@@ -1,0 +1,10 @@
+{
+  "chats": [],
+  "folders": [
+    {"name": "Личные", "type": "private"},
+    {"name": "Группы", "type": "groups"},
+    {"name": "Каналы", "type": "channels"},
+    {"name": "Боты", "type": "bots"}
+  ],
+  "icon": ""
+}
