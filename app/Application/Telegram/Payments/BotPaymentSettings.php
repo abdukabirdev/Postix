@@ -147,6 +147,35 @@ final class BotPaymentSettings
     }
 
     /**
+     * Payme's Subscribe cashier (cards kept, each month taken by itself):
+     * its id, the key it is called with now (the sandbox's in test mode),
+     * the address of its API.
+     *
+     * @return array{id: string, key: string, url: string, test: bool}
+     */
+    public function subscribe(): array
+    {
+        $sub = (array) config('services.payme.subscribe', []);
+        $test = $this->current()['payme']['test'];
+        $str = static fn (mixed $value): string => is_scalar($value) ? trim((string) $value) : '';
+
+        return [
+            'id' => $str($sub['id'] ?? ''),
+            'key' => $str($test ? ($sub['test_key'] ?? '') : ($sub['key'] ?? '')),
+            'url' => $test ? 'https://checkout.test.paycom.uz/api' : 'https://checkout.paycom.uz/api',
+            'test' => $test,
+        ];
+    }
+
+    /** The Subscribe cashier is filled in: the card button is shown. */
+    public function subscribeReady(): bool
+    {
+        $sub = $this->subscribe();
+
+        return $sub['id'] !== '' && $sub['key'] !== '';
+    }
+
+    /**
      * The receipt's line for Payme (the Merchant API's check, the Subscribe
      * API's bill), when the panel has the product's code (ИКПУ); else none.
      *

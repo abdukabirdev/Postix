@@ -23,7 +23,7 @@ use Illuminate\Support\Carbon;
  *
  * @property int         $id
  * @property int         $order_id
- * @property string      $provider      click / payme
+ * @property string      $provider      click / payme / paymesub (Payme, the kept card)
  * @property string      $provider_transaction_id  Payme's id / Click's click_trans_id
  * @property string      $status        created / done / cancelled / refunded
  * @property int         $amount        sum
@@ -43,7 +43,10 @@ class TelegramBotTransaction extends Model
 
     public const PAYME = 'payme';
 
-    public const PROVIDERS = [self::CLICK, self::PAYME];
+    /** Payme's Subscribe cashier: taken from the person's kept card (BotCards); the id is Payme's receipt id. */
+    public const PAYME_CARD = 'paymesub';
+
+    public const PROVIDERS = [self::CLICK, self::PAYME, self::PAYME_CARD];
 
     public const CREATED = 'created';
 

@@ -180,6 +180,17 @@ return [
         /* true: Payme's sandbox (test.paycom.uz) and PAYME_TEST_KEY. */
         'test' => (bool) env('PAYME_TEST', false),
         'test_key' => env('PAYME_TEST_KEY'),
+        /*
+         * Payme's Subscribe API (BotCards): the person's card is kept as
+         * Payme's token and each month is taken from it. A cashier of its
+         * own (Payme opens it for subscribe), its id and key; the sandbox
+         * (PAYME_TEST) uses its test key.
+         */
+        'subscribe' => [
+            'id' => env('PAYME_SUBSCRIBE_ID'),
+            'key' => env('PAYME_SUBSCRIBE_KEY'),
+            'test_key' => env('PAYME_SUBSCRIBE_TEST_KEY'),
+        ],
     ],
 
 ];
