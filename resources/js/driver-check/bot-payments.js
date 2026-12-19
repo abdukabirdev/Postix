@@ -208,6 +208,7 @@ export function botPaymentsPage(config) {
         cashiers() {
             const click = this.mine.click ?? {};
             const payme = this.settings?.payme ?? {};
+            const sub = this.settings?.subscribe ?? {};
             const bot = String(this.bot).toUpperCase();
             const clickEnv = click.own ? `CLICK_${bot}_` : 'CLICK_';
 
@@ -234,6 +235,18 @@ export function botPaymentsPage(config) {
                         { env: 'PAYME_KEY', value: payme.key },
                         { env: 'PAYME_TEST', value: payme.test ? 'true' : 'false' },
                         { env: 'PAYME_TEST_KEY', value: payme.test_key, optional: true },
+                    ],
+                },
+                {
+                    /* Payme's Subscribe cashier: the card kept, each month taken by itself (12-19). */
+                    name: 'Payme — автооплата (карта)',
+                    ready: sub.ready,
+                    own: null,
+                    test: sub.test,
+                    rows: [
+                        { env: 'PAYME_SUBSCRIBE_ID', value: sub.id },
+                        { env: 'PAYME_SUBSCRIBE_KEY', value: sub.key },
+                        { env: 'PAYME_SUBSCRIBE_TEST_KEY', value: sub.test_key, optional: true },
                     ],
                 },
             ];

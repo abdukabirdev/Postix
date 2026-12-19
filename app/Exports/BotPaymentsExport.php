@@ -191,6 +191,7 @@ final class BotPaymentsExport implements Export, WithMultipleSheets
         return match ($provider) {
             TelegramBotTransaction::CLICK => 'Click',
             TelegramBotTransaction::PAYME => 'Payme',
+            TelegramBotTransaction::PAYME_CARD => 'Payme (карта)',
             default => '',
         };
     }

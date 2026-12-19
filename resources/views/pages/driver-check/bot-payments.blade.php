@@ -250,7 +250,7 @@
                                 </td>
                                 <td class="whitespace-nowrap">
                                     <span class="dc-tag" :data-tone="orderTone(order)" x-text="t.orders.statuses[order.status] ?? order.status"></span>
-                                    <span x-show="order.provider" class="dc-sub2" x-text="(order.provider === 'click' ? 'Click' : 'Payme') + (order.provider_transaction_id ? ' · ' + order.provider_transaction_id : '')"></span>
+                                    <span x-show="order.provider" class="dc-sub2" x-text="({click: 'Click', payme: 'Payme', paymesub: 'Payme (карта)'}[order.provider] || order.provider) + (order.provider_transaction_id ? ' · ' + order.provider_transaction_id : '')"></span>
                                     <span x-show="order.paid_until" class="dc-sub2 tabular-nums" x-text="period(order)"></span>
                                 </td>
                                 <td class="max-w-[280px] text-[12.5px] text-gray-600 dark:text-gray-300" x-text="triesLine(order) || '—'"></td>

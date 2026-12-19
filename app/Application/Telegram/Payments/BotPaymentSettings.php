@@ -292,6 +292,19 @@ final class BotPaymentSettings
             /* The shared Click (CLICK_*: the bots without their own pay into it) and Payme, one for both. */
             'click' => [...$clickShown($now['click']), 'ready' => $now['click']['service_id'] !== '' && $now['click']['merchant_id'] !== '' && $now['click']['secret_key'] !== ''],
             'payme' => [...$paymeShown($now['payme']), 'ready' => $this->paymeReady()],
+            /* Payme's Subscribe cashier: the card kept, each month taken by itself. */
+            'subscribe' => (function () use ($mask): array {
+                $sub = (array) config('services.payme.subscribe', []);
+                $str = static fn (mixed $value): string => is_scalar($value) ? trim((string) $value) : '';
+
+                return [
+                    'id' => $str($sub['id'] ?? ''),
+                    'key' => $mask($str($sub['key'] ?? '')),
+                    'test_key' => $mask($str($sub['test_key'] ?? '')),
+                    'test' => $this->subscribe()['test'],
+                    'ready' => $this->subscribeReady(),
+                ];
+            })(),
             /* Each bot: its price and the Click cashier it pays into (own: its own, else the shared). */
             'bots' => array_map(
                 fn (string $bot): array => [
