@@ -1265,6 +1265,7 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::patch('/{broadcast}', 'update')->name('api.telegram.bot-broadcasts.update');
                 Route::delete('/{broadcast}', 'destroy')->name('api.telegram.bot-broadcasts.destroy');
                 Route::post('/{broadcast}/media', 'media')->name('api.telegram.bot-broadcasts.media');
+                Route::get('/{broadcast}/file', 'file')->name('api.telegram.bot-broadcasts.file');
                 Route::post('/{broadcast}/test', 'test')->name('api.telegram.bot-broadcasts.test');
                 Route::post('/{broadcast}/start', 'start')->name('api.telegram.bot-broadcasts.start');
                 Route::post('/{broadcast}/state', 'state')->name('api.telegram.bot-broadcasts.state');

@@ -288,9 +288,7 @@ final class BotBroadcasts
      */
     private function deliver(BotApi $api, TelegramBotBroadcast $broadcast, int $chat): ?int
     {
-        $keyboard = $broadcast->button_text !== null && $broadcast->button_url !== null
-            ? ['inline_keyboard' => [[['text' => $broadcast->button_text, 'url' => $broadcast->button_url]]]]
-            : null;
+        $keyboard = self::keyboard($broadcast->buttons);
 
         $params = array_filter([
             'chat_id' => $chat,
@@ -328,6 +326,40 @@ final class BotBroadcasts
         }
 
         return is_array($result) ? (int) ($result['message_id'] ?? 0) ?: null : null;
+    }
+
+    /**
+     * The link buttons in their rows, each with its colour (Bot API 9.4
+     * `style`; an older app shows the usual one); none - no keyboard.
+     *
+     * @param array<int, mixed>|null $rows
+     * @return array{inline_keyboard: list<list<array<string, string>>>}|null
+     */
+    public static function keyboard(?array $rows): ?array
+    {
+        $keyboard = [];
+
+        foreach ($rows ?? [] as $row) {
+            $line = [];
+
+            foreach (is_array($row) ? $row : [] as $button) {
+                if (! is_array($button) || trim((string) ($button['text'] ?? '')) === '' || trim((string) ($button['url'] ?? '')) === '') {
+                    continue;
+                }
+
+                $line[] = array_filter([
+                    'text' => (string) $button['text'],
+                    'url' => (string) $button['url'],
+                    'style' => in_array($button['style'] ?? null, TelegramBotBroadcast::STYLES, true) ? $button['style'] : null,
+                ], static fn ($v) => $v !== null);
+            }
+
+            if ($line !== []) {
+                $keyboard[] = $line;
+            }
+        }
+
+        return $keyboard === [] ? null : ['inline_keyboard' => $keyboard];
     }
 
     private static function fileId(mixed $message, string $field): ?string

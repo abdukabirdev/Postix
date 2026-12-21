@@ -18,8 +18,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $media_path   on our disk (storage/app/private/...)
  * @property string|null $media_name
  * @property string|null $media_file_id
- * @property string|null $button_text
- * @property string|null $button_url
+ * @property list<list<array{text: string, url: string, style: string|null}>>|null $buttons  link buttons by rows (12-21 later)
  * @property string      $status       draft / sending / paused / done / cancelled / deleting / deleted
  * @property int         $total
  * @property int         $sent
@@ -50,6 +49,14 @@ class TelegramBotBroadcast extends Model
 
     public const AUDIENCES = ['all', 'paying', 'waiting', 'free', 'chosen'];
 
+    /** A button's colour (Bot API 9.4 `style`): blue, green, red; none - the usual one. */
+    public const STYLES = ['primary', 'success', 'danger'];
+
+    /** Telegram: at most 8 buttons in a row; we keep to 10 rows. */
+    public const ROW_MAX = 8;
+
+    public const ROWS_MAX = 10;
+
     protected $fillable = [
         'bot',
         'audience',
@@ -58,8 +65,7 @@ class TelegramBotBroadcast extends Model
         'media_path',
         'media_name',
         'media_file_id',
-        'button_text',
-        'button_url',
+        'buttons',
         'status',
         'total',
         'sent',
@@ -75,6 +81,7 @@ class TelegramBotBroadcast extends Model
     protected function casts(): array
     {
         return [
+            'buttons' => 'array',
             'total' => 'integer',
             'sent' => 'integer',
             'failed' => 'integer',

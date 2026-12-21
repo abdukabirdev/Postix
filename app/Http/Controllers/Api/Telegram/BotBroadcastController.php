@@ -21,7 +21,8 @@ use Illuminate\Validation\Rule;
 /**
  * The panel's page «Рассылка» of both bots (the owner, 12-21): a message
  * to all of the bot's people, or to a part of them - the text, a photo, a
- * video or a file, a link button. Written as a draft, a test to the bot's
+ * video or a file, link buttons (12-21 later: any number in rows, each with
+ * its colour; the page draws it as Telegram will). Written as a draft, a test to the bot's
  * admin, then started (with the password: it goes to everyone at once and
  * cannot be called back but within 48 hours). Paused, stopped, taken back
  * from everyone (the password too). BotBroadcasts sends.
@@ -56,6 +57,8 @@ final class BotBroadcastController extends Controller
 
         return response()->json([
             'bot' => $bot,
+            /* The bot as its people see it: the head of the page's Telegram-like preview. */
+            'me' => $this->me($bot),
             'admin' => $this->broadcasts->adminId($bot),
             'audiences' => $audiences,
             'people' => $rows->reject(static fn (array $row) => $row['state'] === 'banned')
@@ -102,6 +105,18 @@ final class BotBroadcastController extends Controller
         $broadcast->fill($this->validated($request, $broadcast->media_kind !== null))->save();
 
         return response()->json(['message' => __('driver_check.bot_broadcast.messages.saved'), 'broadcast' => $this->shown($broadcast)]);
+    }
+
+    /** The draft's file itself, for the page's Telegram-like preview. */
+    public function file(Request $request, TelegramBotBroadcast $broadcast): \Symfony\Component\HttpFoundation\StreamedResponse
+    {
+        $this->mine($request, $broadcast);
+        abort_if($broadcast->media_path === null || ! Storage::disk(BotBroadcasts::DISK)->exists($broadcast->media_path), 404);
+
+        return Storage::disk(BotBroadcasts::DISK)->response($broadcast->media_path, $broadcast->media_name, [
+            'Cache-Control' => 'private, max-age=300',
+            'X-Content-Type-Options' => 'nosniff',
+        ], 'inline');
     }
 
     /** The file of a draft: a photo, a video, any other file; empty - taken off. */
@@ -277,8 +292,11 @@ final class BotBroadcastController extends Controller
         $data = $request->validate([
             'text' => ['nullable', 'string', 'max:' . self::TEXT_MAX],
             'audience' => ['required', Rule::in(BotPeople::AUDIENCES)],
-            'button_text' => ['nullable', 'string', 'max:64', 'required_with:button_url'],
-            'button_url' => ['nullable', 'string', 'max:500', 'url:http,https,tg', 'required_with:button_text'],
+            'buttons' => ['nullable', 'array', 'max:' . TelegramBotBroadcast::ROWS_MAX],
+            'buttons.*' => ['array', 'max:' . TelegramBotBroadcast::ROW_MAX],
+            'buttons.*.*.text' => ['required', 'string', 'max:64'],
+            'buttons.*.*.url' => ['required', 'string', 'max:500', 'url:http,https,tg'],
+            'buttons.*.*.style' => ['nullable', Rule::in(TelegramBotBroadcast::STYLES)],
         ]);
 
         if ($withMedia === true && mb_strlen((string) ($data['text'] ?? '')) > self::CAPTION_MAX) {
@@ -288,9 +306,37 @@ final class BotBroadcastController extends Controller
         return [
             'text' => isset($data['text']) && trim($data['text']) !== '' ? $data['text'] : null,
             'audience' => $data['audience'],
-            'button_text' => isset($data['button_text']) && trim($data['button_text']) !== '' ? trim($data['button_text']) : null,
-            'button_url' => isset($data['button_url']) && trim($data['button_url']) !== '' ? trim($data['button_url']) : null,
+            'buttons' => self::rows($data['buttons'] ?? []),
         ];
+    }
+
+    /**
+     * The rows as saved: the words trimmed, empty rows dropped; none - null.
+     *
+     * @param array<int, mixed> $rows
+     * @return list<list<array{text: string, url: string, style: string|null}>>|null
+     */
+    private static function rows(array $rows): ?array
+    {
+        $out = [];
+
+        foreach ($rows as $row) {
+            $buttons = [];
+
+            foreach (is_array($row) ? $row : [] as $button) {
+                $buttons[] = [
+                    'text' => trim((string) $button['text']),
+                    'url' => trim((string) $button['url']),
+                    'style' => in_array($button['style'] ?? null, TelegramBotBroadcast::STYLES, true) ? $button['style'] : null,
+                ];
+            }
+
+            if ($buttons !== []) {
+                $out[] = $buttons;
+            }
+        }
+
+        return $out === [] ? null : $out;
     }
 
     /** @return array<string, mixed> */
@@ -302,8 +348,8 @@ final class BotBroadcastController extends Controller
             'text' => $broadcast->text,
             'media_kind' => $broadcast->media_kind,
             'media_name' => $broadcast->media_name,
-            'button_text' => $broadcast->button_text,
-            'button_url' => $broadcast->button_url,
+            'buttons' => $broadcast->buttons ?? [],
+            'file_url' => $broadcast->media_path !== null ? route('api.telegram.bot-broadcasts.file', ['broadcast' => $broadcast->id, 'bot' => $broadcast->bot, 'v' => md5((string) $broadcast->media_path)]) : null,
             'status' => $broadcast->status,
             'total' => $broadcast->total,
             'sent' => $broadcast->sent,
@@ -317,6 +363,20 @@ final class BotBroadcastController extends Controller
             'can_take_back' => $broadcast->started_at !== null
                 && $broadcast->started_at->gte(now()->subHours(BotBroadcasts::DELETE_HOURS))
                 && in_array($broadcast->status, [TelegramBotBroadcast::SENDING, TelegramBotBroadcast::PAUSED, TelegramBotBroadcast::DONE, TelegramBotBroadcast::CANCELLED], true),
+        ];
+    }
+
+    /** @return array{name: string|null, username: string|null} */
+    private function me(string $bot): array
+    {
+        $saved = $bot === BotPaymentSettings::SENDER
+            ? (app(\App\Application\Telegram\Services\SenderBotSettings::class)->current()['bot'] ?? null)
+            : (app(\App\Application\Telegram\SecurityBot\SecurityBotSettings::class)->current()['bot'] ?? null);
+        $saved = is_array($saved) ? $saved : [];
+
+        return [
+            'name' => ($saved['name'] ?? $saved['first_name'] ?? null) ?: null,
+            'username' => ($saved['username'] ?? null) ?: null,
         ];
     }
 
