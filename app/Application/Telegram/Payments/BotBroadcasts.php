@@ -310,7 +310,10 @@ final class BotBroadcasts
             default => 'sendDocument',
         };
         $field = $broadcast->media_kind === 'photo' || $broadcast->media_kind === 'video' ? $broadcast->media_kind : 'document';
-        $params['caption'] = $broadcast->text;
+        /* No words under the file: no caption at all (an empty one came out as "null"). */
+        if (trim((string) $broadcast->text) !== '') {
+            $params['caption'] = (string) $broadcast->text;
+        }
 
         if ($broadcast->media_file_id !== null) {
             $result = $api->call($method, [...$params, $field => $broadcast->media_file_id]);
