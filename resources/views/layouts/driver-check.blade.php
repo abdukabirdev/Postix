@@ -34,6 +34,13 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="theme-color" content="#11120f">
 
+        <link rel="manifest" href="/manifest.json">
+    <meta name="theme-color" content="#0f172a">
+    <script>
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('/sw.js');
+        }
+    </script>
     <title>@yield('title', 'Driver Check') · Driver Check</title>
 
     <script>

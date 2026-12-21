@@ -4,7 +4,13 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-
+    <link rel="manifest" href="/manifest.json">
+    <meta name="theme-color" content="#0f172a">
+    <script>
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('/sw.js');
+        }
+    </script>
     <title>{{ $title ?? 'Dashboard' }} | Postix</title>
 
     {{--
@@ -48,11 +54,11 @@
     @include('layouts.toast')
 
     @php
-        use App\Helpers\MenuHelper;
-        $isSuperAdmin = auth()->check() && optional(auth()->user()->role)->name === 'superadmin';
-        
-        $department = $department ?? null;
-        $hasSidebar = true;
+use App\Helpers\MenuHelper;
+$isSuperAdmin = auth()->check() && optional(auth()->user()->role)->name === 'superadmin';
+
+$department = $department ?? null;
+$hasSidebar = true;
     @endphp
 
     <script>
