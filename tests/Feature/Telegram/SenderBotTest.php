@@ -62,6 +62,10 @@ final class SenderBotTest extends TestCase
         (include database_path('migrations/2026_12_04_120000_add_whole_dialog_to_telegram_sender_bot_messages.php'))->up();
         (include database_path('migrations/2026_12_04_180000_add_chat_extras_to_telegram_sender_bot_messages.php'))->up();
         (include database_path('migrations/2026_12_15_100000_create_telegram_bot_payment_tables.php'))->up();
+        (include database_path('migrations/2026_12_21_100000_create_telegram_bot_coupons_and_grants.php'))->up();
+        (include database_path('migrations/2026_12_21_110000_create_telegram_bot_broadcasts.php'))->up();
+        (include database_path('migrations/2026_12_21_120000_create_telegram_bot_owed_replies.php'))->up();
+        (include database_path('migrations/2026_12_21_130000_add_on_payment_to_telegram_sender_bot_users.php'))->up();
 
         /* Our people: the bot lets them in at once. */
         Schema::create('operation_users', function (Blueprint $table): void {

@@ -62,6 +62,9 @@ final class SecurityBotTest extends TestCase
         (include database_path('migrations/2026_12_14_160000_create_telegram_security_bot_users_table.php'))->up();
         (include database_path('migrations/2026_12_15_100000_create_telegram_bot_payment_tables.php'))->up();
         (include database_path('migrations/2026_12_19_120000_add_status_to_telegram_security_bot_users.php'))->up();
+        (include database_path('migrations/2026_12_21_100000_create_telegram_bot_coupons_and_grants.php'))->up();
+        (include database_path('migrations/2026_12_21_110000_create_telegram_bot_broadcasts.php'))->up();
+        (include database_path('migrations/2026_12_21_120000_create_telegram_bot_owed_replies.php'))->up();
 
         $this->storage = sys_get_temp_dir() . '/security-bot-test-' . uniqid();
         $this->app->useStoragePath($this->storage);
@@ -1049,10 +1052,15 @@ final class SecurityBotTest extends TestCase
         $this->webhook(['update_id' => 4, 'callback_query' => $this->press(7006, 'sb:lng:uz')]);
         $this->assertStringContainsString('Nima qilaman', $this->only('editMessageText')['text']);
         $terms = $this->only('sendMessage');
-        $this->assertStringContainsString('Foydalanish shartlari', $terms['text']);
+        /* The short terms (12-21): kept by us, files 30 days, deletion on request, the subscription; one button. */
+        $this->assertStringContainsString('Shartlar', $terms['text']);
+        $this->assertStringContainsString('30 kun', $terms['text']);
+        $this->assertStringContainsString('7 kun', $terms['text']);
+        $this->assertCount(1, $terms['reply_markup']['inline_keyboard']);
         $this->assertSame('sb:agree', $terms['reply_markup']['inline_keyboard'][0][0]['callback_data']);
+        $this->assertSame('🚀 Foydalanishni boshlash', $terms['reply_markup']['inline_keyboard'][0][0]['text']);
 
-        /* «Roziman»: kept with its time and version; the greeting; the profile's messages kept from now on. */
+        /* «Foydalanishni boshlash»: kept with its time and version; the greeting; the profile's messages kept from now on. */
         $this->sent = [];
         $this->webhook(['update_id' => 5, 'callback_query' => $this->press(7006, 'sb:agree')]);
         $person = TelegramSecurityBotUser::query()->where('user_id', 7006)->sole();
@@ -1064,7 +1072,7 @@ final class SecurityBotTest extends TestCase
         $this->webhook(['update_id' => 6, 'business_message' => [...$this->businessMessage('Salom', from: self::CLIENT, id: 2), 'business_connection_id' => 'bc-new']])
             ->assertExactJson(['ok' => true]);
 
-        /* Someone without a profile who says no: nothing; any command brings the terms back. */
+        /* Someone without a profile who says no (the old «Не согласен» under old terms): nothing; any command brings the terms back. */
         $this->sent = [];
         $this->command('/start', 7, from: 5556);
         $this->assertStringContainsString('Выберите язык', $this->only('sendMessage')['text']);
@@ -1079,7 +1087,7 @@ final class SecurityBotTest extends TestCase
         $sends = collect($this->sent)->where('method', 'sendMessage')->values();
         $this->assertCount(2, $sends);
         $this->assertStringContainsString('Что я делаю', $sends[0]['params']['text']);
-        $this->assertStringContainsString('Условия использования', $sends[1]['params']['text']);
+        $this->assertStringContainsString('Приступить к использованию', $sends[1]['params']['text']);
 
         /* Accepted: how to add the bot. */
         $this->sent = [];

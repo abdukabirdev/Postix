@@ -5,6 +5,7 @@ namespace Tests\Feature\Telegram;
 use App\Application\Telegram\Payments\BotPayments;
 use App\Application\Telegram\Payments\BotPaymentSettings;
 use App\Application\Telegram\SecurityBot\SecurityBotAccess;
+use App\Application\Telegram\SecurityBot\SecurityBotHandler;
 use App\Application\Telegram\SecurityBot\SecurityBotOnboarding;
 use App\Application\Telegram\SecurityBot\SecurityBotSettings;
 use App\Application\Telegram\Services\SenderBotDialog;
@@ -14,6 +15,7 @@ use App\Exports\BotPaymentsExport;
 use App\Models\Role;
 use App\Models\Telegram\TelegramBotCard;
 use App\Models\Telegram\TelegramBotOrder;
+use App\Models\Telegram\TelegramBotOwedReply;
 use App\Models\Telegram\TelegramBotSubscription;
 use App\Models\Telegram\TelegramBotTransaction;
 use App\Models\Telegram\TelegramSecurityBotConnection;
@@ -71,6 +73,12 @@ final class BotPaymentsTest extends TestCase
     /** @var \Closure(string, array<string, mixed>): array<string, mixed> */
     private \Closure $paymeAnswer;
 
+    /** Telegram out of reach: every call fails to connect. */
+    private bool $offline = false;
+
+    /** @var list<int> the chats that blocked the bot */
+    private array $blocked = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -91,9 +99,14 @@ final class BotPaymentsTest extends TestCase
             '2026_12_14_120000_add_deletion_notices_to_telegram_security_bot',
             '2026_12_14_140000_add_owner_tools_to_telegram_security_bot',
             '2026_12_14_160000_create_telegram_security_bot_users_table',
+            '2026_12_16_130000_add_retry_times_to_telegram_security_bot_updates',
             '2026_12_15_100000_create_telegram_bot_payment_tables',
             '2026_12_19_100000_create_telegram_bot_cards_table',
             '2026_12_19_120000_add_status_to_telegram_security_bot_users',
+            '2026_12_21_100000_create_telegram_bot_coupons_and_grants',
+            '2026_12_21_110000_create_telegram_bot_broadcasts',
+            '2026_12_21_120000_create_telegram_bot_owed_replies',
+            '2026_12_21_130000_add_on_payment_to_telegram_sender_bot_users',
         ] as $migration) {
             (include database_path("migrations/{$migration}.php"))->up();
         }
@@ -140,6 +153,16 @@ final class BotPaymentsTest extends TestCase
                 $answer = ($this->paymeAnswer)($request['method'], $request['params']);
 
                 return Http::response(isset($answer['error']) ? ['jsonrpc' => '2.0', 'id' => $request['id'], 'error' => $answer['error']] : ['jsonrpc' => '2.0', 'id' => $request['id'], 'result' => $answer]);
+            }
+
+            /* Someone who blocked the bot. */
+            if (in_array((int) ($request->data()['chat_id'] ?? 0), $this->blocked, true)) {
+                return Http::response(['ok' => false, 'error_code' => 403, 'description' => 'Forbidden: bot was blocked by the user'], 403);
+            }
+
+            /* Telegram out of reach (prod 12-21: cURL error 7). */
+            if ($this->offline && str_contains($request->url(), 'api.telegram.org')) {
+                return Http::failedConnection('cURL error 7: Failed to connect to api.telegram.org port 443: Connection refused');
             }
 
             $path = (string) parse_url($request->url(), PHP_URL_PATH);
@@ -446,15 +469,22 @@ final class BotPaymentsTest extends TestCase
         $this->securityWebhook(['update_id' => 3, 'business_message' => $this->businessMessage('Salom', 2)])->assertJsonMissingPath('skipped');
         $this->assertSame(1, TelegramSecurityBotUpdate::query()->where('type', TelegramSecurityBotUpdate::BUSINESS_MESSAGE)->count());
 
-        /* A month later: chats left, then the sweep shuts it and tells once. */
+        /* A month later: shut, but for a week the chats are still kept, nothing told (12-21); the sweep tells once. */
         $this->travel(31)->days();
-        $this->securityWebhook(['update_id' => 4, 'business_message' => $this->businessMessage('Hey', 3)])->assertJson(['skipped' => true]);
+        $this->securityWebhook(['update_id' => 4, 'business_message' => $this->businessMessage('Hey', 3)])->assertJsonMissingPath('skipped');
         $this->assertSame(SecurityBotAccess::EXPIRED, $profile->fresh()->access);
+        $this->assertSame(2, TelegramSecurityBotUpdate::query()->where('type', TelegramSecurityBotUpdate::BUSINESS_MESSAGE)->count());
 
         $this->sent = [];
         $this->assertSame(1, $this->payments()->sweep());
-        $this->assertStringContainsString('Подписка Zanjeer Security закончилась', $this->to(self::OWNER, 'security')[0]['text']);
+        $ended = $this->to(self::OWNER, 'security')[0]['text'];
+        $this->assertStringContainsString('Подписка Zanjeer Security закончилась', $ended);
+        $this->assertStringContainsString('Ещё 7 дней я сохраняю переписки', $ended);
         $this->assertSame(0, $this->payments()->sweep());
+
+        /* The week over: nothing kept any more. */
+        $this->travel(7)->days();
+        $this->securityWebhook(['update_id' => 5, 'business_message' => $this->businessMessage('Late', 4)])->assertJson(['skipped' => true]);
 
         /* Let in for free from the panel: allowed, nothing paid counts any more. */
         $this->signIn();
@@ -474,6 +504,306 @@ final class BotPaymentsTest extends TestCase
         $this->assertSame(SecurityBotAccess::OPERATOR, TelegramSecurityBotConnection::query()->sole()->access);
         $this->assertSame(0, TelegramBotOrder::query()->count());
         $this->assertStringContainsString('Zanjeer Security подключён', $this->to(self::OWNER, 'security')[0]['text']);
+    }
+
+    /* ======================================================== 12-21: the price first, coupons, the quiet week */
+
+    public function test_zanjeer_offers_the_price_right_after_the_start_button_and_a_coupon_lets_in_before_the_bot_is_added(): void
+    {
+        /* /start, the language, what the bot does and the short terms with one button. */
+        $this->securityWebhook($this->ownerSays('/start', 1));
+        $this->assertStringContainsString('Выберите язык', $this->to(self::OWNER, 'security')[0]['text']);
+        $this->securityWebhook($this->ownerPress('sb:lng:ru', 2));
+        $terms = collect($this->to(self::OWNER, 'security'))->last();
+        $this->assertStringContainsString('Данные хранятся у нас', $terms['text']);
+        $this->assertSame('🚀 Приступить к использованию', $terms['reply_markup']['inline_keyboard'][0][0]['text']);
+
+        /* Pressed: the price at once, before the bot is added to a profile. */
+        $this->sent = [];
+        $this->securityWebhook($this->ownerPress('sb:agree', 3));
+        $offer = $this->to(self::OWNER, 'security')[0];
+        $this->assertStringContainsString('Оплатите, затем добавьте бота', $offer['text']);
+        $this->assertStringContainsString('30 дней за <b>30 000 сум</b>', $offer['text']);
+        $this->links($offer);
+        $this->assertCount(2, $offer['reply_markup']['inline_keyboard']);
+        $this->assertSame(0, TelegramSecurityBotConnection::query()->count());
+
+        /* A coupon made in the panel: the price comes with «🎟 Ввести купон». */
+        $this->signIn();
+        $coupon = $this->postJson(route('api.telegram.bot-coupons.store'), ['bot' => 'security', 'code' => 'gift7', 'minutes' => 7 * 1440, 'max_uses' => 1])
+            ->assertOk()
+            ->assertJsonPath('coupon.code', 'GIFT7')
+            ->assertJsonPath('coupon.link', 'https://t.me/zanjeer_security_bot?start=cp_GIFT7');
+
+        $this->sent = [];
+        $this->securityWebhook($this->ownerSays('/start', 4));
+        $offer = $this->to(self::OWNER, 'security')[0];
+        $this->assertSame('sb:coupon', collect($offer['reply_markup']['inline_keyboard'])->last()[0]['callback_data']);
+
+        /* The button, then the code: let in for a week, told how to add the bot; the admin told. */
+        $this->securityWebhook($this->ownerPress('sb:coupon', 5));
+        $this->sent = [];
+        $this->securityWebhook($this->ownerSays('gift7', 6));
+        $told = collect($this->to(self::OWNER, 'security'))->pluck('text')->implode("\n");
+        $this->assertStringContainsString('Купон принят: +7 дней', $told);
+        $this->assertStringContainsString('Как подключить', $told);
+        $this->assertStringContainsString('Купон Zanjeer Security', $this->to(self::ADMIN, 'security')[0]['text']);
+        $this->assertTrue($this->subscription('security', self::OWNER)->active());
+        $this->assertSame(1, $coupon->json('coupon.max_uses'));
+
+        /* The bot added: works at once. */
+        $this->sent = [];
+        $this->securityWebhook(['update_id' => 7, 'business_connection' => $this->connection('bc-1', self::OWNER)]);
+        $this->assertSame(SecurityBotAccess::PAID, TelegramSecurityBotConnection::query()->sole()->access);
+        $this->assertStringContainsString('Zanjeer Security подключён', $this->to(self::OWNER, 'security')[0]['text']);
+
+        /* The same code again: said; another person: the places are over. */
+        $this->sent = [];
+        $this->securityWebhook($this->ownerSays('GIFT7', 8));
+        $this->assertStringContainsString('вы уже использовали', $this->to(self::OWNER, 'security')[0]['text']);
+
+        TelegramSecurityBotUser::query()->create(['user_id' => 7202, 'agreed_at' => now(), 'agreed_version' => SecurityBotOnboarding::TERMS_VERSION, 'language' => 'ru']);
+        $this->sent = [];
+        $this->securityWebhook($this->ownerSays('/start cp_GIFT7', 9, 7202));
+        $this->assertStringContainsString('уже использовали все', $this->to(7202, 'security')[0]['text']);
+        $this->assertNull($this->subscription('security', 7202));
+
+        /* The panel shows who took it. */
+        $this->getJson(route('api.telegram.bot-coupons.show', $coupon->json('coupon.id')) . '?bot=security')
+            ->assertOk()
+            ->assertJsonPath('coupon.used', 1)
+            ->assertJsonPath('uses.0.user_id', self::OWNER);
+    }
+
+    public function test_a_week_after_the_subscription_the_deleted_ones_are_kept_quietly_and_come_after_the_payment(): void
+    {
+        TelegramSecurityBotUser::query()->create(['user_id' => self::OWNER, 'agreed_at' => now(), 'agreed_version' => SecurityBotOnboarding::TERMS_VERSION, 'language' => 'ru']);
+        $this->payments()->grant('security', self::OWNER, 30 * 1440, 'manual');
+        $this->securityWebhook(['update_id' => 1, 'business_connection' => $this->connection('bc-1', self::OWNER)]);
+        $this->securityWebhook(['update_id' => 2, 'business_message' => $this->businessMessage('Narxi 200$', 1)]);
+        $this->securityWebhook(['update_id' => 3, 'business_message' => $this->businessMessage('Manzil Chilonzor', 2)]);
+
+        /* Over two days ago: the deletions are kept, nothing told. */
+        $this->travel(32)->days();
+        $this->sent = [];
+        $this->securityWebhook(['update_id' => 4, 'deleted_business_messages' => ['business_connection_id' => 'bc-1', 'chat' => ['id' => self::CLIENT, 'type' => 'private'], 'message_ids' => [1, 2]]]);
+        $this->assertSame([], $this->to(self::OWNER, 'security'));
+        $this->assertSame(TelegramSecurityBotUpdate::NOTICE_HELD, TelegramSecurityBotUpdate::query()->where('update_id', 4)->value('notice'));
+
+        /* Paid again (time given in the panel): what was held comes at once. */
+        $this->sent = [];
+        $this->signIn();
+        $this->postJson(route('api.telegram.bot-people.time'), ['bot' => 'security', 'ids' => [self::OWNER], 'minutes' => 30 * 1440])->assertOk();
+        $told = collect($this->to(self::OWNER, 'security'))->pluck('text')->implode("\n");
+        $this->assertStringContainsString('Вам добавлено 30 дней', $told);
+        $this->assertStringContainsString('Narxi 200$', $told);
+        $this->assertStringContainsString('Manzil Chilonzor', $told);
+        $this->assertSame(TelegramSecurityBotUpdate::NOTICE_SENT, TelegramSecurityBotUpdate::query()->where('update_id', 4)->value('notice'));
+    }
+
+    public function test_many_held_deletions_come_as_one_summary_with_a_file(): void
+    {
+        TelegramSecurityBotUser::query()->create(['user_id' => self::OWNER, 'agreed_at' => now(), 'agreed_version' => SecurityBotOnboarding::TERMS_VERSION, 'language' => 'ru']);
+        $this->payments()->grant('security', self::OWNER, 1440, 'manual');
+        $this->securityWebhook(['update_id' => 1, 'business_connection' => $this->connection('bc-1', self::OWNER)]);
+
+        foreach (range(1, 5) as $id) {
+            $this->securityWebhook(['update_id' => 1 + $id, 'business_message' => $this->businessMessage('Gap ' . $id, $id)]);
+        }
+
+        $this->travel(3)->days();
+
+        foreach (range(1, 5) as $id) {
+            $this->securityWebhook(['update_id' => 10 + $id, 'deleted_business_messages' => ['business_connection_id' => 'bc-1', 'chat' => ['id' => self::CLIENT, 'type' => 'private'], 'message_ids' => [$id]]]);
+        }
+
+        $this->assertSame(5, TelegramSecurityBotUpdate::query()->where('notice', TelegramSecurityBotUpdate::NOTICE_HELD)->count());
+
+        $this->sent = [];
+        $this->payments()->grant('security', self::OWNER, 1440, 'manual');
+        $file = collect($this->sent)->where('bot', 'security')->firstWhere('method', 'sendDocument');
+        $this->assertNotNull($file);
+        $this->assertStringContainsString('Пока подписки не было', $file['params']['caption'] ?? collect($this->to(self::OWNER, 'security'))->pluck('text')->implode("\n"));
+        $this->assertSame(5, TelegramSecurityBotUpdate::query()->where('notice', TelegramSecurityBotUpdate::NOTICE_LATER)->count());
+        $this->assertCount(0, collect($this->to(self::OWNER, 'security'))->filter(static fn (array $m) => str_contains($m['text'], 'Удалено сообщение')));
+    }
+
+    public function test_the_sender_bot_takes_a_coupon_under_the_price_and_by_its_link(): void
+    {
+        $this->signIn();
+        $code = $this->postJson(route('api.telegram.bot-coupons.store'), ['bot' => 'sender', 'minutes' => 60, 'max_uses' => 5])->assertOk()->json('coupon.code');
+        $this->assertMatchesRegularExpression('/^[A-Z2-9]{8}$/', $code);
+
+        $dialog = $this->app->make(SenderBotDialog::class);
+        $dialog->message($this->api, $this->message('/start'));
+        $this->sent = [];
+        $dialog->callback($this->api, $this->press('lang:ru'));
+        $offer = $this->to(self::PERSON)[0];
+        $this->assertSame('coupon', collect($offer['reply_markup']['inline_keyboard'])->last()[0]['callback_data']);
+
+        /* A wrong code: said, the price again. */
+        $dialog->callback($this->api, $this->press('coupon'));
+        $this->assertSame('coupon', $this->person()->step);
+        $this->sent = [];
+        $dialog->message($this->api, $this->message('NOPE1234'));
+        $this->assertStringContainsString('Такого купона нет', $this->to(self::PERSON)[0]['text']);
+        $this->assertSame(TelegramSenderBotUser::STATUS_PENDING, $this->person()->status);
+
+        /* Typed as it is: in for an hour, told with the menu. */
+        $this->sent = [];
+        $dialog->message($this->api, $this->message(strtolower($code)));
+        $this->assertSame(TelegramSenderBotUser::STATUS_APPROVED, $this->person()->status);
+        $this->assertStringContainsString('Купон принят: +1 час', $this->to(self::PERSON)[0]['text']);
+        $this->assertArrayHasKey('keyboard', $this->to(self::PERSON)[0]['reply_markup']);
+
+        /* A new one by the link: the language first, then the coupon instead of the price. */
+        $other = ['message_id' => 2, 'from' => ['id' => 7404, 'first_name' => 'Vali'], 'chat' => ['id' => 7404, 'type' => 'private'], 'text' => '/start cp_' . $code];
+        $dialog->message($this->api, $other);
+        $this->sent = [];
+        $dialog->callback($this->api, ['id' => 'q2', 'from' => ['id' => 7404, 'first_name' => 'Vali'], 'data' => 'lang:uz', 'message' => ['message_id' => 9, 'chat' => ['id' => 7404], 'text' => 'x']]);
+        $this->assertSame(TelegramSenderBotUser::STATUS_APPROVED, TelegramSenderBotUser::query()->where('telegram_user_id', 7404)->value('status'));
+        $this->assertStringContainsString('Kupon qabul qilindi', $this->to(7404)[0]['text']);
+    }
+
+    public function test_a_mailing_goes_to_its_audience_marks_who_blocked_the_bot_and_can_be_taken_back(): void
+    {
+        $this->signIn();
+        $paying = $this->pending();
+        $this->payments()->grant('sender', self::PERSON, 1440, 'manual');
+        TelegramSenderBotUser::query()->create(['telegram_user_id' => 7505, 'first_name' => 'Free', 'language' => 'ru', 'status' => TelegramSenderBotUser::STATUS_APPROVED]);
+        TelegramSenderBotUser::query()->create(['telegram_user_id' => 7506, 'first_name' => 'Gone', 'language' => 'ru', 'status' => TelegramSenderBotUser::STATUS_APPROVED]);
+        TelegramSenderBotUser::query()->create(['telegram_user_id' => 7507, 'first_name' => 'Banned', 'language' => 'ru', 'status' => TelegramSenderBotUser::STATUS_BLOCKED]);
+        $this->blocked = [7506];
+
+        $index = $this->getJson(route('api.telegram.bot-broadcasts', ['bot' => 'sender']))->assertOk();
+        /* The banned one never counts. */
+        $this->assertSame(['all' => 3, 'paying' => 1, 'waiting' => 0, 'free' => 2], $index->json('audiences'));
+
+        $draft = $this->postJson(route('api.telegram.bot-broadcasts.store'), [
+            'bot' => 'sender', 'text' => '<b>Yangi</b> narxlar', 'audience' => 'free', 'button_text' => 'Sayt', 'button_url' => 'https://example.uz',
+        ])->assertOk()->json('broadcast.id');
+
+        /* The test: to the admin only. */
+        $this->sent = [];
+        $this->postJson(route('api.telegram.bot-broadcasts.test', $draft), ['bot' => 'sender'])->assertOk();
+        $this->assertSame('<b>Yangi</b> narxlar', $this->to(self::ADMIN)[0]['text']);
+        $this->assertSame('https://example.uz', $this->to(self::ADMIN)[0]['reply_markup']['inline_keyboard'][0][0]['url']);
+
+        /* Started: the password first. */
+        $this->postJson(route('api.telegram.bot-broadcasts.start', $draft), ['bot' => 'sender'])->assertStatus(423);
+        $this->postJson(route('api.telegram.bot-broadcasts.start', $draft), ['bot' => 'sender', 'password' => self::PASSWORD])
+            ->assertOk()
+            ->assertJsonPath('broadcast.total', 2);
+
+        $this->sent = [];
+        $this->app->make(\App\Application\Telegram\Payments\BotBroadcasts::class)->run('sender', 20);
+        $shown = $this->getJson(route('api.telegram.bot-broadcasts.show', $draft) . '?bot=sender')->assertOk();
+        $shown->assertJsonPath('broadcast.status', 'done')->assertJsonPath('broadcast.sent', 1)->assertJsonPath('broadcast.blocked', 1);
+        $this->assertSame([], $this->to(self::PERSON));
+        $this->assertSame([], $this->to(7507));
+        $this->assertCount(1, $this->to(7505));
+
+        /* Taken back from everyone it reached. */
+        $this->postJson(route('api.telegram.bot-broadcasts.take-back', $draft), ['bot' => 'sender', 'password' => self::PASSWORD])->assertOk();
+        $this->sent = [];
+        $this->app->make(\App\Application\Telegram\Payments\BotBroadcasts::class)->run('sender', 20);
+        $this->assertCount(1, collect($this->sent)->where('method', 'deleteMessage'));
+        $this->getJson(route('api.telegram.bot-broadcasts.show', $draft) . '?bot=sender')->assertJsonPath('broadcast.status', 'deleted')->assertJsonPath('broadcast.removed', 1);
+    }
+
+    public function test_the_sender_bot_answers_once_what_it_owed_while_telegram_was_out_of_reach(): void
+    {
+        $service = $this->app->make(\App\Application\Telegram\Services\SenderBotService::class);
+        $this->offline = true;
+
+        foreach (range(1, 3) as $id) {
+            try {
+                $service->handleUpdate(['update_id' => $id, 'message' => $this->message('/start')]);
+            } catch (\Throwable) {
+                /* The webhook logs it and answers Telegram 200. */
+            }
+        }
+
+        $this->assertSame(1, TelegramBotOwedReply::query()->where('bot', 'sender')->count());
+
+        $this->offline = false;
+        $this->travel(2)->minutes();
+        $this->sent = [];
+        $this->assertSame(1, $service->retryOwed($this->api));
+        $this->assertCount(1, $this->to(self::PERSON));
+        $this->assertSame(0, TelegramBotOwedReply::query()->count());
+    }
+
+    public function test_the_panel_puts_free_people_on_the_payment_gives_time_and_sends_the_bill(): void
+    {
+        /* An old free one of the sender bot. */
+        $person = $this->pending();
+        $person->forceFill(['status' => TelegramSenderBotUser::STATUS_APPROVED])->save();
+        $this->signIn();
+
+        $this->getJson(route('api.telegram.bot-people', ['bot' => 'sender']))
+            ->assertOk()
+            ->assertJsonPath('people.0.status', 'allowed')
+            ->assertJsonPath('people.0.state', 'free')
+            ->assertJsonPath('counts.free', 1);
+
+        /* Time is not for the free ones. */
+        $this->postJson(route('api.telegram.bot-people.time'), ['bot' => 'sender', 'ids' => [self::PERSON], 'minutes' => 10])->assertStatus(422);
+
+        /* On the payment: shut, told with the price. */
+        $this->sent = [];
+        $this->postJson(route('api.telegram.bot-people.status'), ['bot' => 'sender', 'ids' => [self::PERSON], 'status' => 'pay'])->assertOk();
+        $person->refresh();
+        $this->assertTrue($person->on_payment);
+        $this->assertSame(TelegramSenderBotUser::STATUS_PENDING, $person->status);
+        $this->assertStringContainsString('50 000 сум', $this->to(self::PERSON)[0]['text']);
+
+        /* 10 minutes as a gift: in, told. */
+        $this->sent = [];
+        $this->postJson(route('api.telegram.bot-people.time'), ['bot' => 'sender', 'ids' => [self::PERSON], 'minutes' => 10])->assertOk();
+        $this->assertSame(TelegramSenderBotUser::STATUS_APPROVED, $person->fresh()->status);
+        $this->assertStringContainsString('Вам добавлено 10 минут', $this->to(self::PERSON)[0]['text']);
+        $this->getJson(route('api.telegram.bot-people', ['bot' => 'sender']))->assertJsonPath('people.0.state', 'active');
+
+        /* The bill again. */
+        $this->sent = [];
+        $this->postJson(route('api.telegram.bot-people.offer'), ['bot' => 'sender', 'ids' => [self::PERSON]])->assertOk();
+        $this->assertStringContainsString('Подписка действует до', $this->to(self::PERSON)[0]['text']);
+
+        /* Zanjeer: someone who never added the bot, put on the payment - told in their chat with the bot. */
+        TelegramSecurityBotUser::query()->create(['user_id' => self::OWNER, 'agreed_at' => now(), 'agreed_version' => SecurityBotOnboarding::TERMS_VERSION, 'language' => 'ru']);
+        $this->getJson(route('api.telegram.bot-people', ['bot' => 'security']))->assertJsonPath('people.0.state', 'waiting');
+        $this->sent = [];
+        $this->postJson(route('api.telegram.bot-people.status'), ['bot' => 'security', 'ids' => [self::OWNER], 'status' => 'allowed'])->assertOk();
+        $this->assertStringContainsString('Доступ открыт', $this->to(self::OWNER, 'security')[0]['text']);
+        $this->sent = [];
+        $this->postJson(route('api.telegram.bot-people.status'), ['bot' => 'security', 'ids' => [self::OWNER], 'status' => 'pay'])->assertOk();
+        $this->assertStringContainsString('30 000 сум', $this->to(self::OWNER, 'security')[0]['text']);
+    }
+
+    public function test_a_start_that_found_telegram_out_of_reach_is_answered_once_later(): void
+    {
+        TelegramSecurityBotUser::query()->create(['user_id' => self::OWNER, 'agreed_at' => now(), 'agreed_version' => SecurityBotOnboarding::TERMS_VERSION, 'language' => 'ru']);
+
+        /* Telegram out of reach: five /start, no answer. */
+        $this->offline = true;
+
+        foreach (range(1, 5) as $id) {
+            $this->securityWebhook($this->ownerSays('/start', $id));
+        }
+
+        $this->assertSame(1, TelegramBotOwedReply::query()->count());
+        $this->assertSame([], $this->to(self::OWNER, 'security'));
+
+        /* Back: one answer, the price; nothing owed any more. */
+        $this->offline = false;
+        $this->travel(2)->minutes();
+        $this->sent = [];
+        $this->assertSame(1, $this->app->make(SecurityBotHandler::class)->retryOwed());
+        $answers = $this->to(self::OWNER, 'security');
+        $this->assertCount(1, $answers);
+        $this->assertStringContainsString('30 000 сум', $answers[0]['text']);
+        $this->assertSame(0, TelegramBotOwedReply::query()->count());
     }
 
     /* ======================================================== the panel, the report */
@@ -824,6 +1154,69 @@ final class BotPaymentsTest extends TestCase
         $this->assertSame('sub-id:sub-test-key', $this->paymeCalls[3]['auth']);
     }
 
+    /**
+     * Click and Payme switched on the page for one bot (the owner, 12-21):
+     * off - the bot no longer shows it (Payme's card goes with it); off
+     * needs the password, on does not; the last way that works is never
+     * switched off while the bot asks for money; with the payment off the
+     * switches are free to change.
+     */
+    public function test_click_or_payme_is_switched_off_for_one_bot(): void
+    {
+        $this->signIn();
+        $this->subscribeCashier();
+        $settings = $this->app->make(BotPaymentSettings::class);
+        $texts = fn (string $bot): array => collect($this->payments()->buttons($bot, self::PERSON, 'ru'))->flatten(1)->pluck('text')->all();
+
+        $this->getJson(route('api.telegram.bot-payments', ['bot' => 'sender']))
+            ->assertOk()
+            ->assertJsonPath('settings.bots.sender.use_click', true)
+            ->assertJsonPath('settings.bots.sender.use_payme', true)
+            ->assertJsonPath('settings.bots.sender.payme_ready', true);
+        $this->assertContains(__('bot_payments.btn_payme', [], 'ru'), $texts('sender'));
+        $this->assertContains(__('bot_payments.btn_card', [], 'ru'), $texts('sender'));
+
+        /* Payme off for the sender bot: asked for the password, then off - its link and the card go, Click stays; Zanjeer keeps Payme. */
+        $off = ['bots' => ['sender' => ['use_payme' => false]]];
+        $this->patchJson(route('api.telegram.bot-payments.update'), $off)->assertStatus(423)->assertJsonPath('password_required', true);
+        $this->assertTrue($settings->bot('sender')['use_payme']);
+
+        $this->patchJson(route('api.telegram.bot-payments.update'), [...$off, 'password' => self::PASSWORD])
+            ->assertOk()
+            ->assertJsonPath('settings.bots.sender.use_payme', false)
+            ->assertJsonPath('settings.bots.sender.ready', true);
+        $this->assertSame([__('bot_payments.btn_click', [], 'ru')], $texts('sender'));
+        $this->assertContains(__('bot_payments.btn_payme', [], 'ru'), $texts('security'));
+        $this->assertSame(50000, $settings->bot('sender')['price']);
+
+        /* Click is the last one now: refused, even with the password - the bot would let everyone in for free. */
+        $this->patchJson(route('api.telegram.bot-payments.update'), ['bots' => ['sender' => ['use_click' => false]], 'password' => self::PASSWORD])
+            ->assertStatus(422)
+            ->assertJsonPath('message', __('driver_check.bot_payments.messages.methods_last'));
+        $this->assertTrue($settings->bot('sender')['use_click']);
+        $this->assertTrue($settings->ready('sender'));
+
+        /* On again: no password. */
+        $this->patchJson(route('api.telegram.bot-payments.update'), ['bots' => ['sender' => ['use_payme' => true]]])->assertOk();
+        $this->assertContains(__('bot_payments.btn_payme', [], 'ru'), $texts('sender'));
+
+        /* Click off for Zanjeer only: the sender bot keeps its Click. */
+        $this->patchJson(route('api.telegram.bot-payments.update'), ['bots' => ['security' => ['use_click' => false]], 'password' => self::PASSWORD])->assertOk();
+        $this->assertNotContains(__('bot_payments.btn_click', [], 'ru'), $texts('security'));
+        $this->assertContains(__('bot_payments.btn_click', [], 'ru'), $texts('sender'));
+
+        /* With the payment off nothing is lost: both may go off (still with the password), and the bot then asks for nothing. */
+        $settings->save(['bots' => ['sender' => ['enabled' => false]]]);
+        $this->patchJson(route('api.telegram.bot-payments.update'), ['bots' => ['sender' => ['use_click' => false, 'use_payme' => false]], 'password' => self::PASSWORD])->assertOk();
+        $this->assertSame([], $this->payments()->buttons('sender', self::PERSON, 'ru'));
+
+        /* Turning the payment on with no way to pay: saved, but the panel says it will not work. */
+        $this->patchJson(route('api.telegram.bot-payments.update'), ['bots' => ['sender' => ['enabled' => true]]])
+            ->assertOk()
+            ->assertJsonPath('message', __('driver_check.bot_payments.messages.saved_not_ready'));
+        $this->assertFalse($settings->ready('sender'));
+    }
+
     /* ======================================================== helpers */
 
     private function subscribeCashier(): void
@@ -1002,6 +1395,29 @@ final class BotPaymentsTest extends TestCase
             'date' => 1765700100,
             'text' => $text,
         ];
+    }
+
+    /** A message of the owner (or $from) in their own chat with the profile bot. */
+    private function ownerSays(string $text, int $updateId, int $from = self::OWNER): array
+    {
+        return ['update_id' => $updateId, 'message' => [
+            'message_id' => $updateId,
+            'from' => ['id' => $from, 'is_bot' => false, 'first_name' => 'Owner', 'language_code' => 'ru'],
+            'chat' => ['id' => $from, 'type' => 'private'],
+            'date' => now()->getTimestamp(),
+            'text' => $text,
+        ]];
+    }
+
+    /** A button the owner pressed in their chat with the profile bot. */
+    private function ownerPress(string $data, int $updateId): array
+    {
+        return ['update_id' => $updateId, 'callback_query' => [
+            'id' => 'q' . $updateId,
+            'from' => ['id' => self::OWNER, 'is_bot' => false, 'first_name' => 'Owner', 'language_code' => 'ru'],
+            'data' => $data,
+            'message' => ['message_id' => 50, 'chat' => ['id' => self::OWNER, 'type' => 'private'], 'date' => now()->getTimestamp(), 'text' => 'x'],
+        ]];
     }
 
     private function signIn(): void
