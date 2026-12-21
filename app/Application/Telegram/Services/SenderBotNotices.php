@@ -15,6 +15,9 @@ use Throwable;
  * account (a plain private message, no buttons: those are in the panel
  * and, once the admin has pressed Start there, in the bot itself). Run by
  * the listener chosen in the panel, on its tick.
+ *
+ * Not while the bot asks for money (the owner, 12-21: "хватит и после
+ * оплаты"): nobody waits for the admin then, the payment is told instead.
  */
 final class SenderBotNotices
 {
@@ -39,6 +42,10 @@ final class SenderBotNotices
         }
 
         $this->test($telegram, $admin);
+
+        if (app(SenderBotPayments::class)->ready()) {
+            return;
+        }
 
         $waiting = TelegramSenderBotUser::query()
             ->where('status', TelegramSenderBotUser::STATUS_PENDING)

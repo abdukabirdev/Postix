@@ -168,8 +168,6 @@ return [
         'refunded' => "↩️ <b>Платёж возвращён</b> — :price\u{00A0}сум.\n📅 Подписка теперь до <b>:until</b>.",
         'refunded_off' => "↩️ <b>Платёж возвращён</b> — :price\u{00A0}сум.\n🔒 Подписка закрыта.\n\n🔄 Чтобы я снова работал: :period — <b>:price\u{00A0}сум</b> 👇",
         'card_failed' => "⚠️ <b>Не удалось списать :price\u{00A0}сум</b> с карты :card\nПодписка не продлена.\n\n💳 Проверьте баланс карты или оплатите иначе:\n🗓 :period — <b>:price\u{00A0}сум</b> 👇",
-        'allow_free' => '✅ Пропустить бесплатно',
-        'admin_waits' => '💳 Ждёт оплаты подписки. «Пропустить бесплатно» — открыть без оплаты.',
         'admin_paid' => "💳 <b>Оплата Zanjeer Security</b>: :price сум (:provider)\n:who :username\nID <code>:id</code>\nДо :until",
         'admin_coupon' => "🎟 <b>Купон Zanjeer Security</b>: +:time\n:who :username\nID <code>:id</code>\nДо :until",
         'admin_closed_paid' => "⚠️ <b>Оплатил закрытый вами профиль</b>: :price сум (:provider)\n:who :username\nID <code>:id</code>\nДоступ остаётся закрытым — откройте его в панели или верните деньги.",

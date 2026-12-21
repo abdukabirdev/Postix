@@ -88,17 +88,6 @@ final class SecurityBotPayments implements BotPaymentTarget
         });
     }
 
-    /** What the admin's request says now: waits for the payment, the free button. */
-    public function adminLine(): string
-    {
-        return $this->ready() ? "\n\n" . __('security_bot.pay.admin_waits', [], 'ru') : '';
-    }
-
-    public function allowLabel(): string
-    {
-        return __($this->ready() ? 'security_bot.pay.allow_free' : 'security_bot.buttons.allow', [], 'ru');
-    }
-
     /** Only the ones on the payment: not ours, not let in free, not denied or banned (12-19). */
     public function canPay(int $userId): bool
     {

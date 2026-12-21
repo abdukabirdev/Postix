@@ -92,12 +92,6 @@ final class SenderBotPayments implements BotPaymentTarget
         return $this->payments->lapse(self::BOT, $user->telegram_user_id);
     }
 
-    /** The admin of the bot asked to let in, as the request goes now. */
-    public function adminLine(): string
-    {
-        return $this->ready() ? "\n\n" . __('sender_bot.pay.admin_waits', [], SenderBotDialog::ADMIN_LOCALE) : '';
-    }
-
     /** The admin let the person in for free: what they paid stops counting. */
     public function letInFree(TelegramSenderBotUser $user): void
     {

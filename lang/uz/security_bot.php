@@ -168,8 +168,6 @@ return [
         'refunded' => "↩️ <b>To'lov qaytarildi</b> — :price\u{00A0}so'm.\n📅 Obuna endi <b>:until</b> gacha.",
         'refunded_off' => "↩️ <b>To'lov qaytarildi</b> — :price\u{00A0}so'm.\n🔒 Obuna yopildi.\n\n🔄 Qayta ishlashim uchun: :period — <b>:price\u{00A0}so'm</b> 👇",
         'card_failed' => "⚠️ <b>:card kartadan :price\u{00A0}so'm yechib bo'lmadi</b>\nObuna uzaytirilmadi.\n\n💳 Karta balansini tekshiring yoki boshqa usulda to'lang:\n🗓 :period — <b>:price\u{00A0}so'm</b> 👇",
-        'allow_free' => "✅ Bepul o'tkazish",
-        'admin_waits' => "💳 Obuna to'lovini kutmoqda. «Bepul o'tkazish» — to'lovsiz ochish.",
         'admin_paid' => "💳 <b>Zanjeer Security to'lovi</b>: :price so'm (:provider)\n:who :username\nID <code>:id</code>\n:until gacha",
         'admin_coupon' => "🎟 <b>Zanjeer Security kuponi</b>: +:time\n:who :username\nID <code>:id</code>\n:until gacha",
         'admin_closed_paid' => "⚠️ <b>Siz yopgan profil to'ladi</b>: :price so'm (:provider)\n:who :username\nID <code>:id</code>\nKirish yopiq qoladi — panelda oching yoki pulni qaytaring.",

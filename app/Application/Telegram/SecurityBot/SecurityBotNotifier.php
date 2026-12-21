@@ -378,27 +378,30 @@ final class SecurityBotNotifier
 
     /**
      * The admin's request with the two buttons (not for one put on the
-     * payment by hand: the admin has decided already).
+     * payment by hand: the admin has decided already). Not while the bot
+     * asks for money either (the owner, 12-21: "не хочу получать нотиф
+     * каждый раз, хватит и после оплаты"): the payment is told instead, a
+     * free pass is on the panel.
      *
      * @return string|null why it did not reach the admin
      */
     public function askAdmin(TelegramSecurityBotConnection $connection): ?string
     {
-        $admin = SecurityBotAccess::status($connection->user_id) === SecurityBotAccess::STATUS_PAY ? null : $this->access->adminId();
+        $admin = SecurityBotAccess::status($connection->user_id) === SecurityBotAccess::STATUS_PAY || app(SecurityBotPayments::class)->ready()
+            ? null
+            : $this->access->adminId();
 
         if ($admin === null) {
             return null;
         }
-
-        $payments = app(SecurityBotPayments::class);
 
         try {
             $this->out->text($admin, __('security_bot.request', [
                 'who' => SecurityBotOut::person($connection->user_id, $connection->name),
                 'username' => $connection->username !== null ? '@' . SecurityBotOut::e($connection->username) : '',
                 'id' => $connection->user_id,
-            ], 'ru') . $payments->adminLine(), SecurityBotOut::keyboard([[
-                SecurityBotOut::button($payments->allowLabel(), 'sb:acc:' . $connection->id . ':1'),
+            ], 'ru'), SecurityBotOut::keyboard([[
+                SecurityBotOut::button(__('security_bot.buttons.allow', [], 'ru'), 'sb:acc:' . $connection->id . ':1'),
                 SecurityBotOut::button(__('security_bot.buttons.deny', [], 'ru'), 'sb:acc:' . $connection->id . ':0'),
             ]]));
         } catch (BotApiError $e) {

@@ -251,8 +251,6 @@ return [
         'refunded' => "↩️ <b>Платёж возвращён</b> — :price\u{00A0}сум.\n📅 Подписка теперь до <b>:until</b>.",
         'refunded_off' => "↩️ <b>Платёж возвращён</b> — :price\u{00A0}сум.\n🔒 Подписка закрыта.\n\n🔄 Чтобы вернуть доступ: :period — <b>:price\u{00A0}сум</b> 👇",
         'card_failed' => "⚠️ <b>Не удалось списать :price\u{00A0}сум</b> с карты :card\nПодписка не продлена.\n\n💳 Проверьте баланс карты или оплатите иначе:\n🗓 :period — <b>:price\u{00A0}сум</b> 👇",
-        'btn_free' => '✅ Пропустить бесплатно',
-        'admin_waits' => "💳 Ждёт оплаты подписки. «Пропустить бесплатно» — открыть доступ без оплаты.",
         'admin_paid' => "💳 Оплата: :price сум (:provider)\n:name\n:usernameID :id\nДоступ до :until",
         'admin_coupon' => "🎟 Купон: +:time\n:name\n:usernameID :id\nДоступ до :until",
         'admin_blocked_paid' => "⚠️ Заблокированный оплатил :price сум (:provider)\n:name\n:usernameID :id\nДоступ остаётся закрытым — разблокируйте его в панели или верните деньги.",

@@ -802,23 +802,26 @@ final class SenderBotDialog
      * The request also comes to the admin in the bot itself, with the two
      * buttons - if the admin has pressed Start in it (Telegram refuses
      * otherwise, and the listener's notice is there anyway).
+     *
+     * Not while the bot asks for money (the owner, 12-21: "не хочу получать
+     * нотиф каждый раз, хватит и после оплаты"): the person pays by themself,
+     * the admin hears of the payment; a free pass is on the panel.
      */
     private function askAdmin(BotApi $api, TelegramSenderBotUser $user): void
     {
         $admin = $this->settings->adminId();
+        $payments = $this->payments();
 
-        if ($admin === null || ! $this->settings->notify()['via_bot'] || $admin === $user->telegram_user_id) {
+        if ($admin === null || ! $this->settings->notify()['via_bot'] || $admin === $user->telegram_user_id || $payments->ready()) {
             return;
         }
 
-        $payments = $this->payments();
-
         $this->quietly(fn () => $api->call('sendMessage', [
             'chat_id' => $admin,
-            'text' => self::requestText($user, withLink: true) . $payments->adminLine(),
+            'text' => self::requestText($user, withLink: true),
             'link_preview_options' => ['is_disabled' => true],
             'reply_markup' => ['inline_keyboard' => [[
-                ['text' => __($payments->ready() ? 'sender_bot.pay.btn_free' : 'sender_bot.btn_approve', [], self::ADMIN_LOCALE), 'callback_data' => 'adm:ok:' . $user->id],
+                ['text' => __('sender_bot.btn_approve', [], self::ADMIN_LOCALE), 'callback_data' => 'adm:ok:' . $user->id],
                 ['text' => __('sender_bot.btn_reject', [], self::ADMIN_LOCALE), 'callback_data' => 'adm:no:' . $user->id],
             ]]],
         ]));
