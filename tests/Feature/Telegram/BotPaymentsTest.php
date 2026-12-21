@@ -58,6 +58,8 @@ final class BotPaymentsTest extends TestCase
 
     private const CLIENT = 8002;
 
+    private const PASSWORD = 'panel-secret';
+
     /** @var list<array{bot: string, method: string, params: array<string, mixed>}> */
     private array $sent = [];
 
@@ -492,11 +494,18 @@ final class BotPaymentsTest extends TestCase
             ->assertJsonPath('subscriptions.0.name', 'Ali');
 
         /* The price changes; keys sent by the panel change nothing (.env only). */
-        $this->patchJson(route('api.telegram.bot-payments.update'), [
+        $change = [
             'bots' => ['sender' => ['enabled' => true, 'price' => 60000, 'days' => 30]],
             'click' => ['secret_key' => 'typed-in-panel'],
             'fiscal' => ['code' => '10305008003000000', 'package_code' => null],
-        ])->assertOk()->assertJsonPath('message', __('driver_check.bot_payments.messages.saved'));
+        ];
+
+        /* A new price only with the password (ActionPassword): asked, then wrong, nothing changed. */
+        $this->patchJson(route('api.telegram.bot-payments.update'), $change)->assertStatus(423)->assertJsonPath('password_required', true);
+        $this->patchJson(route('api.telegram.bot-payments.update'), [...$change, 'password' => 'wrong'])->assertStatus(423)->assertJsonPath('wrong', true);
+        $this->assertSame(50000, $this->app->make(BotPaymentSettings::class)->bot('sender')['price']);
+
+        $this->patchJson(route('api.telegram.bot-payments.update'), [...$change, 'password' => self::PASSWORD])->assertOk()->assertJsonPath('message', __('driver_check.bot_payments.messages.saved'));
         $settings = $this->app->make(BotPaymentSettings::class);
         $this->assertSame(self::CLICK_SECRET, $settings->current()['click']['secret_key']);
         $this->assertSame(60000, $settings->bot('sender')['price']);
@@ -1018,6 +1027,7 @@ final class BotPaymentsTest extends TestCase
         });
 
         $role = Role::query()->create(['name' => 'driverCheck']);
-        $this->actingAs(User::query()->create(['name' => 'Checker', 'role_id' => $role->id]));
+        /* The password confirms the dangerous actions (ActionPassword). */
+        $this->actingAs(User::query()->create(['name' => 'Checker', 'role_id' => $role->id, 'password' => self::PASSWORD]));
     }
 }

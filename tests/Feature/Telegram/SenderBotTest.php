@@ -39,6 +39,8 @@ final class SenderBotTest extends TestCase
 
     private const PERSON = 7001;
 
+    private const PASSWORD = 'panel-secret';
+
     /** @var list<array{method: string, params: array<string, mixed>}> */
     private array $sent = [];
 
@@ -294,7 +296,9 @@ final class SenderBotTest extends TestCase
         $this->group(-1001, true);
         $this->answers['getChat'] = fn () => ['ok' => false, 'error_code' => 400, 'description' => 'Bad Request: PEER_ID_INVALID'];
 
-        $message = $this->putJson(route('api.telegram.sender-bot.connect'), ['token' => $new])->assertOk()->json('message');
+        /* Another bot in place of the working one: only with the password. */
+        $this->putJson(route('api.telegram.sender-bot.connect'), ['token' => $new])->assertStatus(423);
+        $message = $this->putJson(route('api.telegram.sender-bot.connect'), ['token' => $new, 'password' => self::PASSWORD])->assertOk()->json('message');
 
         /* At once which groups the new bot is not in. */
         $this->assertStringContainsString(__('driver_check.sender_bot.messages.groups_missing', ['count' => 1]), $message);
@@ -1467,7 +1471,8 @@ final class SenderBotTest extends TestCase
         });
 
         $role = Role::query()->create(['name' => 'driverCheck']);
-        $this->actingAs(User::query()->create(['name' => 'Checker', 'role_id' => $role->id]));
+        /* The password confirms the dangerous actions (ActionPassword). */
+        $this->actingAs(User::query()->create(['name' => 'Checker', 'role_id' => $role->id, 'password' => self::PASSWORD]));
     }
 
     /** What went into the groups (negative chat ids), copied or sent anew. */

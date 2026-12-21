@@ -39,6 +39,8 @@ final class SecurityBotTest extends TestCase
 
     private const CLIENT = 8002;
 
+    private const PASSWORD = 'panel-secret';
+
     /** @var list<array{method: string, params: array<string, mixed>}> */
     private array $sent = [];
 
@@ -252,10 +254,10 @@ final class SecurityBotTest extends TestCase
             'business' => true,
         ]);
 
-        $this->patchJson(route('api.telegram.security-bot.update'), ['enabled' => false])->assertOk();
+        $this->patchJson(route('api.telegram.security-bot.update'), ['enabled' => false, 'password' => self::PASSWORD])->assertOk();
         $this->assertFalse($this->app->make(SecurityBotSettings::class)->enabled());
 
-        $this->deleteJson(route('api.telegram.security-bot.disconnect'))->assertOk();
+        $this->deleteJson(route('api.telegram.security-bot.disconnect'), ['password' => self::PASSWORD])->assertOk();
         $this->assertNull($this->app->make(SecurityBotSettings::class)->token());
     }
 
@@ -1211,6 +1213,44 @@ final class SecurityBotTest extends TestCase
         $this->assertFalse($users['Owner Ali']['in_base']);
     }
 
+    public function test_turning_the_bot_off_or_taking_its_token_needs_the_password(): void
+    {
+        $this->signIn();
+        $this->connected();
+        $settings = $this->app->make(SecurityBotSettings::class);
+
+        /* No password: asked for it, the bot stays on. A wrong one: asked again. */
+        $this->patchJson(route('api.telegram.security-bot.update'), ['enabled' => false])
+            ->assertStatus(423)
+            ->assertJson(['password_required' => true, 'wrong' => false, 'message' => __('driver_check.password.needed')]);
+        $this->patchJson(route('api.telegram.security-bot.update'), ['enabled' => false, 'password' => 'nope'])
+            ->assertStatus(423)
+            ->assertJson(['password_required' => true, 'wrong' => true]);
+        $this->assertTrue($settings->enabled());
+
+        /* The right one: off. On again needs none. */
+        $this->patchJson(route('api.telegram.security-bot.update'), ['enabled' => false, 'password' => self::PASSWORD])->assertOk();
+        $this->assertFalse($settings->enabled());
+        $this->patchJson(route('api.telegram.security-bot.update'), ['enabled' => true])->assertOk();
+        $this->assertTrue($settings->enabled());
+
+        /* The token taken off, another bot in its place, the deleted-message notices off: the same. */
+        $this->deleteJson(route('api.telegram.security-bot.disconnect'))->assertStatus(423);
+        $this->putJson(route('api.telegram.security-bot.connect'), ['token' => self::TOKEN])->assertStatus(423);
+        $this->patchJson(route('api.telegram.security-bot.options'), ['deleted' => false, 'own' => false])->assertStatus(423);
+        $this->patchJson(route('api.telegram.security-bot.options'), ['deleted' => true, 'own' => true])->assertOk();
+        $this->assertNotNull($settings->token());
+        $this->assertTrue($settings->options()['deleted']);
+
+        /* Five wrong ones: wait, the right one too. */
+        foreach (range(1, 5) as $try) {
+            $this->patchJson(route('api.telegram.security-bot.update'), ['enabled' => false, 'password' => 'nope' . $try])->assertStatus(423);
+        }
+
+        $this->patchJson(route('api.telegram.security-bot.update'), ['enabled' => false, 'password' => self::PASSWORD])->assertStatus(429);
+        $this->assertTrue($settings->enabled());
+    }
+
     /** People who have accepted the bot's terms already. */
     private function agreed(int ...$userIds): void
     {
@@ -1360,6 +1400,7 @@ final class SecurityBotTest extends TestCase
 
         $role = Role::query()->create(['name' => 'driverCheck']);
 
-        $this->actingAs(User::query()->create(['name' => 'Checker', 'role_id' => $role->id]));
+        /* The password confirms the dangerous actions (ActionPassword). */
+        $this->actingAs(User::query()->create(['name' => 'Checker', 'role_id' => $role->id, 'password' => self::PASSWORD]));
     }
 }
