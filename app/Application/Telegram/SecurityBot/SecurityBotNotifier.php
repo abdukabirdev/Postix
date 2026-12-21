@@ -167,7 +167,8 @@ final class SecurityBotNotifier
         }
 
         $silent = match (true) {
-            ! SecurityBotAccess::granted($connection->access) => TelegramSecurityBotUpdate::NOTICE_OFF,
+            /* The week after the paid month: kept, told after the payment (SecurityBotGrace). */
+            ! SecurityBotAccess::granted($connection->access) => SecurityBotGrace::keeps($connection) ? TelegramSecurityBotUpdate::NOTICE_HELD : TelegramSecurityBotUpdate::NOTICE_OFF,
             $this->prefs->on($connection, 'paused') => TelegramSecurityBotUpdate::NOTICE_PAUSED,
             $this->prefs->isMuted($connection, $row->chat_id) => TelegramSecurityBotUpdate::NOTICE_MUTED,
             default => null,

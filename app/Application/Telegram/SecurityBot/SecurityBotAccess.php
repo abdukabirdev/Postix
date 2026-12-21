@@ -245,10 +245,16 @@ final class SecurityBotAccess
 
     private function operator(TelegramSecurityBotConnection $connection): ?OperationUser
     {
-        $username = ltrim(strtolower((string) $connection->username), '@');
+        return self::operatorOf($connection->user_id, $connection->username);
+    }
+
+    /** One of ours (OperationUser) by the Telegram id or the @username - with a profile or not yet. */
+    public static function operatorOf(int $userId, ?string $username): ?OperationUser
+    {
+        $username = ltrim(strtolower((string) $username), '@');
 
         return OperationUser::query()
-            ->where('telegram_id', $connection->user_id)
+            ->where('telegram_id', $userId)
             ->when($username !== '', fn ($query) => $query->orWhereRaw("LOWER(REPLACE(telegram_username, '@', '')) = ?", [$username]))
             ->first();
     }

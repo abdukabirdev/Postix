@@ -53,7 +53,8 @@ return [
     'open_settings' => '⚙️ Sozlamalarni ochish',
     'choose_language' => "🌐 <b>Tilni tanlang</b>\n<b>Выберите язык</b>",
     'about' => "🛡 <b>Zanjeer Security</b> — Telegram’dagi shaxsiy yozishmalaringiz himoyasi.\n\n<b>Nima qilaman:</b>\n🗑 Suhbatdosh o‘chirgan xabarlarni yuboraman — matn, rasm, ovozli xabar, fayl\n✏️ Xabar o‘zgartirilishidan oldin nima yozilganini ko‘rsataman\n⚠️ Xavfli fayllar (.apk), SMS kodni so‘rash va firibgar havolalar haqida ogohlantiraman\n🧹 Ko‘p xabar birdan o‘chirilsa — hammasini bitta faylda yuboraman\n📄 Buyruq bilan yozishmani fayl qilib beraman\n\nMen Telegram’ning «Chatlarni avtomatlashtirish» bo‘limi orqali ulanaman va faqat profilingizning shaxsiy yozishmalarini ko‘raman. Guruh va kanallarni ko‘rmayman.",
-    'terms' => "📄 <b>Foydalanish shartlari</b>\n\n1. Bot siz ulagan shaxsiy yozishmalardagi xabarlarni saqlaydi: matnlar — muddatsiz, fayllar (rasm, video, ovozli xabar 20 MB gacha) — 30 kun.\n2. Ma’lumotlar Zanjeer Security serverida saqlanadi. Saqlangan yozishmalarni — barcha xabarlar, jumladan o‘chirilgan va tahrirlanganlari, hamda fayllarni — siz va kompaniya administratori ish panelida ko‘radi. Uchinchi shaxslarga berilmaydi.\n3. Bot uchun yozishmalarni o‘zingiz tanlaysiz va suhbatdoshlar xabarlarini saqlash uchun o‘zingiz javob berasiz.\n4. Telegram xabarni kim o‘chirganini aytmaydi: shaxsiy yozishmada har ikki tomon istalgan xabarni ikkalasida ham o‘chira oladi.\n5. Istalgan vaqtda: /stop — pauza, botni «Chatlarni avtomatlashtirish»dan olib tashlash — uzish. Uzilgandan keyin saqlanganlar qoladi: matnlar — muddatsiz, fayllar — 30 kun.\n\n«✅ Roziman» tugmasini bosib, siz ushbu shartlarni qabul qilasiz.",
+    /* The owner, 12-21: short - kept by us, files 30 days, deletion on request, and how the subscription works; one button. */
+    'terms' => "📄 <b>Shartlar</b>\n• Ma’lumotlar bizda, Zanjeer Security serverida saqlanadi. Fayllar — 30 kun.\n• Ma’lumotlaringizni o‘chirishni so‘rashingiz mumkin.\n\n💳 <b>Obuna</b>\n• Bot to‘lovdan va profilga ulangandan keyin ishlaydi.\n• Obuna tugasa — yana :grace kun yozishmalarni saqlayman, lekin hech narsa yubormayman. To‘lasangiz — yig‘ilganini darhol yuboraman (ko‘p bo‘lsa — bitta faylda).\n\n«🚀 Foydalanishni boshlash» tugmasini bosib, shartlarga rozilik bildirasiz.",
     'agreed' => '✅ <b>Shartlarni qabul qildingiz</b> · :time',
     'declined' => "❌ <b>Shartlarni qabul qilmadingiz</b>\nRoziligingizsiz bot hech narsa saqlamaydi. Fikringiz o‘zgarsa — /start ni bosing.",
     'language_set' => '🌐 Til: O‘zbekcha',
@@ -99,7 +100,7 @@ return [
     'muted_empty' => '🔕 Ovozsiz chatlar yo‘q.',
 
     'buttons' => [
-        'agree' => '✅ Roziman',
+        'agree' => '🚀 Foydalanishni boshlash',
         'disagree' => 'Rozi emasman',
         'mute' => '🔕 Bu chat bo‘yicha yubormang',
         'open' => '💬 Chatni ochish',
@@ -152,10 +153,16 @@ return [
     ],
 
     /* The subscription (SecurityBotPayments, the owner 12-15): HTML; :price sum for :days days, a Click and a Payme button under it. */
+    'held' => "📦 <b>Obuna yo‘q paytda</b>, :from dan\nO‘chirilgan xabarlar: :count · chatlar: :chats\nHammasi — quyidagi faylda.",
+    'held_file' => 'Obuna yo‘q paytda o‘chirilganlar',
+
     'pay' => [
+        /* Right after «Foydalanishni boshlash», before the bot is added (12-21). */
+        'start' => "💳 <b>Zanjeer Security — obuna orqali</b>\n:days kun — <b>:price so'm</b>.\nTo'lang, so'ng botni profilga qo'shing — darhol ishlay boshlayman.",
+        'status' => "💳 Zanjeer Security obunasi <b>:until</b> gacha amal qiladi.\nUzaytirish: :days kun — <b>:price so'm</b>, kunlar qolganiga qo'shiladi.",
         'offer' => "🛡 <b>Zanjeer Security — obuna orqali</b>\n:days kun — <b>:price so'm</b>.\nClick yoki Payme orqali to'lang — to'lovdan so'ng darhol ishlay boshlayman.",
         'needed' => "💳 Zanjeer Security ishlashi uchun obunani to'lang: :days kun — <b>:price so'm</b>.",
-        'ended' => "⌛️ <b>Zanjeer Security obunasi tugadi</b>\nO'chirilgan va tahrirlangan xabarlarni endi yubormayman. Uzaytiring: :days kun — <b>:price so'm</b>.",
+        'ended' => "⌛️ <b>Zanjeer Security obunasi tugadi</b>\nYana :grace kun yozishmalarni saqlayman, lekin hech narsa yubormayman. Uzaytiring: :days kun — <b>:price so'm</b> — yig'ilganini darhol yuboraman.",
         'ends_soon' => "⏳ Zanjeer Security obunasi <b>:until</b> tugaydi.\nOldindan uzaytiring: :days kun — <b>:price so'm</b>, kunlar qolganiga qo'shiladi.",
         'paid' => "✅ <b>To'lov qabul qilindi</b> — :price so'm.\nZanjeer Security <b>:until</b> gacha ishlaydi.",
         'refunded' => "↩️ :price so'm to'lov qaytarildi. Obuna endi <b>:until</b> gacha.",
@@ -164,6 +171,7 @@ return [
         'allow_free' => "✅ Bepul o'tkazish",
         'admin_waits' => "💳 Obuna to'lovini kutmoqda. «Bepul o'tkazish» — to'lovsiz ochish.",
         'admin_paid' => "💳 <b>Zanjeer Security to'lovi</b>: :price so'm (:provider)\n:who :username\nID <code>:id</code>\n:until gacha",
+        'admin_coupon' => "🎟 <b>Zanjeer Security kuponi</b>: +:time\n:who :username\nID <code>:id</code>\n:until gacha",
         'admin_closed_paid' => "⚠️ <b>Siz yopgan profil to'ladi</b>: :price so'm (:provider)\n:who :username\nID <code>:id</code>\nKirish yopiq qoladi — panelda oching yoki pulni qaytaring.",
     ],
 ];

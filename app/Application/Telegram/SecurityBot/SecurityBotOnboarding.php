@@ -4,18 +4,28 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\SecurityBot;
 
+use App\Application\Telegram\Payments\BotPayments;
+use App\Application\Telegram\Payments\BotPaymentSettings;
 use App\Application\Telegram\Support\BotApiError;
 use App\Models\Telegram\TelegramSecurityBotConnection;
 use App\Models\Telegram\TelegramSecurityBotUser;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
  * The first steps with the bot (the owner, 12-14): the language, then what
- * the bot does, then its terms with «✅ Согласен». Nothing of a profile is
- * kept before its owner accepted; then - how to add the bot, or (added
- * already) the greeting or the request to the admin.
+ * the bot does, then its terms. Nothing of a profile is kept before its
+ * owner accepted; then - how to add the bot, or (added already) the
+ * greeting or the request to the admin.
  *
- * Raise TERMS_VERSION when the terms change: everyone is asked again.
+ * 12-21 (the owner): the terms are short (the data is kept by us, files 30
+ * days, deletion on request, how the subscription works) and the one button
+ * is «🚀 Приступить к использованию»; pressed - the price at once for
+ * whoever pays (pitch()), before the bot is added to the profile.
+ *
+ * Raise TERMS_VERSION when the terms change: everyone is asked again
+ * (and nothing of theirs is kept until they press) - not raised on 12-21,
+ * so the ones already in keep working.
  */
 final class SecurityBotOnboarding
 {
@@ -153,15 +163,15 @@ final class SecurityBotOnboarding
             $this->out->text($chat, __('security_bot.about', [], $locale));
         }
 
-        $this->out->text($chat, __('security_bot.terms', [], $locale), SecurityBotOut::keyboard([
+        $this->out->text($chat, __('security_bot.terms', ['grace' => SecurityBotGrace::DAYS], $locale), SecurityBotOut::keyboard([
             [SecurityBotOut::button(__('security_bot.buttons.agree', [], $locale), 'sb:agree')],
-            [SecurityBotOut::button(__('security_bot.buttons.disagree', [], $locale), 'sb:disagree')],
         ]));
     }
 
     /**
-     * «✅ Согласен»: kept with the time and the terms' version, the terms
-     * left in the chat with the answer under them; then the next step.
+     * «🚀 Приступить к использованию»: kept with the time and the terms'
+     * version, the terms left in the chat with the answer under them; then
+     * the next step - a coupon's link opened before comes first.
      *
      * @throws BotApiError
      */
@@ -176,11 +186,24 @@ final class SecurityBotOnboarding
         }
 
         $this->out->answer($queryId);
-        $this->out->edit($chat, $messageId, __('security_bot.terms', [], $locale) . "\n\n" . __('security_bot.agreed', [
+        $this->out->edit($chat, $messageId, __('security_bot.terms', ['grace' => SecurityBotGrace::DAYS], $locale) . "\n\n" . __('security_bot.agreed', [
             'time' => now()->timezone(config('app.timezone'))->format('d.m.Y H:i'),
         ], $locale));
 
+        /* The coupon's link opened before the terms: its code now. */
+        $code = Cache::pull(self::couponKey($userId));
+
+        if (is_string($code) && $code !== '' && app(SecurityBotCommands::class)->coupon($chat, $userId, $code, $locale)) {
+            return;
+        }
+
         $this->next($chat, $userId, $locale);
+    }
+
+    /** A coupon's code opened before the terms were accepted, for a day. */
+    public static function couponKey(int $userId): string
+    {
+        return 'security_bot:coupon_code:' . $userId;
     }
 
     /** «Не согласен»: nothing kept, the way back said. @throws BotApiError */
@@ -195,12 +218,13 @@ final class SecurityBotOnboarding
         }
 
         $this->out->answer($queryId);
-        $this->out->edit($chat, $messageId, __('security_bot.terms', [], $locale) . "\n\n" . __('security_bot.declined', [], $locale));
+        $this->out->edit($chat, $messageId, __('security_bot.terms', ['grace' => SecurityBotGrace::DAYS], $locale) . "\n\n" . __('security_bot.declined', [], $locale));
     }
 
     /**
-     * After the terms: added already - the greeting, or the request to the
-     * admin; not yet - how to add the bot.
+     * After the terms: added already - the greeting, the price, or the
+     * request to the admin; not yet - the price for whoever pays, then how
+     * to add the bot (pitch()).
      *
      * @throws BotApiError
      */
@@ -213,7 +237,7 @@ final class SecurityBotOnboarding
             ->first();
 
         if ($connection === null) {
-            $this->howTo($chat, $locale);
+            $this->pitch($chat, $userId, $locale);
 
             return;
         }
@@ -226,6 +250,36 @@ final class SecurityBotOnboarding
             $access === SecurityBotAccess::EXPIRED => app(SecurityBotPayments::class)->offer($connection, 'ended'),
             default => $this->out->text($chat, __('security_bot.denied', [], $locale)),
         };
+    }
+
+    /**
+     * Someone who accepted the terms and has not added the bot yet (the
+     * owner, 12-21: "когда нажимают, бот должен предложить цену сразу"):
+     * on the payment and not paid - the price and the buttons (a coupon's
+     * too); free, paid or the payment off - how to add the bot; shut out -
+     * said so.
+     *
+     * @throws BotApiError
+     */
+    public function pitch(int $chat, int $userId, string $locale): void
+    {
+        $payments = app(SecurityBotPayments::class);
+
+        if (SecurityBotAccess::status($userId) === SecurityBotAccess::STATUS_DENIED) {
+            $this->out->text($chat, __('security_bot.denied', [], $locale));
+
+            return;
+        }
+
+        $subscription = app(BotPayments::class)->subscription(BotPaymentSettings::SECURITY, $userId);
+
+        if (! $payments->ready() || $payments->free($userId) || $subscription?->active() === true) {
+            $this->howTo($chat, $locale);
+
+            return;
+        }
+
+        $payments->offerTo($userId, $chat, $locale, $subscription !== null ? 'ended' : 'start');
     }
 
     /**

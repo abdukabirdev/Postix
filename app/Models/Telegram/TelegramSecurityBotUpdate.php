@@ -72,6 +72,15 @@ class TelegramSecurityBotUpdate extends Model
     public const NOTICE_BURST = 'burst';
 
     /**
+     * The subscription had ended: kept quietly for 7 days, told only after
+     * the payment, all at once (SecurityBotGrace; the owner, 12-21).
+     */
+    public const NOTICE_HELD = 'held';
+
+    /** A held one, told after the payment in the one summary. */
+    public const NOTICE_LATER = 'later';
+
+    /**
      * Who took the messages away. Telegram does not say: the owner's own
      * messages are taken as deleted by the owner, the other side's as by
      * the other side (the owner deleting them cannot be told apart).

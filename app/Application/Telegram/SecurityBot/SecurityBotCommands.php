@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\SecurityBot;
 
+use App\Application\Telegram\Payments\BotCoupons;
 use App\Application\Telegram\Payments\BotPayments;
 use App\Application\Telegram\Payments\BotPaymentSettings;
 use App\Application\Telegram\Support\BotApiError;
+use App\Models\Telegram\TelegramBotCoupon;
 use App\Models\Telegram\TelegramSecurityBotBurst;
 use App\Models\Telegram\TelegramSecurityBotConnection;
 use App\Models\Telegram\TelegramSecurityBotUpdate;
 use App\Models\Telegram\TelegramSetting;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -87,6 +90,9 @@ final class SecurityBotCommands
         [$command, $rest] = self::command((string) ($body['text'] ?? ''));
         $from = (array) ($body['from'] ?? []);
 
+        /* The coupon's link (t.me/<bot>?start=cp_CODE): its code, now or after the terms. */
+        $code = $command === 'start' ? BotCoupons::fromStart($rest) : null;
+
         /* The first steps before anything else: the language, what the bot does, the terms. */
         try {
             if ($command === 'language') {
@@ -97,6 +103,10 @@ final class SecurityBotCommands
             }
 
             if (! SecurityBotOnboarding::agreed($row->from_id)) {
+                if ($code !== null && $code !== '') {
+                    Cache::put(SecurityBotOnboarding::couponKey($row->from_id), $code, now()->addDay());
+                }
+
                 $this->onboarding->continue($row->chat_id, $row->from_id, $from);
 
                 return;
@@ -117,10 +127,26 @@ final class SecurityBotCommands
         }
 
         try {
+            /* A coupon: by its link, after «🎟 Ввести купон», or a code typed as it is. */
+            $asked = Cache::pull(self::couponAskKey($row->from_id)) === true;
+            $typed = $command === null ? $rest : '';
+
+            if ($code === null && $typed !== '' && ($asked || (BotCoupons::looksLike($typed) && $this->isCoupon($typed)))) {
+                $code = $typed;
+            }
+
+            if ($code !== null && $code !== '') {
+                if (! $this->coupon($chat, $row->from_id, $code, $locale)) {
+                    $this->start($chat, $row->from_id, $connection, $locale);
+                }
+
+                return;
+            }
+
             if ($command === null || $command === 'start' || $connection === null || ! SecurityBotAccess::granted($connection->access)) {
                 $command === 'help' && $connection !== null && SecurityBotAccess::granted($connection->access)
                     ? $this->out->text($chat, __('security_bot.help', [], $locale))
-                    : $this->start($chat, $connection, $locale);
+                    : $this->start($chat, $row->from_id, $connection, $locale);
 
                 return;
             }
@@ -159,6 +185,16 @@ final class SecurityBotCommands
         $who = (array) ($query['from'] ?? []);
 
         try {
+            /* «🎟 Ввести купон» under the price: the next message is the code. */
+            if ($action === 'coupon') {
+                $this->out->answer($queryId);
+                Cache::put(self::couponAskKey($from), true, now()->addMinutes(30));
+                $person = $this->onboarding->person($from, $who);
+                $this->out->text($chat, __('bot_payments.coupon.ask', [], $person->language ?? 'ru'), ['force_reply' => true, 'input_field_placeholder' => 'CODE']);
+
+                return;
+            }
+
             /* The first steps: anyone, with a profile or not. */
             if (in_array($action, ['lng', 'agree', 'disagree'], true)) {
                 match ($action) {
@@ -232,6 +268,32 @@ final class SecurityBotCommands
     }
 
     /**
+     * A coupon's code: the time it gives (BotCoupons) - the person told by
+     * SecurityBotPayments::granted; refused - said why.
+     *
+     * @return bool taken (the person is told all); false - refused, the caller goes on
+     *
+     * @throws BotApiError
+     */
+    public function coupon(int $chat, int $userId, string $code, string $locale): bool
+    {
+        $answer = app(BotCoupons::class)->redeem(BotPaymentSettings::SECURITY, $userId, $code);
+
+        if ($answer['result'] === BotCoupons::OK) {
+            return true;
+        }
+
+        $this->out->text($chat, SecurityBotOut::e(match ($answer['result']) {
+            BotCoupons::AGAIN => $answer['until'] !== null && $answer['until']->isFuture()
+                ? __('bot_payments.coupon.again', ['until' => BotPayments::when($answer['until'])], $locale)
+                : __('bot_payments.coupon.again_over', [], $locale),
+            default => __('bot_payments.coupon.' . $answer['result'], [], $locale),
+        }));
+
+        return false;
+    }
+
+    /**
      * What /start says now - an answer owed since Telegram was out of reach
      * (BotOwedReplies): the first steps, the price, the status.
      */
@@ -245,17 +307,34 @@ final class SecurityBotCommands
             }
 
             $connection = $this->ownerOf($userId);
-            $this->start($chat, $connection, $connection?->locale() ?? ($this->onboarding->person($userId)->language ?? 'ru'));
+            $this->start($chat, $userId, $connection, $connection?->locale() ?? ($this->onboarding->person($userId)->language ?? 'ru'));
         } catch (BotApiError $e) {
             Log::warning('Security bot owed answer failed', ['chat' => $chat, 'error' => $e->reason()]);
         }
     }
 
-    /** /start: connected or not, and how. @throws BotApiError */
-    private function start(int $chat, ?TelegramSecurityBotConnection $connection, string $locale): void
+    /** «🎟 Ввести купон» was pressed: the next message is the code (half an hour). */
+    public static function couponAskKey(int $userId): string
+    {
+        return 'security_bot:coupon_ask:' . $userId;
+    }
+
+    /** A code typed without the button: only taken when such a coupon is there. */
+    private function isCoupon(string $text): bool
+    {
+        return TelegramBotCoupon::query()->where('bot', BotPaymentSettings::SECURITY)->where('code', BotCoupons::normalize($text))->exists();
+    }
+
+    /**
+     * /start: connected or not, and how. Not connected: the price first for
+     * whoever pays (12-21), then how to add the bot.
+     *
+     * @throws BotApiError
+     */
+    private function start(int $chat, int $userId, ?TelegramSecurityBotConnection $connection, string $locale): void
     {
         if ($connection === null) {
-            $this->onboarding->howTo($chat, $locale);
+            $this->onboarding->pitch($chat, $userId, $locale);
 
             return;
         }
@@ -563,47 +642,76 @@ final class SecurityBotCommands
 
     /**
      * The panel sets a person's status (12-19): every profile of theirs
-     * takes it, and the person hears it when it changes what the bot does
-     * for them. $by: the panel user.
+     * takes it, and the person hears it when it changed - with a profile
+     * or without one yet (the owner, 12-21: "если человека переводят, он
+     * должен узнать"). $by: the panel user.
      *
-     * @return string the access the profiles have now
+     * @return string|null why the person was not told (null - told, or nothing to tell)
      */
-    public function changeStatus(int $userId, string $status, ?int $by): string
+    public function changeStatus(int $userId, string $status, ?int $by): ?string
     {
-        $was = ($this->ownerOf($userId) ?? $this->ownerOf($userId, enabledOnly: false))?->access;
-        $access = $this->access->setStatus($userId, $status, $by);
+        $was = $this->shownOf($userId);
+        $wasAccess = ($this->ownerOf($userId) ?? $this->ownerOf($userId, enabledOnly: false))?->access;
 
-        $this->tellStatus($userId, $was);
+        $this->access->setStatus($userId, $status, $by);
 
-        return $access;
+        if ($was === $status) {
+            return null;
+        }
+
+        return $this->tellStatus($userId, $status, $wasAccess);
     }
 
     /**
-     * Let in - the greeting; denied - told; on the payment and not paid -
-     * the price and the buttons; banned - nothing, the bot is silent.
+     * What the panel shows as the person's status now: set by hand, what
+     * the bot decided that means the same, free (ours, the admin), or on
+     * the payment.
      */
-    private function tellStatus(int $userId, ?string $was): void
+    public function shownOf(int $userId): string
     {
-        $connection = $this->ownerOf($userId) ?? $this->ownerOf($userId, enabledOnly: false);
+        $latest = $this->ownerOf($userId) ?? $this->ownerOf($userId, enabledOnly: false);
 
-        if ($connection === null || $connection->access === $was) {
-            return;
-        }
+        return SecurityBotAccess::status($userId)
+            ?? SecurityBotAccess::shownStatus(null, $latest?->access)
+            ?? (app(SecurityBotPayments::class)->free($userId) ? SecurityBotAccess::STATUS_ALLOWED : SecurityBotAccess::STATUS_PAY);
+    }
 
-        $now = $connection->access;
+    /**
+     * Let in - the greeting (or how to add the bot); denied - told; on the
+     * payment - the price and the buttons, or till when it is paid; banned
+     * - nothing, the bot is silent.
+     *
+     * @return string|null why not told
+     */
+    private function tellStatus(int $userId, string $status, ?string $wasAccess): ?string
+    {
+        $connection = $this->ownerOf($userId);
+        $chat = $connection?->ownerChat() ?? $userId;
+        $locale = $connection?->locale() ?? ($this->onboarding->person($userId)->language ?? 'ru');
 
         try {
-            match (true) {
-                $now === SecurityBotAccess::BANNED => null,
-                SecurityBotAccess::granted($now) => SecurityBotAccess::granted($was) ? null : $this->notifier->welcome($connection, allowedNow: true),
-                $now === SecurityBotAccess::DENIED => $this->out->text($connection->ownerChat(), __('security_bot.denied', [], $connection->locale())),
-                default => app(SecurityBotPayments::class)->ready()
-                    ? app(SecurityBotPayments::class)->offer($connection, $now === SecurityBotAccess::EXPIRED ? 'ended' : 'needed')
-                    : null,
+            match ($status) {
+                SecurityBotAccess::STATUS_BANNED => null,
+                SecurityBotAccess::STATUS_ALLOWED => match (true) {
+                    $connection !== null => SecurityBotAccess::granted($wasAccess) ? null : $this->notifier->welcome($connection, allowedNow: true),
+                    SecurityBotOnboarding::agreed($userId) => $this->allowedWithout($chat, $locale),
+                    default => $this->out->text($chat, __('security_bot.allowed', [], $locale)),
+                },
+                SecurityBotAccess::STATUS_DENIED => $this->out->text($chat, __('security_bot.denied', [], $locale)),
+                default => app(SecurityBotPayments::class)->offerPerson($userId),
             };
-        } catch (BotApiError) {
-            /* Nothing more to do: the panel shows the status. */
+        } catch (BotApiError $e) {
+            return $e->reason();
         }
+
+        return null;
+    }
+
+    /** Let in with no profile yet: said so, then how to add the bot. @throws BotApiError */
+    private function allowedWithout(int $chat, string $locale): void
+    {
+        $this->out->text($chat, __('security_bot.allowed', [], $locale));
+        $this->onboarding->howTo($chat, $locale);
     }
 
     /** @param array{path: string, name: string, count: int} $file @throws BotApiError */

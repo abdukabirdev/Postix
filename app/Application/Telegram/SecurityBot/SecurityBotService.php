@@ -269,11 +269,15 @@ final class SecurityBotService
                 ?? $this->fetchConnection($connectionId);
         }
 
-        /* Someone not let in (yet), or who has not accepted the terms: their chats are not ours to keep. */
+        /*
+         * Someone not let in (yet), or who has not accepted the terms: their
+         * chats are not ours to keep. The week after a paid month they still
+         * are, quietly (SecurityBotGrace).
+         */
         if (in_array($type, self::PROFILE_MESSAGES, true)
             && ($connection === null
                 || ! SecurityBotOnboarding::agreed($connection->user_id)
-                || ! SecurityBotAccess::granted($this->access->settle($connection)))) {
+                || ! (SecurityBotAccess::granted($this->access->settle($connection)) || SecurityBotGrace::keeps($connection)))) {
             return null;
         }
 
