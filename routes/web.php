@@ -15,7 +15,10 @@ use App\Http\Controllers\Api\Telegram\GroupInviteRankingController;
 use App\Http\Controllers\Api\Telegram\DriverGroupController;
 use App\Http\Controllers\Api\Telegram\GroupInviteBotController;
 use App\Http\Controllers\Api\Telegram\SecurityBotChatsController;
+use App\Http\Controllers\Api\Telegram\BotBroadcastController;
+use App\Http\Controllers\Api\Telegram\BotCouponController;
 use App\Http\Controllers\Api\Telegram\BotPaymentController;
+use App\Http\Controllers\Api\Telegram\BotPeopleController;
 use App\Http\Controllers\Api\Telegram\SecurityBotController;
 use App\Http\Controllers\Api\Telegram\SecurityBotUsersController;
 use App\Http\Controllers\Api\Telegram\SenderBotChatController;
@@ -505,7 +508,7 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
             'links' => 'links', 'links_people' => 'links/people',
             'groups' => 'groups', 'settings' => 'settings', 'limits' => 'limits',
             /* merged away */
-            'days' => 'days', 'top' => 'top', 'groups_today' => 'groups-today', 'broadcast' => 'broadcast',
+            'days' => 'days', 'top' => 'top', 'groups_today' => 'groups-today',
             'links_groups' => 'links/groups', 'links_names' => 'links/names', 'links_time' => 'links/time',
             'links_devices' => 'links/devices', 'ips' => 'our-ips',
             'notify' => 'notify', 'flow' => 'how', 'options' => 'drivers', 'relay' => 'relay',
@@ -534,6 +537,15 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
         Route::get('/security-bot/payments', [DriverCheckController::class, 'botPayments'])
             ->defaults('bot', 'security')
             ->name('driver-check.security-bot.payments');
+
+        /* The bots' clients (the owner, 12-21): the people and their subscription, the coupons, a mailing to all - one page each in each bot's section. */
+        foreach (['people' => 'botPeople', 'coupons' => 'botCoupons', 'broadcast' => 'botBroadcast'] as $clientsPage => $clientsAction) {
+            foreach (['sender', 'security'] as $clientsBot) {
+                Route::get("/{$clientsBot}-bot/{$clientsPage}", [DriverCheckController::class, $clientsAction])
+                    ->defaults('bot', $clientsBot)
+                    ->name("driver-check.{$clientsBot}-bot.{$clientsPage}");
+            }
+        }
 
         /*
          * Join group: the marked accounts find groups and join them by
@@ -1220,6 +1232,43 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::patch('/', 'update')->name('api.telegram.bot-payments.update');
                 Route::get('/orders', 'orders')->name('api.telegram.bot-payments.orders');
                 Route::get('/export', 'export')->name('api.telegram.bot-payments.export');
+            });
+
+        /* The bots' people: the list, one, the status, time given, the price sent again (?bot=sender|security). */
+        Route::prefix('/bot-people')
+            ->controller(BotPeopleController::class)
+            ->group(function () {
+                Route::get('/', 'index')->name('api.telegram.bot-people');
+                Route::post('/status', 'status')->name('api.telegram.bot-people.status');
+                Route::post('/time', 'time')->name('api.telegram.bot-people.time');
+                Route::post('/offer', 'offer')->name('api.telegram.bot-people.offer');
+                Route::get('/{person}', 'show')->whereNumber('person')->name('api.telegram.bot-people.show');
+            });
+
+        /* The bots' coupons. */
+        Route::prefix('/bot-coupons')
+            ->controller(BotCouponController::class)
+            ->group(function () {
+                Route::get('/', 'index')->name('api.telegram.bot-coupons');
+                Route::post('/', 'store')->name('api.telegram.bot-coupons.store');
+                Route::get('/{coupon}', 'show')->name('api.telegram.bot-coupons.show');
+                Route::patch('/{coupon}', 'update')->name('api.telegram.bot-coupons.update');
+            });
+
+        /* The bots' mailings to their people. */
+        Route::prefix('/bot-broadcasts')
+            ->controller(BotBroadcastController::class)
+            ->group(function () {
+                Route::get('/', 'index')->name('api.telegram.bot-broadcasts');
+                Route::post('/', 'store')->name('api.telegram.bot-broadcasts.store');
+                Route::get('/{broadcast}', 'show')->name('api.telegram.bot-broadcasts.show');
+                Route::patch('/{broadcast}', 'update')->name('api.telegram.bot-broadcasts.update');
+                Route::delete('/{broadcast}', 'destroy')->name('api.telegram.bot-broadcasts.destroy');
+                Route::post('/{broadcast}/media', 'media')->name('api.telegram.bot-broadcasts.media');
+                Route::post('/{broadcast}/test', 'test')->name('api.telegram.bot-broadcasts.test');
+                Route::post('/{broadcast}/start', 'start')->name('api.telegram.bot-broadcasts.start');
+                Route::post('/{broadcast}/state', 'state')->name('api.telegram.bot-broadcasts.state');
+                Route::post('/{broadcast}/take-back', 'takeBack')->name('api.telegram.bot-broadcasts.take-back');
             });
 
         /*

@@ -440,7 +440,6 @@ final class DriverCheckController extends Controller
         'days' => ['overview', null],
         'top' => ['overview', null],
         'groups_today' => ['overview', null],
-        'broadcast' => ['requests', null],
         'links_groups' => ['links', 'groups'],
         'links_names' => ['links', 'links'],
         'links_time' => ['links', 'days'],
@@ -482,6 +481,30 @@ final class DriverCheckController extends Controller
         abort_unless(in_array($bot, ['sender', 'security'], true), 404);
 
         return view('pages.driver-check.bot-payments', ['bot' => $bot]);
+    }
+
+    /** The bot's people and their subscription (12-21). */
+    public function botPeople(string $bot)
+    {
+        abort_unless(in_array($bot, ['sender', 'security'], true), 404);
+
+        return view('pages.driver-check.bot-people', ['bot' => $bot]);
+    }
+
+    /** The bot's coupons (12-21). */
+    public function botCoupons(string $bot)
+    {
+        abort_unless(in_array($bot, ['sender', 'security'], true), 404);
+
+        return view('pages.driver-check.bot-coupons', ['bot' => $bot]);
+    }
+
+    /** The bot's mailing to its people (12-21). */
+    public function botBroadcast(string $bot)
+    {
+        abort_unless(in_array($bot, ['sender', 'security'], true), 404);
+
+        return view('pages.driver-check.bot-broadcast', ['bot' => $bot]);
     }
 
     public function groupJoin()

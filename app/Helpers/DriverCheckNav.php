@@ -169,6 +169,12 @@ final class DriverCheckNav
                 ['sender_settings', 'sender-bot/settings', 'bot'],
                 ['sender_groups', 'sender-bot/groups', 'users'],
                 ['sender_limits', 'sender-bot/limits', 'sliders-h'],
+            ],
+            /* The bot's clients (the owner, 12-21): who, the subscription, coupons, a mailing to all; the payment. */
+            'clients' => [
+                ['sender_people', 'sender-bot/people', 'user'],
+                ['sender_coupons', 'sender-bot/coupons', 'key'],
+                ['sender_broadcast', 'sender-bot/broadcast', 'mail'],
                 ['sender_payments', 'sender-bot/payments', 'card'],
             ],
         ]],
@@ -177,6 +183,11 @@ final class DriverCheckNav
                 ['security_connection', 'security-bot', 'key'],
                 ['security_users', 'security-bot/users', 'user'],
                 ['security_profiles', 'security-bot/profiles', 'users'],
+            ],
+            'clients' => [
+                ['security_people', 'security-bot/people', 'user'],
+                ['security_coupons', 'security-bot/coupons', 'key'],
+                ['security_broadcast', 'security-bot/broadcast', 'mail'],
                 ['security_payments', 'security-bot/payments', 'card'],
             ],
             'data' => [
