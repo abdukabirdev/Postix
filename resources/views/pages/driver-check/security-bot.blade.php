@@ -27,7 +27,7 @@
             hook: @js(route('api.telegram.security-bot.hook')),
             hookSet: @js(route('api.telegram.security-bot.hook.set')),
             profiles: @js(route('api.telegram.security-bot.profiles')),
-            access: @js(route('api.telegram.security-bot.profiles.access', '__ID__')),
+            status: @js(route('api.telegram.security-bot.profiles.status', '__ID__')),
             inbox: @js(route('api.telegram.security-bot.inbox')),
             chats: @js(route('api.telegram.security-bot.chats')),
             chatsPage: @js(route('driver-check.security-bot.chats')),
@@ -268,6 +268,9 @@
                                 </td>
                                 <td class="whitespace-nowrap">
                                     <span class="dc-tag" :data-tone="userTone(row)" :title="t.users.hints[row.state]" x-text="t.users.states[row.state]"></span>
+                                    <template x-if="row.profile_id">
+                                        <x-driver-check.security-status profile="row.profile_id" />
+                                    </template>
                                 </td>
                                 <td class="whitespace-nowrap text-[12.5px] text-gray-500" x-text="userWhen(row)"></td>
                                 <td class="dc-num" x-text="row.profile_id ? number(row.week) : '—'"></td>
@@ -298,6 +301,9 @@
                                 </td>
                                 <td class="whitespace-nowrap">
                                     <span class="dc-tag" :data-tone="userTone(row)" :title="t.users.hints[row.state]" x-text="t.users.states[row.state]"></span>
+                                    <template x-if="row.profile_id">
+                                        <x-driver-check.security-status profile="row.profile_id" />
+                                    </template>
                                 </td>
                                 <td class="whitespace-nowrap text-[12.5px] text-gray-500" x-text="userWhen(row)"></td>
                                 <td class="dc-num" x-text="number(row.week)"></td>
@@ -349,10 +355,7 @@
                                 <td class="whitespace-nowrap">
                                     <span class="dc-tag" :data-tone="accessState(row).tone" :title="accessState(row).title" x-text="accessState(row).text"></span>
                                     <span class="dc-tag ml-1" :data-tone="termsState(row).tone" :title="termsState(row).title" x-text="termsState(row).text"></span>
-                                    <div class="mt-1 flex gap-2 text-[12px]">
-                                        <button type="button" x-show="['pending', 'denied', 'expired'].includes(row.access)" class="font-medium text-brand-600 hover:underline dark:text-brand-400" x-on:click="setAccess(row, true)" :disabled="busy" :title="row.paid_until || row.access === 'expired' ? t.profiles.allow_free : ''" x-text="t.profiles.allow"></button>
-                                        <button type="button" x-show="['pending', 'operator', 'allowed', 'paid', 'expired'].includes(row.access)" class="font-medium text-gray-500 hover:text-error-600 hover:underline" x-on:click="setAccess(row, false)" :disabled="busy" x-text="t.profiles.deny"></button>
-                                    </div>
+                                    <x-driver-check.security-status profile="row.id" />
                                 </td>
                                 <td>
                                     <span class="dc-tag" :data-tone="row.enabled ? 'ok' : ''" x-text="row.enabled ? t.profiles.on : t.profiles.off"></span>

@@ -342,7 +342,7 @@ export function securityBotPage(config) {
 
         /* Who let the profile in: an operator from the base by itself, the rest by the admin. */
         accessState(row) {
-            const tones = { pending: 'warn', operator: 'ok', allowed: 'ok', admin: 'ok', denied: 'bad', paid: 'ok', expired: 'warn' };
+            const tones = { pending: 'warn', operator: 'ok', allowed: 'ok', admin: 'ok', denied: 'bad', banned: 'bad', paid: 'ok', expired: 'warn' };
             const until = row.paid_until && ['paid', 'expired'].includes(row.access)
                 ? ' · ' + t.profiles.paid_until.replace(':time', this.time(row.paid_until))
                 : '';
@@ -369,12 +369,28 @@ export function securityBotPage(config) {
             ].filter(Boolean).join(' · ');
         },
 
-        async setAccess(row, allow) {
-            const done = await this.act(this.endpoints.access.replace('__ID__', row.id), 'POST', { allow });
+        /*
+         * The person's status by hand (12-19): allowed, waits for the payment,
+         * denied, ban - for every profile of theirs. Refused - the list goes back.
+         */
+        async setStatus(profileId, row, event) {
+            const box = event?.target ?? null;
+            const done = profileId ? await this.act(this.endpoints.status.replace('__ID__', profileId), 'POST', { status: box?.value }) : false;
 
-            if (done) {
-                this.loadStage('profiles');
+            if (!done) {
+                if (box) {
+                    box.value = row.status ?? '';
+                }
+
+                return;
             }
+
+            this.loadStage(this.page === 'users' ? 'users' : 'profiles');
+        },
+
+        /* No status by hand: what the bot decided by itself (one of ours, the admin, waits for the answer). */
+        statusAuto(row) {
+            return t.profiles.status_auto[row.access] ?? t.profiles.status_auto.pending;
         },
 
         profileHandle(row) {
@@ -563,6 +579,7 @@ export function securityBotPage(config) {
                 no_terms: 'warn',
                 waiting: 'warn',
                 denied: 'bad',
+                banned: 'bad',
                 off: 'bad',
                 started: 'run',
             }[row.state] ?? '';
