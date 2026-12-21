@@ -8,6 +8,9 @@
 | bot under the price or opened by its link. Made, switched on and off, who
 | took it. The data: /api/telegram/bot-coupons (BotCouponController).
 |
+| 12-21 later: quick picks under the fields, a code made here at random,
+| the coupon shown as a ticket while it is typed.
+|
 */
 
 import { requestJson } from './monitoring';
@@ -18,6 +21,11 @@ import { formatDate, formatNumber, EM_DASH } from './format';
 const UNITS = { minutes: 1, hours: 60, days: 1440 };
 
 const STATE_TONES = { ok: 'ok', off: '', expired: 'warn', used_up: 'warn' };
+
+/* As BotCoupons::ALPHABET: no 0/O, 1/I that people mix up. */
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+const pad = (n) => String(n).padStart(2, '0');
 
 export function botCouponsPage(config) {
     const t = config.translations;
@@ -38,6 +46,19 @@ export function botCouponsPage(config) {
         openId: null,
         uses: [],
 
+        quickGives: [
+            { amount: 1, unit: 'days', label: `1 ${t.units.days}` },
+            { amount: 7, unit: 'days', label: `7 ${t.units.days}` },
+            { amount: 30, unit: 'days', label: `30 ${t.units.days}` },
+            { amount: 90, unit: 'days', label: `90 ${t.units.days}` },
+        ],
+
+        quickUntil: [
+            { days: 0, label: t.forever },
+            { days: 7, label: t.quick_until.week },
+            { days: 30, label: t.quick_until.month },
+        ],
+
         init() {
             this.loadStage('main');
         },
@@ -52,12 +73,64 @@ export function botCouponsPage(config) {
             this.username = json.username ?? null;
         },
 
+        minutes() {
+            return Math.round((Number(this.form.amount) || 0) * (UNITS[this.form.unit] ?? 0));
+        },
+
+        givesIs(pick) {
+            return Number(this.form.amount) === pick.amount && this.form.unit === pick.unit;
+        },
+
+        /* The end of the day N days from now; 0 - no end. */
+        setUntil(days) {
+            if (!days) {
+                this.form.valid_until = '';
+
+                return;
+            }
+
+            const d = new Date();
+            d.setDate(d.getDate() + days);
+            this.form.valid_until = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T23:59`;
+        },
+
+        untilIs(days) {
+            if (!days) {
+                return this.form.valid_until === '';
+            }
+
+            const d = new Date();
+            d.setDate(d.getDate() + days);
+
+            return this.form.valid_until.startsWith(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
+        },
+
+        generate() {
+            const bytes = new Uint32Array(8);
+            crypto.getRandomValues(bytes);
+            this.form.code = Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join('');
+        },
+
+        day(value) {
+            const d = new Date(value);
+
+            return Number.isNaN(d.getTime()) ? EM_DASH : `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`;
+        },
+
+        usedPercent(coupon) {
+            if (coupon.max_uses === null) {
+                return coupon.used > 0 ? 100 : 0;
+            }
+
+            return Math.min(100, Math.round((coupon.used / Math.max(1, coupon.max_uses)) * 100));
+        },
+
         async create() {
             if (this.busy) {
                 return;
             }
 
-            const minutes = Math.round((Number(this.form.amount) || 0) * UNITS[this.form.unit]);
+            const minutes = this.minutes();
 
             if (minutes < 1) {
                 return;
@@ -70,7 +143,7 @@ export function botCouponsPage(config) {
                     bot: this.bot,
                     code: this.form.code.trim() || null,
                     minutes,
-                    max_uses: this.form.max_uses === '' ? null : Number(this.form.max_uses),
+                    max_uses: this.form.max_uses === '' || this.form.max_uses === null ? null : Number(this.form.max_uses),
                     valid_until: this.form.valid_until || null,
                     note: this.form.note.trim() || null,
                 });
@@ -85,8 +158,12 @@ export function botCouponsPage(config) {
             }
         },
 
-        async toggle(coupon) {
+        async toggle(coupon, event = null) {
             if (this.busy) {
+                if (event) {
+                    event.target.checked = coupon.is_active;
+                }
+
                 return;
             }
 
@@ -98,6 +175,10 @@ export function botCouponsPage(config) {
                 Object.assign(coupon, json.coupon);
             } catch (error) {
                 notify(error?.message || 'Error', false);
+
+                if (event) {
+                    event.target.checked = coupon.is_active;
+                }
             } finally {
                 this.busy = false;
             }
