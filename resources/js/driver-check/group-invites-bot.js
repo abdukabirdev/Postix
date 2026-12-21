@@ -290,7 +290,10 @@ export function groupInvitesBotPage(config) {
             }
         },
 
-        async toggle() {
+        /* Off asks for the password: closed or wrong - the switch goes back. */
+        async toggle(event = null) {
+            const box = event?.target ?? null;
+
             if (this.busy) {
                 return;
             }
@@ -303,6 +306,10 @@ export function groupInvitesBotPage(config) {
                 await this.load(true);
             } catch (error) {
                 notify(error?.message || t.load_failed, false);
+
+                if (box) {
+                    box.checked = this.bot.enabled;
+                }
             } finally {
                 this.busy = false;
             }

@@ -80,7 +80,7 @@
                 <label class="flex cursor-pointer items-center gap-2 text-[13px] font-medium text-gray-700 dark:text-gray-200">
                     <span x-text="bot.enabled ? t.bot.is_on : t.bot.is_off"></span>
                     <span class="relative inline-flex h-6 w-10 items-center">
-                        <input type="checkbox" class="peer sr-only" :checked="bot.enabled" :disabled="busy" x-on:change="toggle()">
+                        <input type="checkbox" class="peer sr-only" :checked="bot.enabled" :disabled="busy" x-on:change="toggle($event)">
                         <span class="{{ $toggleTrack }}"></span>
                         <span class="{{ $toggleKnob }}"></span>
                     </span>

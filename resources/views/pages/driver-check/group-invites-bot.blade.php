@@ -84,7 +84,7 @@
                             <label class="flex cursor-pointer items-center gap-2 text-[12.5px] font-medium text-gray-700 dark:text-gray-200">
                                 <span>{{ __('driver_check.invites.bot.enabled') }}</span>
                                 <span class="relative inline-flex h-6 w-10 items-center">
-                                    <input type="checkbox" class="peer sr-only" :checked="bot.enabled" :disabled="busy" x-on:change="toggle()">
+                                    <input type="checkbox" class="peer sr-only" :checked="bot.enabled" :disabled="busy" x-on:change="toggle($event)">
                                     <span class="absolute inset-0 rounded-full bg-gray-300 transition peer-checked:bg-brand-500 peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500/50 dark:bg-gray-700"></span>
                                     <span class="absolute left-0.5 h-5 w-5 rounded-full bg-white shadow transition peer-checked:translate-x-4"></span>
                                 </span>

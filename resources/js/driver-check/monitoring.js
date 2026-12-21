@@ -52,33 +52,130 @@ const BANNERS = {
 
 const csrfToken = () => document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
 
+/*
+ * A dangerous action (a bot turned off, its token taken off, the payment
+ * switched off...) is answered 423 {password_required} by the server
+ * (ActionPassword): the password window, then the same request again with
+ * "password". Closed - the action is not done.
+ */
 export async function requestJson(url, method = 'GET', body = null) {
-    const response = await fetch(url, {
-        method,
-        headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
-            'X-CSRF-TOKEN': csrfToken(),
-        },
-        credentials: 'same-origin',
-        cache: 'no-store',
-        body: body === null ? null : JSON.stringify(body),
+    let payload = body;
+
+    for (;;) {
+        const response = await fetch(url, {
+            method,
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRF-TOKEN': csrfToken(),
+            },
+            credentials: 'same-origin',
+            cache: 'no-store',
+            body: payload === null ? null : JSON.stringify(payload),
+        });
+
+        let json = {};
+
+        try {
+            json = await response.json();
+        } catch (_) {
+            json = {};
+        }
+
+        if (response.status === 423 && json.password_required) {
+            const password = await askPassword(json.message, json.wrong === true);
+
+            if (password === null) {
+                throw new Error(passwordWords().cancelled);
+            }
+
+            payload = { ...(payload ?? {}), password };
+
+            continue;
+        }
+
+        if (!response.ok) {
+            throw new Error(json.message || `HTTP ${response.status}`);
+        }
+
+        return json;
+    }
+}
+
+const PASSWORD_WORDS = {
+    ru: { title: 'Подтвердите паролем', confirm: 'Подтвердить', cancel: 'Отмена', cancelled: 'Отменено: пароль не введён', placeholder: 'Пароль от вашей учётной записи' },
+    uz: { title: 'Parol bilan tasdiqlang', confirm: 'Tasdiqlash', cancel: 'Bekor qilish', cancelled: 'Bekor qilindi: parol kiritilmadi', placeholder: 'Hisobingiz paroli' },
+};
+
+function passwordWords() {
+    return PASSWORD_WORDS[(document.documentElement.lang || 'ru').slice(0, 2)] ?? PASSWORD_WORDS.ru;
+}
+
+/** The password window: the typed password, or null when closed. */
+function askPassword(message, wrong) {
+    const words = passwordWords();
+
+    return new Promise((resolve) => {
+        const box = document.createElement('div');
+        box.className = 'fixed inset-0 z-[100000] flex items-center justify-center bg-gray-900/50 p-4 backdrop-blur-[2px]';
+        box.innerHTML = `
+            <form class="w-full max-w-sm rounded-2xl border border-gray-200 bg-white p-5 shadow-xl dark:border-gray-800 dark:bg-gray-900">
+                <p data-title class="text-[15px] font-semibold text-gray-900 dark:text-white"></p>
+                <p data-message class="mt-1 text-[13px] text-gray-500 dark:text-gray-400"></p>
+                <input data-input type="password" autocomplete="current-password" required
+                    class="mt-4 h-10 w-full rounded-lg border border-gray-300 bg-transparent px-3 text-sm text-gray-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 dark:border-gray-700 dark:text-white">
+                <div class="mt-4 flex justify-end gap-2">
+                    <button data-cancel type="button" class="h-9 rounded-lg px-3 text-sm font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/5"></button>
+                    <button type="submit" class="h-9 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white hover:bg-brand-600"></button>
+                </div>
+            </form>`;
+
+        const form = box.querySelector('form');
+        const input = box.querySelector('[data-input]');
+        const text = box.querySelector('[data-message]');
+
+        box.querySelector('[data-title]').textContent = words.title;
+        text.textContent = message || '';
+        input.placeholder = words.placeholder;
+        box.querySelector('[data-cancel]').textContent = words.cancel;
+        box.querySelector('[type="submit"]').textContent = words.confirm;
+
+        if (wrong) {
+            text.classList.add('text-error-600', 'dark:text-error-400');
+        }
+
+        const close = (value) => {
+            document.removeEventListener('keydown', onKey, true);
+            box.remove();
+            resolve(value);
+        };
+
+        const onKey = (event) => {
+            if (event.key === 'Escape') {
+                event.stopPropagation();
+                close(null);
+            }
+        };
+
+        form.addEventListener('submit', (event) => {
+            event.preventDefault();
+
+            if (input.value !== '') {
+                close(input.value);
+            }
+        });
+        box.querySelector('[data-cancel]').addEventListener('click', () => close(null));
+        box.addEventListener('mousedown', (event) => {
+            if (event.target === box) {
+                close(null);
+            }
+        });
+        document.addEventListener('keydown', onKey, true);
+
+        document.body.appendChild(box);
+        input.focus();
     });
-
-    let json = {};
-
-    try {
-        json = await response.json();
-    } catch (_) {
-        json = {};
-    }
-
-    if (!response.ok) {
-        throw new Error(json.message || `HTTP ${response.status}`);
-    }
-
-    return json;
 }
 
 function notify(message, success = true) {

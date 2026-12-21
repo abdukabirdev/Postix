@@ -258,8 +258,15 @@ export function securityBotPage(config) {
             }
         },
 
-        toggle() {
-            this.act(this.endpoints.update, 'PATCH', { enabled: !this.bot.enabled });
+        /* Off asks for the password: closed or wrong - the switch goes back. */
+        toggle(event = null) {
+            const box = event?.target ?? null;
+
+            this.act(this.endpoints.update, 'PATCH', { enabled: !this.bot.enabled }).then((done) => {
+                if (!done && box) {
+                    box.checked = this.bot.enabled;
+                }
+            });
         },
 
         /* ------------------------------------------------------------ the webhook */
