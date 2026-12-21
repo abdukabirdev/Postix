@@ -166,7 +166,7 @@
                                 <td class="whitespace-nowrap">
                                     <span class="dc-tag" :data-tone="accessTone(row)" x-text="accessLabel(row)"></span>
                                     <span class="dc-sub2 tabular-nums" x-show="stateLine(row)" x-text="stateLine(row)"></span>
-                                    <template x-if="row.bot_status === 'pending' && noticeLine(row)">
+                                    <template x-if="row.asks && noticeLine(row)">
                                         <span class="mt-1 flex items-center gap-1.5">
                                             <span class="dc-tag" :data-tone="noticeLine(row).tone" :title="noticeLine(row).title || ''" x-text="noticeLine(row).text"></span>
                                             <button x-show="row.work?.notify_error" type="button" class="text-[12px] font-medium text-brand-600 hover:underline dark:text-brand-400" x-on:click="renotify(row)" :disabled="busy" x-text="work?.users.renotify"></button>
@@ -174,7 +174,7 @@
                                     </template>
                                     @if ($sender)
                                         {{-- A request waiting: let in or not, right here --}}
-                                        <template x-if="row.bot_status === 'pending' || row.bot_status === 'new'">
+                                        <template x-if="row.asks || (row.bot_status === 'new' && !payReady)">
                                             <span class="mt-1.5 flex items-center gap-1.5">
                                                 <x-driver-check.button size="sm" variant="primary" icon="check" x-on:click="setStatus([row.id], 'allowed')" ::disabled="busy">{{ __('driver_check.sender_bot.users.approve') }}</x-driver-check.button>
                                                 <x-driver-check.button size="sm" x-on:click="reject(row)" ::disabled="busy" :title="__('driver_check.sender_bot.users.reject')" :aria-label="__('driver_check.sender_bot.users.reject')"><x-driver-check.icon name="x-circle" class="h-4 w-4" /></x-driver-check.button>

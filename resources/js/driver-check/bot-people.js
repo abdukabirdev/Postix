@@ -117,7 +117,7 @@ export function botPeoplePage(config) {
 
             return [
                 { value: 'all', label: t.filters.all, count: c.all },
-                ...(this.work ? [{ value: 'pending', label: t.filters.pending, count: c.pending, warn: (c.pending ?? 0) > 0 }] : []),
+                ...(this.work && (!this.payReady || c.pending > 0) ? [{ value: 'pending', label: t.filters.pending, count: c.pending, warn: (c.pending ?? 0) > 0 }] : []),
                 { value: 'active', label: t.filters.active, count: c.active },
                 { value: 'ending', label: t.filters.ending, count: ending, warn: ending > 0 },
                 { value: 'waiting', label: t.filters.waiting, count: (c.waiting ?? 0) + (c.new ?? 0) },
@@ -137,7 +137,7 @@ export function botPeoplePage(config) {
             }
 
             if (this.filter === 'pending') {
-                return row.bot_status === 'pending';
+                return !!row.asks;
             }
 
             return (GROUPS[this.filter] ?? [this.filter]).includes(row.state);
@@ -409,11 +409,11 @@ export function botPeoplePage(config) {
 
         /* The request waiting for the admin says so first; else the subscription. */
         accessLabel(row) {
-            return row.bot_status === 'pending' && this.work ? t.pending : (t.states[row.state] ?? row.state);
+            return row.asks ? t.pending : (t.states[row.state] ?? row.state);
         },
 
         accessTone(row) {
-            return row.bot_status === 'pending' && this.work ? 'warn' : this.stateTone(row);
+            return row.asks ? 'warn' : this.stateTone(row);
         },
 
         stateLine(row) {

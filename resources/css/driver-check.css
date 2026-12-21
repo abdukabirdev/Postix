@@ -669,7 +669,7 @@ html.dark .dc-nav__cat[data-current] .dc-nav__icon {
   transform: rotate(180deg);
 }
 
-/* A number waiting for the admin (the sender bot's requests): lit, so it is seen from afar. */
+/* A number waiting for the admin (the sender bot's requests): plain, no glow (the owner, 12-21: "убери свечение"). */
 .dc-nav__badge {
   display: inline-flex;
   min-width: 18px;
@@ -685,24 +685,10 @@ html.dark .dc-nav__cat[data-current] .dc-nav__icon {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-warning-500) 22%, transparent);
-  animation: dc-badge-glow 2.4s ease-in-out infinite;
 }
 
 .dc-nav__cat .dc-nav__badge + .dc-nav__chev {
   margin-left: 0;
-}
-
-@keyframes dc-badge-glow {
-  50% {
-    box-shadow: 0 0 0 5px color-mix(in srgb, var(--color-warning-500) 8%, transparent);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dc-nav__badge {
-    animation: none;
-  }
 }
 
 .dc-nav__zone {

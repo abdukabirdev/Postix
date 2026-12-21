@@ -14,6 +14,7 @@ use App\Application\Telegram\Services\SenderBotHistory;
 use App\Application\Telegram\Services\SenderBotLinkClicks;
 use App\Application\Telegram\Services\SenderBotLinks;
 use App\Application\Telegram\Services\SenderBotNotices;
+use App\Application\Telegram\Services\SenderBotPayments;
 use App\Application\Telegram\Services\SenderBotPosts;
 use App\Application\Telegram\Services\SenderBotRelay;
 use App\Application\Telegram\Services\SenderBotService;
@@ -129,6 +130,8 @@ final class SenderBotController extends Controller
             ],
             'counts' => [
                 'pending' => (int) ($users[TelegramSenderBotUser::STATUS_PENDING] ?? 0),
+                /* Of them, waiting for the admin (the menu badge): none while the bot asks for money. */
+                'requests' => self::requestsCount(),
                 'unread' => SenderBotChat::unreadCount(),
                 'approved' => (int) ($users[TelegramSenderBotUser::STATUS_APPROVED] ?? 0),
                 'rejected' => (int) ($users[TelegramSenderBotUser::STATUS_REJECTED] ?? 0),
@@ -158,12 +161,28 @@ final class SenderBotController extends Controller
         return response()->json(['pending' => self::pendingCount()]);
     }
 
-    /** The nav badge: the requests waiting and the people's messages not seen yet. */
+    /**
+     * The nav badge: the requests waiting for the admin and the people's
+     * messages not seen yet. While the bot asks for money the ones waiting
+     * pay by themselves - not counted (the owner, 12-21: "33 ... не хочу
+     * нотиф каждый раз").
+     */
     public static function pendingCount(): int
     {
         try {
-            return TelegramSenderBotUser::query()->where('status', TelegramSenderBotUser::STATUS_PENDING)->count()
-                + SenderBotChat::unreadCount();
+            return self::requestsCount() + SenderBotChat::unreadCount();
+        } catch (\Throwable) {
+            return 0;
+        }
+    }
+
+    /** The requests the admin has to decide: none while the bot asks for money. */
+    public static function requestsCount(): int
+    {
+        try {
+            return app(SenderBotPayments::class)->ready()
+                ? 0
+                : TelegramSenderBotUser::query()->where('status', TelegramSenderBotUser::STATUS_PENDING)->count();
         } catch (\Throwable) {
             return 0;
         }

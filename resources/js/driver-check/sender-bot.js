@@ -338,7 +338,7 @@ export function senderBotPage(config) {
                     this.fillForm();
                 }
 
-                this.$store.dcSenderBadge?.set(data.counts.pending + (data.counts.unread ?? 0));
+                this.$store.dcSenderBadge?.set((data.counts.requests ?? 0) + (data.counts.unread ?? 0));
             } catch (error) {
                 if (!quiet) {
                     this.error = error?.message || t.load_failed;
@@ -669,7 +669,7 @@ export function senderBotPage(config) {
 
                 this.thread.messages = [...this.thread.messages, ...fresh];
                 this.thread.user = json.user;
-                this.$store.dcSenderBadge?.set((this.data?.counts?.pending ?? 0) + (json.unread ?? 0));
+                this.$store.dcSenderBadge?.set((this.data?.counts?.requests ?? 0) + (json.unread ?? 0));
                 this.chatArrived(fresh.some((m) => m.direction === 'in'));
             } catch (_) {
                 /* The next try comes in a few seconds. */
@@ -772,7 +772,7 @@ export function senderBotPage(config) {
                     this.chatHeard = this.chatUnread();
                 }
 
-                this.$store.dcSenderBadge?.set((this.data?.counts?.pending ?? 0) + (json.unread ?? 0));
+                this.$store.dcSenderBadge?.set((this.data?.counts?.requests ?? 0) + (json.unread ?? 0));
 
                 if (first) {
                     this.$nextTick(() => this.chatLand(id));

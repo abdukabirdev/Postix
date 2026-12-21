@@ -52,8 +52,13 @@ final class BotPeopleController extends Controller
         $sender = null;
 
         if ($bot === BotPaymentSettings::SENDER) {
-            $rows = $this->withSenderWork($rows);
-            $counts['pending'] = $rows->where('bot_status', TelegramSenderBotUser::STATUS_PENDING)->count();
+            /* Waiting for the admin's decision: only while the bot does not ask for money (else they pay by themselves). */
+            $asking = ! $this->payments->ready($bot);
+            $rows = $this->withSenderWork($rows)->map(static fn (array $row): array => [
+                ...$row,
+                'asks' => $asking && ($row['bot_status'] ?? null) === TelegramSenderBotUser::STATUS_PENDING,
+            ]);
+            $counts['pending'] = $rows->where('asks', true)->count();
             $sender = $this->senderBot();
         }
 
@@ -131,7 +136,7 @@ final class BotPeopleController extends Controller
                 ];
             })
             ->sortBy(fn (array $row): array => [
-                ($row['bot_status'] ?? null) === TelegramSenderBotUser::STATUS_PENDING ? 0 : 1,
+                ($row['bot_status'] ?? null) === TelegramSenderBotUser::STATUS_PENDING && ! $this->payments->ready(BotPaymentSettings::SENDER) ? 0 : 1,
                 -strtotime((string) ($row['work']['requested_at'] ?? $row['since'] ?? '1970-01-01')),
             ])
             ->values();
