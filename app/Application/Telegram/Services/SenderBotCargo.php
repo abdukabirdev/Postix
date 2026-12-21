@@ -103,7 +103,8 @@ final class SenderBotCargo
             $user->operation_user_id = $operator->id;
         }
 
-        $waiting = in_array($user->status, [TelegramSenderBotUser::STATUS_NEW, TelegramSenderBotUser::STATUS_PENDING], true);
+        /* Put on the payment by hand in the panel (12-21): pays like anyone, one of ours too. */
+        $waiting = ! $user->on_payment && in_array($user->status, [TelegramSenderBotUser::STATUS_NEW, TelegramSenderBotUser::STATUS_PENDING], true);
         $author = $waiting && $operator === null ? $this->relayAuthorOf((int) $user->telegram_user_id, $user->username) : null;
         $letIn = $waiting && ($operator !== null || $author !== null);
 

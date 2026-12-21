@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Services;
 
+use App\Application\Telegram\Payments\BotCoupons;
+use App\Application\Telegram\Payments\BotPayments;
+use App\Application\Telegram\Payments\BotPaymentSettings;
 use App\Application\Telegram\Support\BotApi;
 use App\Application\Telegram\Support\BotApiError;
+use App\Models\Telegram\TelegramBotCoupon;
 use App\Models\Telegram\TelegramSenderBotEvent;
 use App\Models\Telegram\TelegramSenderBotPost;
 use App\Models\Telegram\TelegramSenderBotUser;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -40,6 +45,9 @@ final class SenderBotDialog
 
     /** "💬 Написать администратору": the next message goes to the admin (SenderBotChat). */
     public const STEP_CHAT = 'chat';
+
+    /** «🎟 Ввести купон» pressed: the next message is the code (BotCoupons, 12-21). */
+    public const STEP_COUPON = 'coupon';
 
     /** What the bot can copy into a group. */
     private const KINDS = ['text', 'photo', 'video', 'document', 'animation', 'audio', 'voice'];
@@ -84,6 +92,11 @@ final class SenderBotDialog
 
         /* A paid month over and not told yet: shut and told now. */
         if ($user->status === TelegramSenderBotUser::STATUS_APPROVED && $this->payments()->lapse($user)) {
+            return;
+        }
+
+        /* A coupon: its link, after «🎟 Ввести купон», or a code typed as it is (12-21). */
+        if ($this->takeCoupon($api, $user, $text)) {
             return;
         }
 
@@ -146,6 +159,13 @@ final class SenderBotDialog
 
             if (preg_match('/^lang:(ru|uz)$/', $data, $m) === 1) {
                 $this->chooseLanguage($api, $user, $m[1]);
+            } elseif ($data === BotCoupons::BUTTON[BotPaymentSettings::SENDER]) {
+                $user->forceFill(['step' => self::STEP_COUPON])->save();
+                $api->call('sendMessage', [
+                    'chat_id' => $user->telegram_user_id,
+                    'text' => __('bot_payments.coupon.ask', [], $user->locale()),
+                    'reply_markup' => ['force_reply' => true, 'input_field_placeholder' => 'CODE'],
+                ]);
             } elseif ($user->status !== TelegramSenderBotUser::STATUS_APPROVED) {
                 $this->start($api, $user);
             } elseif ($data === 'post:go') {
@@ -626,6 +646,91 @@ final class SenderBotDialog
         };
     }
 
+    /** A coupon's code opened by its link before the language was chosen, for a day. */
+    public static function couponKey(int $userId): string
+    {
+        return 'sender_bot:coupon_code:' . $userId;
+    }
+
+    /**
+     * A coupon in the message: the link's /start cp_CODE, the code after
+     * «🎟 Ввести купон», or a code typed as it is when such a coupon exists.
+     *
+     * @return bool taken care of (nothing more to do with the message)
+     */
+    private function takeCoupon(BotApi $api, TelegramSenderBotUser $user, string $text): bool
+    {
+        $code = str_starts_with($text, '/start') ? BotCoupons::fromStart(trim(substr($text, 6))) : null;
+
+        if ($code === null && $user->step === self::STEP_COUPON) {
+            $this->reset($user);
+
+            /* One let in may press a menu button instead: only a code-like word is taken from them. */
+            if ($text !== '' && ! str_starts_with($text, '/')
+                && ($user->status !== TelegramSenderBotUser::STATUS_APPROVED || BotCoupons::looksLike($text))) {
+                $code = $text;
+            }
+        }
+
+        if ($code === null
+            && $user->status !== TelegramSenderBotUser::STATUS_NEW
+            && BotCoupons::looksLike($text)
+            && TelegramBotCoupon::query()->where('bot', BotPaymentSettings::SENDER)->where('code', BotCoupons::normalize($text))->exists()) {
+            $code = $text;
+        }
+
+        if ($code === null || $code === '') {
+            return false;
+        }
+
+        /* A new one: the language first, the code after it (chooseLanguage). */
+        if ($user->status === TelegramSenderBotUser::STATUS_NEW || $user->language === null) {
+            Cache::put(self::couponKey($user->telegram_user_id), $code, now()->addDay());
+
+            return false;
+        }
+
+        $this->coupon($api, $user, $code);
+
+        return true;
+    }
+
+    /**
+     * A coupon's code: the time it gives (BotCoupons) - the person told by
+     * SenderBotPayments::granted; refused - said why, and the price again
+     * for one not let in ($offerAfter).
+     *
+     * @return bool taken
+     */
+    private function coupon(BotApi $api, TelegramSenderBotUser $user, string $code, bool $offerAfter = true): bool
+    {
+        $answer = app(BotCoupons::class)->redeem(BotPaymentSettings::SENDER, $user->telegram_user_id, $code);
+
+        if ($answer['result'] === BotCoupons::OK) {
+            return true;
+        }
+
+        $locale = $user->locale();
+
+        $api->call('sendMessage', [
+            'chat_id' => $user->telegram_user_id,
+            'text' => match ($answer['result']) {
+                BotCoupons::AGAIN => $answer['until'] !== null && $answer['until']->isFuture()
+                    ? __('bot_payments.coupon.again', ['until' => BotPayments::when($answer['until'])], $locale)
+                    : __('bot_payments.coupon.again_over', [], $locale),
+                default => __('bot_payments.coupon.' . $answer['result'], [], $locale),
+            },
+        ]);
+
+        $user->refresh();
+
+        if ($offerAfter && in_array($user->status, [TelegramSenderBotUser::STATUS_PENDING, TelegramSenderBotUser::STATUS_EXPIRED], true)) {
+            $this->waiting($api, $user);
+        }
+
+        return false;
+    }
+
     /** The admin of the bot does not ask themselves: let in once a language is chosen. */
     private function letAdminIn(TelegramSenderBotUser $user): void
     {
@@ -675,6 +780,13 @@ final class SenderBotDialog
         ])->save();
 
         SenderBotHistory::add('requested', TelegramSenderBotEvent::ACTOR_USER, $user, data: ['language' => $language]);
+
+        /* Came by a coupon's link: the coupon instead of the price. */
+        $code = Cache::pull(self::couponKey($user->telegram_user_id));
+
+        if (is_string($code) && $code !== '' && $this->coupon($api, $user, $code, offerAfter: false)) {
+            return;
+        }
 
         /* The bot asks for money (the owner, 12-15): paying lets them in, the admin may still let them in free. */
         if ($this->payments()->ready()) {

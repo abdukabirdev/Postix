@@ -9,6 +9,7 @@ use App\Application\Telegram\Payments\BotPaymentSettings;
 use App\Application\Telegram\Payments\BotPaymentTarget;
 use App\Application\Telegram\Support\BotApi;
 use App\Application\Telegram\Support\BotApiError;
+use App\Models\Telegram\TelegramBotGrant;
 use App\Models\Telegram\TelegramBotOrder;
 use App\Models\Telegram\TelegramSenderBotEvent;
 use App\Models\Telegram\TelegramSenderBotUser;
@@ -24,6 +25,10 @@ use Illuminate\Support\Facades\Log;
  *
  * The end of a paid month: status expired - no new posts (the running ones
  * go on), the buttons to pay again.
+ *
+ * 12-21 (the owner): a coupon or time given in the panel lets in the same
+ * way (granted()); a person put on the payment by hand (on_payment) pays
+ * like anyone, one of ours too.
  */
 final class SenderBotPayments implements BotPaymentTarget
 {
@@ -105,6 +110,86 @@ final class SenderBotPayments implements BotPaymentTarget
         return $user !== null && ! in_array($user->status, [TelegramSenderBotUser::STATUS_REJECTED, TelegramSenderBotUser::STATUS_BLOCKED], true);
     }
 
+    /**
+     * Uses the bot for free: the admin, ours, or let in with no payment -
+     * unless put on the payment by hand in the panel (on_payment, 12-21).
+     */
+    public function free(int $userId): bool
+    {
+        $user = $this->user($userId);
+
+        if ($user === null || $user->on_payment) {
+            return false;
+        }
+
+        return $this->settings->isAdmin($userId)
+            || $user->operation_user_id !== null
+            || ($user->status === TelegramSenderBotUser::STATUS_APPROVED && ! $this->paying($user));
+    }
+
+    /**
+     * The offer as the person stands now (the panel's «Отправить счёт»):
+     * paid - till when and how to add days; ended - to pay again; never
+     * paid - the price.
+     *
+     * @throws BotApiError
+     */
+    public function offerPerson(TelegramSenderBotUser $user): void
+    {
+        $api = $this->settings->api() ?? throw new BotApiError('no bot', 0);
+        $until = $this->until($user);
+
+        $this->offer($api, $user, match (true) {
+            $until !== null && $until->isFuture() => 'status',
+            $until !== null => 'ended',
+            default => 'needed',
+        });
+    }
+
+    public function granted(int $userId, Carbon $until, string $kind, int $minutes): void
+    {
+        $user = $this->user($userId);
+
+        if ($user === null || ! $this->canPay($userId)) {
+            return;
+        }
+
+        if ($user->status !== TelegramSenderBotUser::STATUS_APPROVED) {
+            $user->forceFill([
+                'status' => TelegramSenderBotUser::STATUS_APPROVED,
+                'decided_at' => now(),
+                'requested_at' => $user->requested_at ?? now(),
+            ])->save();
+        }
+
+        SenderBotHistory::add('granted', $kind === TelegramBotGrant::COUPON ? TelegramSenderBotEvent::ACTOR_USER : TelegramSenderBotEvent::ACTOR_ADMIN, $user, data: [
+            'kind' => $kind,
+            'time' => BotPayments::duration($minutes, 'ru'),
+            'until' => BotPayments::when($until),
+        ]);
+
+        $api = $this->settings->api();
+
+        if ($api === null) {
+            return;
+        }
+
+        $locale = $user->locale();
+
+        $this->quietly(fn () => $api->call('sendMessage', [
+            'chat_id' => $user->telegram_user_id,
+            'text' => __($kind === TelegramBotGrant::COUPON ? 'bot_payments.coupon.ok' : 'bot_payments.granted', [
+                'time' => BotPayments::duration($minutes, $locale),
+                'until' => BotPayments::when($until),
+            ], $locale),
+            'reply_markup' => app(SenderBotDialog::class)->menuKeyboard($user),
+        ]));
+
+        if ($kind === TelegramBotGrant::COUPON) {
+            $this->tellAdmin($api, 'admin_coupon', $user, ['time' => BotPayments::duration($minutes, 'ru'), 'until' => BotPayments::when($until)]);
+        }
+    }
+
     public function paid(int $userId, Carbon $until, TelegramBotOrder $order): void
     {
         $user = $this->user($userId);
@@ -160,8 +245,8 @@ final class SenderBotPayments implements BotPaymentTarget
             return;
         }
 
-        /* Free by now (ours, the admin): the old payment shuts nothing. */
-        if ($user->operation_user_id !== null || $this->settings->isAdmin($user->telegram_user_id)) {
+        /* Free by now (ours, the admin): the old payment shuts nothing - unless put on the payment by hand. */
+        if (! $user->on_payment && ($user->operation_user_id !== null || $this->settings->isAdmin($user->telegram_user_id))) {
             $this->payments->forget(self::BOT, $userId);
 
             return;

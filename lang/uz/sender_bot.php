@@ -251,6 +251,7 @@ Unga qo‘ng‘iroq qiling yoki yozing.",
         'btn_free' => "✅ Bepul o'tkazish",
         'admin_waits' => "💳 Obuna to'lovini kutmoqda. «Bepul o'tkazish» — to'lovsiz ochish.",
         'admin_paid' => "💳 To'lov: :price so'm (:provider)\n:name\n:usernameID :id\nKirish :until gacha",
+        'admin_coupon' => "🎟 Kupon: +:time\n:name\n:usernameID :id\n:until gacha",
         'admin_blocked_paid' => "⚠️ Bloklangan foydalanuvchi :price so'm to'ladi (:provider)\n:name\n:usernameID :id\nKirish yopiq qoladi — panelda blokdan chiqaring yoki pulni qaytaring.",
     ],
 ];

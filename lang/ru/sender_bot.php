@@ -254,6 +254,7 @@ return [
         'btn_free' => '✅ Пропустить бесплатно',
         'admin_waits' => "💳 Ждёт оплаты подписки. «Пропустить бесплатно» — открыть доступ без оплаты.",
         'admin_paid' => "💳 Оплата: :price сум (:provider)\n:name\n:usernameID :id\nДоступ до :until",
+        'admin_coupon' => "🎟 Купон: +:time\n:name\n:usernameID :id\nДоступ до :until",
         'admin_blocked_paid' => "⚠️ Заблокированный оплатил :price сум (:provider)\n:name\n:usernameID :id\nДоступ остаётся закрытым — разблокируйте его в панели или верните деньги.",
     ],
 ];
