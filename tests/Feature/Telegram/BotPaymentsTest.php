@@ -211,10 +211,13 @@ final class BotPaymentsTest extends TestCase
             base64_decode(substr($payme, strlen('https://checkout.paycom.uz/'))),
         );
 
-        /* The admin hears of it: waiting for the payment, a free pass on the button. */
-        $admin = $this->to(self::ADMIN)[0];
-        $this->assertStringContainsString('Ждёт оплаты', $admin['text']);
-        $this->assertSame('✅ Пропустить бесплатно', $admin['reply_markup']['inline_keyboard'][0][0]['text']);
+        /* The admin is not told of every new person while the bot asks for money (the owner, 12-21): only of the payment. */
+        $this->assertSame([], $this->to(self::ADMIN));
+        $this->signIn();
+        $this->getJson(route('api.telegram.sender-bot.badge'))->assertJson(['pending' => 0]);
+        $this->getJson(route('api.telegram.bot-people', ['bot' => 'sender']))
+            ->assertJsonPath('people.0.asks', false)
+            ->assertJsonPath('counts.pending', 0);
 
         /* Writing meanwhile: passed to the admin, the offer again - the same order. */
         $this->sent = [];
@@ -450,9 +453,8 @@ final class BotPaymentsTest extends TestCase
         $offer = $this->to(self::OWNER, 'security')[0];
         $this->assertStringContainsString("1 месяц — <b>30\u{00A0}000\u{00A0}сум</b>", $offer['text']);
         $this->assertCount(2, $offer['reply_markup']['inline_keyboard']);
-        $admin = $this->to(self::ADMIN, 'security')[0];
-        $this->assertStringContainsString('Ждёт оплаты', $admin['text']);
-        $this->assertSame('✅ Пропустить бесплатно', $admin['reply_markup']['inline_keyboard'][0][0]['text']);
+        /* The admin is not asked while the bot asks for money: told of the payment only. */
+        $this->assertSame([], $this->to(self::ADMIN, 'security'));
 
         /* Their chats are not kept before the payment. */
         $this->securityWebhook(['update_id' => 2, 'business_message' => $this->businessMessage('Salom', 1)])->assertJson(['skipped' => true]);
