@@ -14,6 +14,7 @@ use App\Application\Telegram\SecurityBot\SecurityBotSettings;
 use App\Application\Telegram\Services\JoinBotSettings;
 use App\Application\Telegram\Support\BotApiError;
 use App\Http\Controllers\Controller;
+use App\Http\Support\ActionPassword;
 use App\Models\Telegram\TelegramBotSubscription;
 use App\Models\Telegram\TelegramSecurityBotConnection;
 use App\Models\Telegram\TelegramSecurityBotUpdate;
@@ -90,6 +91,11 @@ final class SecurityBotController extends Controller
             return response()->json(['message' => __('driver_check.security_bot.errors.no_bot')], 422);
         }
 
+        /* Off - the profiles' chats are not kept: only with the password (the owner, 12-19). */
+        if (! $data['enabled']) {
+            ActionPassword::confirm($request, 'security_bot.off');
+        }
+
         $this->settings->setEnabled((bool) $data['enabled']);
 
         return response()->json(['message' => __('driver_check.security_bot.messages.' . ($data['enabled'] ? 'enabled' : 'disabled'))]);
@@ -103,6 +109,11 @@ final class SecurityBotController extends Controller
             'own' => ['required', 'boolean'],
         ]);
 
+        /* The deleted-message notices turned off: only with the password. */
+        if (! $data['deleted'] && $this->settings->options()['deleted']) {
+            ActionPassword::confirm($request, 'security_bot.notices_off');
+        }
+
         $this->settings->saveOptions((bool) $data['deleted'], (bool) $data['own']);
 
         return response()->json(['message' => __('driver_check.security_bot.messages.saved')]);
@@ -115,6 +126,11 @@ final class SecurityBotController extends Controller
         ], [
             'token.regex' => __('driver_check.security_bot.errors.format'),
         ]);
+
+        /* Another bot in place of the one working: only with the password. */
+        if ($this->settings->token() !== null) {
+            ActionPassword::confirm($request, 'security_bot.token');
+        }
 
         try {
             $bot = $this->bot->connect(trim($data['token']));
@@ -141,8 +157,10 @@ final class SecurityBotController extends Controller
         return response()->json(['message' => $message]);
     }
 
-    public function disconnect(): JsonResponse
+    public function disconnect(Request $request): JsonResponse
     {
+        ActionPassword::confirm($request, 'security_bot.disconnect');
+
         $this->settings->forget();
 
         return response()->json(['message' => __('driver_check.security_bot.messages.disconnected')]);

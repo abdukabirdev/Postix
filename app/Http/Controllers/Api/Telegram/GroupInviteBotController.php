@@ -9,6 +9,7 @@ use App\Application\Telegram\Services\JoinBotSettings;
 use App\Application\Telegram\Services\JoinRequestService;
 use App\Application\Telegram\Support\BotApiError;
 use App\Http\Controllers\Controller;
+use App\Http\Support\ActionPassword;
 use App\Models\Telegram\TelegramJoinRequest;
 use DomainException;
 use Illuminate\Http\JsonResponse;
@@ -121,6 +122,11 @@ final class GroupInviteBotController extends Controller
             'token.regex' => __('driver_check.invites.bot.errors.format'),
         ]);
 
+        /* Another bot in place of the one working: only with the password (the owner, 12-19). */
+        if ($this->settings->token() !== null) {
+            ActionPassword::confirm($request, 'join_bot.token');
+        }
+
         try {
             $bot = $this->requests->connect(trim($data['token']));
         } catch (DomainException $e) {
@@ -148,6 +154,11 @@ final class GroupInviteBotController extends Controller
 
         if ($this->settings->token() === null) {
             return response()->json(['message' => __('driver_check.invites.bot.errors.no_token')], 422);
+        }
+
+        /* The bot turned off: only with the password (the owner, 12-19). */
+        if (! $data['enabled']) {
+            ActionPassword::confirm($request, 'join_bot.off');
         }
 
         $this->settings->setEnabled((bool) $data['enabled']);
@@ -203,8 +214,10 @@ final class GroupInviteBotController extends Controller
     /**
      * The token is forgotten; the requests it took stay.
      */
-    public function disconnect(): JsonResponse
+    public function disconnect(Request $request): JsonResponse
     {
+        ActionPassword::confirm($request, 'join_bot.disconnect');
+
         $this->settings->forget();
 
         return response()->json(['message' => __('driver_check.invites.bot.messages.disconnected')]);

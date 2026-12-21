@@ -3621,4 +3621,11 @@ return [
         ],
     ],
 
+    /* A dangerous action confirmed by the password (ActionPassword, 12-19). */
+    'password' => [
+        'needed' => 'Это действие нужно подтвердить паролем от вашей учётной записи.',
+        'wrong' => 'Неверный пароль. Попробуйте ещё раз.',
+        'too_many' => 'Слишком много неверных паролей. Подождите :minutes мин.',
+    ],
+
 ];

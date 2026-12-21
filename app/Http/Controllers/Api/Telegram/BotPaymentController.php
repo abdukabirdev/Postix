@@ -8,6 +8,7 @@ use App\Application\Telegram\Payments\BotPayments;
 use App\Application\Telegram\Payments\BotPaymentSettings;
 use App\Exports\BotPaymentsExport;
 use App\Http\Controllers\Controller;
+use App\Http\Support\ActionPassword;
 use App\Models\Telegram\TelegramBotOrder;
 use App\Models\Telegram\TelegramBotSubscription;
 use App\Models\Telegram\TelegramBotTransaction;
@@ -169,6 +170,20 @@ final class BotPaymentController extends Controller
             if (isset($values['fiscal']) && array_key_exists($field, $values['fiscal']) && $values['fiscal'][$field] === null) {
                 $values['fiscal'][$field] = '';
             }
+        }
+
+        /* A bot's payment switched off (everyone in for free) or its price or days changed: only with the password (the owner, 12-19). */
+        $touched = collect($values['bots'])->filter(function (mixed $one, string $bot): bool {
+            $now = $this->settings->bot($bot);
+            $one = (array) $one;
+
+            return ($now['enabled'] && array_key_exists('enabled', $one) && ! filter_var($one['enabled'], FILTER_VALIDATE_BOOLEAN))
+                || (array_key_exists('price', $one) && (int) $one['price'] !== $now['price'])
+                || (array_key_exists('days', $one) && (int) $one['days'] !== $now['days']);
+        });
+
+        if ($touched->isNotEmpty()) {
+            ActionPassword::confirm($request, 'bot_payments.price', ['bots' => $touched->keys()->all()]);
         }
 
         $this->settings->save($values);

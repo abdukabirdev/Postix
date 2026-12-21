@@ -21,6 +21,7 @@ use App\Application\Telegram\Services\SenderBotSettings;
 use App\Application\Telegram\Services\SenderBotStats;
 use App\Application\Telegram\Support\BotApiError;
 use App\Http\Controllers\Controller;
+use App\Http\Support\ActionPassword;
 use App\Models\Telegram\TelegramBotSubscription;
 use App\Models\Telegram\TelegramListener;
 use App\Models\Telegram\TelegramSenderBotEvent;
@@ -176,6 +177,11 @@ final class SenderBotController extends Controller
             'token.regex' => __('driver_check.sender_bot.errors.format'),
         ]);
 
+        /* Another bot in place of the one working: only with the password (the owner, 12-19). */
+        if ($this->settings->token() !== null) {
+            ActionPassword::confirm($request, 'sender_bot.token');
+        }
+
         try {
             $bot = $this->bot->connect(trim($data['token']));
         } catch (DomainException $e) {
@@ -227,8 +233,10 @@ final class SenderBotController extends Controller
             : response()->json(['message' => __('driver_check.sender_bot.messages.webhook_failed', ['reason' => $error])], 422);
     }
 
-    public function disconnect(): JsonResponse
+    public function disconnect(Request $request): JsonResponse
     {
+        ActionPassword::confirm($request, 'sender_bot.disconnect');
+
         $this->settings->forget();
 
         return response()->json(['message' => __('driver_check.sender_bot.messages.disconnected')]);
@@ -240,6 +248,11 @@ final class SenderBotController extends Controller
 
         if ($this->settings->token() === null) {
             return response()->json(['message' => __('driver_check.sender_bot.errors.no_bot')], 422);
+        }
+
+        /* The bot turned off: only with the password (the owner, 12-19). */
+        if (! $data['enabled']) {
+            ActionPassword::confirm($request, 'sender_bot.off');
         }
 
         $this->settings->setEnabled((bool) $data['enabled']);

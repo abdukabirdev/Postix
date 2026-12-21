@@ -3621,4 +3621,11 @@ Chiqargan: :who",
         ],
     ],
 
+    /* A dangerous action confirmed by the password (ActionPassword, 12-19). */
+    'password' => [
+        'needed' => 'Bu amalni hisobingiz paroli bilan tasdiqlash kerak.',
+        'wrong' => "Parol noto'g'ri. Yana urinib ko'ring.",
+        'too_many' => "Juda ko'p noto'g'ri parol. :minutes daqiqa kuting.",
+    ],
+
 ];
