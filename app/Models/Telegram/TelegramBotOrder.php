@@ -9,8 +9,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * One bill of a bot's subscription (BotPayments) - the ledger: who (the
- * name as it was), which bot, how much (sum) for how many days, paid by
- * what and when, the days it gave. Its id is what Click gets as
+ * name as it was), which bot, how much (sum) for how many months (to the
+ * same day; 12-21) or days, paid by what and when, the time it gave. Its id is what Click gets as
  * transaction_param / merchant_trans_id and Payme as account.order_id.
  *
  * @property int         $id
@@ -19,7 +19,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $name             as it was when billed
  * @property string|null $username         without @
  * @property int         $amount           sum
- * @property int         $days
+ * @property int         $days             0 when it gives months
+ * @property int|null    $months           months to the same day (12-21); null - days
  * @property string      $status           open / paid / refunded / cancelled
  * @property string|null $provider         click / payme: who it was paid by
  * @property string|null $provider_transaction_id the payment's number at the cashier
@@ -51,6 +52,7 @@ class TelegramBotOrder extends Model
         'username',
         'amount',
         'days',
+        'months',
         'status',
         'provider',
         'provider_transaction_id',
@@ -67,6 +69,7 @@ class TelegramBotOrder extends Model
             'telegram_user_id' => 'integer',
             'amount' => 'integer',
             'days' => 'integer',
+            'months' => 'integer',
             'paid_at' => 'datetime',
             'paid_from' => 'datetime',
             'paid_until' => 'datetime',
@@ -78,6 +81,14 @@ class TelegramBotOrder extends Model
     public function transactions(): HasMany
     {
         return $this->hasMany(TelegramBotTransaction::class, 'order_id');
+    }
+
+    /** What the bill gives in words: "1 месяц", "30 дней". */
+    public function period(string $locale): string
+    {
+        return $this->months !== null && $this->months > 0
+            ? trans_choice('bot_payments.period.months', $this->months, ['count' => $this->months], $locale)
+            : trans_choice('bot_payments.duration.days', $this->days, ['count' => $this->days], $locale);
     }
 
     /** The amount in tiyin, as Payme counts. */

@@ -104,6 +104,8 @@ final class BotPaymentController extends Controller
                 'username' => $people[$order->telegram_user_id]['username'] ?? $order->username,
                 'amount' => $order->amount,
                 'days' => $order->days,
+                'months' => $order->months,
+                'period' => $order->period(in_array(app()->getLocale(), ['ru', 'uz'], true) ? app()->getLocale() : 'ru'),
                 'status' => $order->status,
                 'provider' => $order->provider,
                 'provider_transaction_id' => $order->provider_transaction_id,
@@ -154,6 +156,8 @@ final class BotPaymentController extends Controller
             'bots' => ['sometimes', 'array'],
             'bots.*.enabled' => ['sometimes', 'boolean'],
             'bots.*.price' => ['sometimes', 'integer', 'min:0', 'max:100000000'],
+            'bots.*.unit' => ['sometimes', Rule::in(BotPaymentSettings::UNITS)],
+            'bots.*.months' => ['sometimes', 'integer', 'min:1', 'max:12'],
             'bots.*.days' => ['sometimes', 'integer', 'min:1', 'max:366'],
             'bots.*.use_click' => ['sometimes', 'boolean'],
             'bots.*.use_payme' => ['sometimes', 'boolean'],
@@ -198,7 +202,7 @@ final class BotPaymentController extends Controller
             }
         }
 
-        /* A bot's payment switched off (everyone in for free), Click or Payme switched off, its price or days changed: only with the password (the owner, 12-19, 12-21). */
+        /* A bot's payment switched off (everyone in for free), Click or Payme switched off, its price or term changed: only with the password (the owner, 12-19, 12-21). */
         $touched = collect($values['bots'])->filter(function (mixed $one, string $bot) use ($switchedOff): bool {
             $now = $this->settings->bot($bot);
             $one = (array) $one;
@@ -207,6 +211,8 @@ final class BotPaymentController extends Controller
                 || $switchedOff($now, $one, 'use_click')
                 || $switchedOff($now, $one, 'use_payme')
                 || (array_key_exists('price', $one) && (int) $one['price'] !== $now['price'])
+                || (array_key_exists('unit', $one) && $one['unit'] !== $now['unit'])
+                || (array_key_exists('months', $one) && (int) $one['months'] !== $now['months'])
                 || (array_key_exists('days', $one) && (int) $one['days'] !== $now['days']);
         });
 

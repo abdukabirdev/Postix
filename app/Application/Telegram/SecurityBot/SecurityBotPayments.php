@@ -68,7 +68,7 @@ final class SecurityBotPayments implements BotPaymentTarget
         $until = $this->payments->subscription(self::BOT, $userId)?->paid_until;
 
         $this->out->text($chat, __('security_bot.pay.' . $key, [
-            ...$this->payments->price(self::BOT),
+            ...$this->payments->price(self::BOT, $locale),
             'until' => $until !== null ? BotPayments::when($until) : '',
             'grace' => SecurityBotGrace::DAYS,
             ...$replace,

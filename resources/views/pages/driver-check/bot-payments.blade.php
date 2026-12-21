@@ -113,17 +113,31 @@
                 <form class="flex flex-1 flex-col gap-4 p-5" x-on:submit.prevent="savePrice()">
                     <div class="grid gap-4 sm:grid-cols-3">
                         <x-driver-check.field :label="__('driver_check.bot_payments.price.price')">
-                            <x-driver-check.input type="number" min="0" step="1000" x-model.number="price.price" />
+                            <x-driver-check.input type="number" min="0" step="1" x-model.number="price.price" />
                         </x-driver-check.field>
+                        {{-- The term: months to the same day (12-21, by default) or days --}}
                         <x-driver-check.field :label="__('driver_check.bot_payments.price.days')">
-                            <x-driver-check.input type="number" min="1" max="366" x-model.number="price.days" />
+                            <div class="flex gap-2">
+                                {{-- The input is w-full by itself: its width comes from the box around it --}}
+                                <div class="w-20 shrink-0">
+                                    <x-driver-check.input type="number" min="1" ::max="price.unit === 'month' ? 12 : 366" step="1" x-model.number="price.length" />
+                                </div>
+                                <x-driver-check.select class="flex-1" x-model="price.unit" x-on:change="price.length = $event.target.value === 'month' ? 1 : 30">
+                                    @foreach (__('driver_check.bot_payments.price.units') as $value => $label)
+                                        <option value="{{ $value }}">{{ $label }}</option>
+                                    @endforeach
+                                </x-driver-check.select>
+                            </div>
                         </x-driver-check.field>
                         <x-driver-check.field :label="__('driver_check.bot_payments.price.remind_days')" :hint="__('driver_check.bot_payments.price.remind_hint')">
                             <x-driver-check.input type="number" min="0" max="10" x-model.number="price.remind_days" />
                         </x-driver-check.field>
                     </div>
 
-                    <p class="rounded-xl bg-gray-50 px-3.5 py-3 text-[12.5px] leading-relaxed text-gray-600 dark:bg-white/[0.03] dark:text-gray-300" x-text="preview()"></p>
+                    <div class="rounded-xl bg-gray-50 px-3.5 py-3 text-[12.5px] leading-relaxed text-gray-600 dark:bg-white/[0.03] dark:text-gray-300">
+                        <p x-text="preview()"></p>
+                        <p x-show="price.unit === 'month'" class="mt-1 text-gray-500">{{ __('driver_check.bot_payments.price.preview_month') }}</p>
+                    </div>
 
                     <div class="mt-auto pt-1">
                         <x-driver-check.button type="submit" variant="primary" ::disabled="busy">{{ __('driver_check.bot_payments.save') }}</x-driver-check.button>
@@ -290,7 +304,7 @@
                                 </td>
                                 <td class="dc-num whitespace-nowrap">
                                     <span x-text="sum(order.amount)"></span>
-                                    <span class="dc-sub2" x-text="t.orders.days.replace(':days', order.days)"></span>
+                                    <span class="dc-sub2" x-text="order.period || t.orders.days.replace(':days', order.days)"></span>
                                 </td>
                                 <td class="whitespace-nowrap">
                                     <span class="dc-tag" :data-tone="orderTone(order)" x-text="t.orders.statuses[order.status] ?? order.status"></span>

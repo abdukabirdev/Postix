@@ -44,7 +44,7 @@ final class BotCardController extends Controller
             'ready' => $this->cards->ready() && $this->payments->ready($bot),
             'card' => $card === null ? null : ['number' => $card->number, 'expire' => $card->expire],
             'until' => $until?->isFuture() ? $until->format('d.m.Y') : null,
-            'price' => $this->payments->price($bot),
+            'price' => $this->payments->price($bot, $locale),
             'botLink' => $this->botLink($bot),
             'urls' => [
                 'start' => $signed('telegram.card.start'),

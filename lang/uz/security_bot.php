@@ -152,22 +152,22 @@ return [
         'text' => 'Xabar',
     ],
 
-    /* The subscription (SecurityBotPayments, the owner 12-15): HTML; :price sum for :days days, a Click and a Payme button under it. */
+    /* The subscription (SecurityBotPayments, the owner 12-15): HTML; :price sum for :period, a Click and a Payme button under it. */
     'held' => "📦 <b>Obuna yo‘q paytda</b>, :from dan\nO‘chirilgan xabarlar: :count · chatlar: :chats\nHammasi — quyidagi faylda.",
     'held_file' => 'Obuna yo‘q paytda o‘chirilganlar',
 
     'pay' => [
         /* Right after «Foydalanishni boshlash», before the bot is added (12-21). */
-        'start' => "💳 <b>Zanjeer Security — obuna orqali</b>\n:days kun — <b>:price so'm</b>.\nTo'lang, so'ng botni profilga qo'shing — darhol ishlay boshlayman.",
-        'status' => "💳 Zanjeer Security obunasi <b>:until</b> gacha amal qiladi.\nUzaytirish: :days kun — <b>:price so'm</b>, kunlar qolganiga qo'shiladi.",
-        'offer' => "🛡 <b>Zanjeer Security — obuna orqali</b>\n:days kun — <b>:price so'm</b>.\nClick yoki Payme orqali to'lang — to'lovdan so'ng darhol ishlay boshlayman.",
-        'needed' => "💳 Zanjeer Security ishlashi uchun obunani to'lang: :days kun — <b>:price so'm</b>.",
-        'ended' => "⌛️ <b>Zanjeer Security obunasi tugadi</b>\nYana :grace kun yozishmalarni saqlayman, lekin hech narsa yubormayman. Uzaytiring: :days kun — <b>:price so'm</b> — yig'ilganini darhol yuboraman.",
-        'ends_soon' => "⏳ Zanjeer Security obunasi <b>:until</b> tugaydi.\nOldindan uzaytiring: :days kun — <b>:price so'm</b>, kunlar qolganiga qo'shiladi.",
+        'start' => "💳 <b>Zanjeer Security — obuna orqali</b>\n:period — <b>:price so'm</b>.\nTo'lang, so'ng botni profilga qo'shing — darhol ishlay boshlayman.",
+        'status' => "💳 Zanjeer Security obunasi <b>:until</b> gacha amal qiladi.\nUzaytirish: :period — <b>:price so'm</b>, muddat qolganiga qo'shiladi.",
+        'offer' => "🛡 <b>Zanjeer Security — obuna orqali</b>\n:period — <b>:price so'm</b>.\nClick yoki Payme orqali to'lang — to'lovdan so'ng darhol ishlay boshlayman.",
+        'needed' => "💳 Zanjeer Security ishlashi uchun obunani to'lang: :period — <b>:price so'm</b>.",
+        'ended' => "⌛️ <b>Zanjeer Security obunasi tugadi</b>\nYana :grace kun yozishmalarni saqlayman, lekin hech narsa yubormayman. Uzaytiring: :period — <b>:price so'm</b> — yig'ilganini darhol yuboraman.",
+        'ends_soon' => "⏳ Zanjeer Security obunasi <b>:until</b> tugaydi.\nOldindan uzaytiring: :period — <b>:price so'm</b>, muddat qolganiga qo'shiladi.",
         'paid' => "✅ <b>To'lov qabul qilindi</b> — :price so'm.\nZanjeer Security <b>:until</b> gacha ishlaydi.",
         'refunded' => "↩️ :price so'm to'lov qaytarildi. Obuna endi <b>:until</b> gacha.",
-        'refunded_off' => "↩️ :price so'm to'lov qaytarildi, obuna yopildi.\nQayta ishlashim uchun to'lang: :days kun — <b>:price so'm</b>.",
-        'card_failed' => "⚠️ :card kartadan <b>:price so'm</b> yechib bo'lmadi — obuna uzaytirilmadi.\nKarta balansini tekshiring yoki boshqa usulda to'lang: :days kun — <b>:price so'm</b>.",
+        'refunded_off' => "↩️ :price so'm to'lov qaytarildi, obuna yopildi.\nQayta ishlashim uchun to'lang: :period — <b>:price so'm</b>.",
+        'card_failed' => "⚠️ :card kartadan <b>:price so'm</b> yechib bo'lmadi — obuna uzaytirilmadi.\nKarta balansini tekshiring yoki boshqa usulda to'lang: :period — <b>:price so'm</b>.",
         'allow_free' => "✅ Bepul o'tkazish",
         'admin_waits' => "💳 Obuna to'lovini kutmoqda. «Bepul o'tkazish» — to'lovsiz ochish.",
         'admin_paid' => "💳 <b>Zanjeer Security to'lovi</b>: :price so'm (:provider)\n:who :username\nID <code>:id</code>\n:until gacha",

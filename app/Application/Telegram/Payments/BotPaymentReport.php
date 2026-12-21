@@ -68,6 +68,7 @@ final class BotPaymentReport
                     'user_id' => $order->telegram_user_id,
                     'amount' => $order->amount,
                     'days' => $order->days,
+                    'months' => $order->months,
                     'status' => $order->status,
                     'provider' => $order->provider,
                     'provider_transaction_id' => $order->provider_transaction_id,

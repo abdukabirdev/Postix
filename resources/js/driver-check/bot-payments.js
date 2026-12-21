@@ -7,7 +7,8 @@
 | (`bot`: sender / security), the same component:
 |
 |   state          does this bot ask for money now, and why not
-|   price          the price, the days, the reminder; the switch
+|   price          the price, the term (months to the same day or days),
+|                  the reminder; the switch
 |   methods        Click and Payme shown in the bot or not, each on its own
 |                  (only while the payment is on; off with the password)
 |   cashiers       this bot's own Click (CLICK_SENDER_* ...; empty - the shared
@@ -61,7 +62,7 @@ export function botPaymentsPage(config) {
         timers: [],
 
         /* The forms: filled from the first answer, then only by the page. */
-        price: { enabled: false, price: 0, days: 30, remind_days: 3 },
+        price: { enabled: false, price: 0, unit: 'month', length: 1, remind_days: 3 },
         fiscal: { code: '', package_code: '', vat: 0 },
         filled: false,
 
@@ -114,7 +115,13 @@ export function botPaymentsPage(config) {
         fill(settings) {
             const mine = settings.bots[this.bot];
 
-            this.price = { enabled: mine.enabled, price: mine.price, days: mine.days, remind_days: settings.remind_days };
+            this.price = {
+                enabled: mine.enabled,
+                price: mine.price,
+                unit: mine.unit || 'month',
+                length: (mine.unit || 'month') === 'month' ? (mine.months || 1) : mine.days,
+                remind_days: settings.remind_days,
+            };
             this.fiscal = { ...settings.fiscal };
         },
 
@@ -123,7 +130,7 @@ export function botPaymentsPage(config) {
         },
 
         get mine() {
-            return this.settings?.bots?.[this.bot] ?? { enabled: false, price: 0, days: 30, ready: false, use_click: true, use_payme: true };
+            return this.settings?.bots?.[this.bot] ?? { enabled: false, price: 0, unit: 'month', months: 1, days: 30, ready: false, use_click: true, use_payme: true };
         },
 
         get numbers() {
@@ -148,7 +155,10 @@ export function botPaymentsPage(config) {
                     ? `Payme ${t.state.method_off}`
                     : `Payme ${payme.ready ? '✓' : '✗'}${payme.test ? ' (' + t.cash.test_short + ')' : ''}`,
             ].join(' · ');
-            const price = t.state.price.replace(':price', this.sum(this.mine.price)).replace(':days', this.mine.days);
+            const unit = this.mine.unit || 'month';
+            const price = t.state.price
+                .replace(':price', this.sum(this.mine.price))
+                .replace(':term', this.term(unit, unit === 'month' ? this.mine.months : this.mine.days));
 
             if (this.mine.ready) {
                 return { card: 'ok', tone: 'bg-success-500', title: t.state.on, text: `${price} · ${cashiers}` };
@@ -234,7 +244,14 @@ export function botPaymentsPage(config) {
 
         savePrice() {
             this.save({
-                bots: { [this.bot]: { enabled: this.price.enabled, price: Number(this.price.price) || 0, days: Number(this.price.days) || 30 } },
+                bots: { [this.bot]: {
+                    enabled: this.price.enabled,
+                    price: Number(this.price.price) || 0,
+                    unit: this.price.unit,
+                    ...(this.price.unit === 'month'
+                        ? { months: Math.min(12, Math.max(1, Number(this.price.length) || 1)) }
+                        : { days: Math.min(366, Math.max(1, Number(this.price.length) || 30)) }),
+                } },
                 remind_days: Number(this.price.remind_days) || 0,
             });
         },
@@ -300,12 +317,17 @@ export function botPaymentsPage(config) {
             return `CLICK_${String(this.bot).toUpperCase()}_*`;
         },
 
+        /* A term in short words: "1 мес.", "30 дн.". */
+        term(unit, count) {
+            return (t.price.term_short[unit] ?? ':count').replace(':count', count);
+        },
+
         preview() {
             const price = this.number(Number(this.price.price) || 0);
 
             return t.price.preview
                 .replace(':price', price)
-                .replace(':days', Number(this.price.days) || 30)
+                .replace(':term', this.term(this.price.unit, Number(this.price.length) || 1))
                 .replace(':remind', Number(this.price.remind_days) || 0);
         },
 

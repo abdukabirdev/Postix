@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null $name             as it was at the last payment
  * @property string|null $username         without @
  * @property \Illuminate\Support\Carbon      $paid_until
+ * @property int|null    $anchor_day       the day of the month a monthly subscription ends on (31: the last day of a short month)
  * @property \Illuminate\Support\Carbon|null $reminded_for  the paid_until the "ends soon" reminder went for
  * @property \Illuminate\Support\Carbon|null $ended_for     the paid_until the "ended" message went for
  */
@@ -27,6 +28,7 @@ class TelegramBotSubscription extends Model
         'name',
         'username',
         'paid_until',
+        'anchor_day',
         'reminded_for',
         'ended_for',
     ];
@@ -36,6 +38,7 @@ class TelegramBotSubscription extends Model
         return [
             'telegram_user_id' => 'integer',
             'paid_until' => 'datetime',
+            'anchor_day' => 'integer',
             'reminded_for' => 'datetime',
             'ended_for' => 'datetime',
         ];

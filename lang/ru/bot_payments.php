@@ -32,8 +32,12 @@ return [
         'hours' => ':count час|:count часа|:count часов',
         'minutes' => ':count минута|:count минуты|:count минут',
     ],
+    /* The subscription's term in words (BotPayments::period): months to the same day (12-21) or days (duration.days). */
+    'period' => [
+        'months' => ':count месяц|:count месяца|:count месяцев',
+    ],
     'receipt' => [
-        'sender' => 'Подписка на бот рассылки, :days дней',
-        'security' => 'Подписка Zanjeer Security, :days дней',
+        'sender' => 'Подписка на бот рассылки, :period',
+        'security' => 'Подписка Zanjeer Security, :period',
     ],
 ];

@@ -32,8 +32,12 @@ return [
         'hours' => ':count soat',
         'minutes' => ':count daqiqa',
     ],
+    /* The subscription's term in words (BotPayments::period): months to the same day (12-21) or days (duration.days). */
+    'period' => [
+        'months' => ':count oy',
+    ],
     'receipt' => [
-        'sender' => 'Xabar yuborish botiga obuna, :days kun',
-        'security' => 'Zanjeer Security obunasi, :days kun',
+        'sender' => 'Xabar yuborish botiga obuna, :period',
+        'security' => 'Zanjeer Security obunasi, :period',
     ],
 ];

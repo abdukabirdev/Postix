@@ -2,7 +2,7 @@
     $t = [
         'ru' => [
             'title' => 'Автооплата подписки',
-            'lead' => ':days дней за :price сум. Деньги спишутся сейчас, а дальше — сами за день до конца каждого месяца. Отвязать карту можно в любой момент здесь же.',
+            'lead' => ':period за :price сум. Деньги спишутся сейчас, а дальше — сами за день до конца подписки. Отвязать карту можно в любой момент здесь же.',
             'lead_paid' => 'Подписка действует до :until. Следующие :price сум спишутся с карты сами за день до конца.',
             'number' => 'Номер карты',
             'expire' => 'Срок (ММ/ГГ)',
@@ -33,7 +33,7 @@
         ],
         'uz' => [
             'title' => "Obunani avto to'lash",
-            'lead' => ":days kun — :price so'm. Pul hozir yechiladi, keyin har oy tugashidan bir kun oldin o'zi yechiladi. Kartani istalgan payt shu yerda uzish mumkin.",
+            'lead' => ":period — :price so'm. Pul hozir yechiladi, keyin har safar obuna tugashidan bir kun oldin o'zi yechiladi. Kartani istalgan payt shu yerda uzish mumkin.",
             'lead_paid' => "Obuna :until gacha. Keyingi :price so'm tugashidan bir kun oldin kartadan o'zi yechiladi.",
             'number' => 'Karta raqami',
             'expire' => 'Muddati (OO/YY)',
@@ -66,7 +66,7 @@
 
     $lead = $until !== null && $card !== null
         ? str_replace([':until', ':price'], [$until, $price['price']], $t['lead_paid'])
-        : str_replace([':days', ':price'], [$price['days'], $price['price']], $t['lead']);
+        : str_replace([':period', ':price'], [$price['period'], $price['price']], $t['lead']);
 @endphp
 <!doctype html>
 <html lang="{{ $locale }}">

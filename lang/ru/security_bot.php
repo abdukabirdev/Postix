@@ -152,22 +152,22 @@ return [
         'text' => 'Сообщение',
     ],
 
-    /* The subscription (SecurityBotPayments, the owner 12-15): HTML; :price sum for :days days, a Click and a Payme button under it. */
+    /* The subscription (SecurityBotPayments, the owner 12-15): HTML; :price sum for :period, a Click and a Payme button under it. */
     'held' => "📦 <b>Пока подписки не было</b>, с :from\nУдалено сообщений: :count · чатов: :chats\nВсё — в файле ниже.",
     'held_file' => 'Удалённые, пока подписки не было',
 
     'pay' => [
         /* Right after «Приступить к использованию», before the bot is added (12-21). */
-        'start' => "💳 <b>Zanjeer Security — по подписке</b>\n:days дней за <b>:price сум</b>.\nОплатите, затем добавьте бота в профиль — и я сразу начну работать.",
-        'status' => "💳 Подписка Zanjeer Security действует до <b>:until</b>.\nПродлить: :days дней за <b>:price сум</b> — дни добавятся к оставшимся.",
-        'offer' => "🛡 <b>Zanjeer Security — по подписке</b>\n:days дней за <b>:price сум</b>.\nОплатите через Click или Payme — я начну работать сразу после оплаты.",
-        'needed' => "💳 Чтобы Zanjeer Security заработал, оплатите подписку: :days дней за <b>:price сум</b>.",
-        'ended' => "⌛️ <b>Подписка Zanjeer Security закончилась</b>\nЕщё :grace дней я сохраняю переписки, но ничего не присылаю. Продлите: :days дней за <b>:price сум</b> — и я сразу пришлю всё, что накопилось.",
-        'ends_soon' => "⏳ Подписка Zanjeer Security закончится <b>:until</b>.\nПродлите заранее: :days дней за <b>:price сум</b> — дни добавятся к оставшимся.",
+        'start' => "💳 <b>Zanjeer Security — по подписке</b>\n:period за <b>:price сум</b>.\nОплатите, затем добавьте бота в профиль — и я сразу начну работать.",
+        'status' => "💳 Подписка Zanjeer Security действует до <b>:until</b>.\nПродлить: :period за <b>:price сум</b> — срок добавится к оставшемуся.",
+        'offer' => "🛡 <b>Zanjeer Security — по подписке</b>\n:period за <b>:price сум</b>.\nОплатите через Click или Payme — я начну работать сразу после оплаты.",
+        'needed' => "💳 Чтобы Zanjeer Security заработал, оплатите подписку: :period за <b>:price сум</b>.",
+        'ended' => "⌛️ <b>Подписка Zanjeer Security закончилась</b>\nЕщё :grace дней я сохраняю переписки, но ничего не присылаю. Продлите: :period за <b>:price сум</b> — и я сразу пришлю всё, что накопилось.",
+        'ends_soon' => "⏳ Подписка Zanjeer Security закончится <b>:until</b>.\nПродлите заранее: :period за <b>:price сум</b> — срок добавится к оставшемуся.",
         'paid' => "✅ <b>Оплата получена</b> — :price сум.\nZanjeer Security работает до <b>:until</b>.",
         'refunded' => "↩️ Платёж :price сум возвращён. Подписка теперь до <b>:until</b>.",
-        'refunded_off' => "↩️ Платёж :price сум возвращён, подписка закрыта.\nЧтобы я снова работал, оплатите: :days дней за <b>:price сум</b>.",
-        'card_failed' => "⚠️ Не удалось списать <b>:price сум</b> с карты :card — подписка не продлена.\nПроверьте баланс карты или оплатите иначе: :days дней за <b>:price сум</b>.",
+        'refunded_off' => "↩️ Платёж :price сум возвращён, подписка закрыта.\nЧтобы я снова работал, оплатите: :period за <b>:price сум</b>.",
+        'card_failed' => "⚠️ Не удалось списать <b>:price сум</b> с карты :card — подписка не продлена.\nПроверьте баланс карты или оплатите иначе: :period за <b>:price сум</b>.",
         'allow_free' => '✅ Пропустить бесплатно',
         'admin_waits' => '💳 Ждёт оплаты подписки. «Пропустить бесплатно» — открыть без оплаты.',
         'admin_paid' => "💳 <b>Оплата Zanjeer Security</b>: :price сум (:provider)\n:who :username\nID <code>:id</code>\nДо :until",

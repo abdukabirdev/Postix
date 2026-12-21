@@ -9,7 +9,7 @@ use App\Models\Telegram\TelegramSetting;
 
 /**
  * Payment in the bots (the owner, 12-15): the Click and Payme cashiers and,
- * per bot, whether it asks for money, how much (sum) and for how many days.
+ * per bot, whether it asks for money, how much (sum) and for how long (months to the same day, or days).
  *
  * Each bot has its own Click cashier (the owner, 12-16: "в клик для каждого
  * бота отдельная касса"): CLICK_SENDER_* and CLICK_SECURITY_*. A bot whose
@@ -39,8 +39,18 @@ final class BotPaymentSettings
 
     public const BOTS = [self::SENDER, self::SECURITY];
 
-    /** The subscription's length by default, days (the owner: 30). */
+    /** The subscription's length when counted in days, by default (the owner, 12-15: 30). */
     public const DAYS = 30;
+
+    /**
+     * The subscription is counted in months to the same day (the owner,
+     * 12-21: as Netflix, Stripe, Apple, Google) or in days. Months by default.
+     */
+    public const UNIT_MONTH = 'month';
+
+    public const UNIT_DAY = 'day';
+
+    public const UNITS = [self::UNIT_MONTH, self::UNIT_DAY];
 
     /** The "ends soon" reminder, days before the end. */
     public const REMIND_DAYS = 3;
@@ -58,7 +68,7 @@ final class BotPaymentSettings
      *     click: array{service_id: string, merchant_id: string, merchant_user_id: string, secret_key: string},
      *     payme: array{merchant_id: string, key: string, test_key: string, test: bool},
      *     own: array<string, array{click: array{service_id: string, merchant_id: string, merchant_user_id: string, secret_key: string}}>,
-     *     bots: array<string, array{enabled: bool, price: int, days: int, use_click: bool, use_payme: bool}>,
+     *     bots: array<string, array{enabled: bool, price: int, unit: string, months: int, days: int, use_click: bool, use_payme: bool}>,
      *     remind_days: int,
      *     fiscal: array{code: string, package_code: string, vat: int},
      * }
@@ -91,6 +101,8 @@ final class BotPaymentSettings
             $bots[$bot] = [
                 'enabled' => filter_var($one['enabled'] ?? false, FILTER_VALIDATE_BOOLEAN),
                 'price' => max(0, (int) ($one['price'] ?? 0)),
+                'unit' => in_array($one['unit'] ?? null, self::UNITS, true) ? $one['unit'] : self::UNIT_MONTH,
+                'months' => max(1, min(12, (int) ($one['months'] ?? 1))),
                 'days' => max(1, min(366, (int) ($one['days'] ?? self::DAYS))),
                 /* The way to pay shown in the bot, switched on the page (the owner, 12-21); on until switched off. */
                 'use_click' => filter_var($one['use_click'] ?? true, FILTER_VALIDATE_BOOLEAN),
@@ -195,7 +207,7 @@ final class BotPaymentSettings
         return [
             'receipt_type' => 0,
             'items' => [array_filter([
-                'title' => __('bot_payments.receipt.' . $order->bot, ['days' => $order->days], 'ru'),
+                'title' => __('bot_payments.receipt.' . $order->bot, ['period' => $order->period('ru')], 'ru'),
                 'price' => $order->tiyin(),
                 'count' => 1,
                 'code' => $fiscal['code'],
@@ -259,10 +271,22 @@ final class BotPaymentSettings
         return $this->bot($bot)['use_payme'] && $this->subscribeReady();
     }
 
-    /** @return array{enabled: bool, price: int, days: int, use_click: bool, use_payme: bool} */
+    /** @return array{enabled: bool, price: int, unit: string, months: int, days: int, use_click: bool, use_payme: bool} */
     public function bot(string $bot): array
     {
-        return $this->current()['bots'][$bot] ?? ['enabled' => false, 'price' => 0, 'days' => self::DAYS, 'use_click' => true, 'use_payme' => true];
+        return $this->current()['bots'][$bot] ?? ['enabled' => false, 'price' => 0, 'unit' => self::UNIT_MONTH, 'months' => 1, 'days' => self::DAYS, 'use_click' => true, 'use_payme' => true];
+    }
+
+    /**
+     * What one payment gives now: months to the same day, or days.
+     *
+     * @return array{months: int|null, days: int}
+     */
+    public function term(string $bot): array
+    {
+        $one = $this->bot($bot);
+
+        return $one['unit'] === self::UNIT_MONTH ? ['months' => $one['months'], 'days' => 0] : ['months' => null, 'days' => $one['days']];
     }
 
     /**
@@ -285,6 +309,8 @@ final class BotPaymentSettings
                 $bots[$bot] = [
                     'enabled' => filter_var($one['enabled'] ?? $bots[$bot]['enabled'], FILTER_VALIDATE_BOOLEAN),
                     'price' => max(0, (int) ($one['price'] ?? $bots[$bot]['price'])),
+                    'unit' => in_array($one['unit'] ?? null, self::UNITS, true) ? $one['unit'] : $bots[$bot]['unit'],
+                    'months' => max(1, min(12, (int) ($one['months'] ?? $bots[$bot]['months']))),
                     'days' => max(1, min(366, (int) ($one['days'] ?? $bots[$bot]['days']))),
                     'use_click' => filter_var($one['use_click'] ?? $bots[$bot]['use_click'], FILTER_VALIDATE_BOOLEAN),
                     'use_payme' => filter_var($one['use_payme'] ?? $bots[$bot]['use_payme'], FILTER_VALIDATE_BOOLEAN),

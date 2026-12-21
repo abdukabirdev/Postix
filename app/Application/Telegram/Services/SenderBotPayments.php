@@ -70,7 +70,7 @@ final class SenderBotPayments implements BotPaymentTarget
         $api->call('sendMessage', array_filter([
             'chat_id' => $user->telegram_user_id,
             'text' => __('sender_bot.pay.' . $key, [
-                ...$this->payments->price(self::BOT),
+                ...$this->payments->price(self::BOT, $locale),
                 'until' => $until?->format('d.m.Y') ?? '',
                 ...$replace,
             ], $locale),

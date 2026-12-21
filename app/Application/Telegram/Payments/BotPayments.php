@@ -17,16 +17,18 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * The bots' subscription (the owner, 12-15): 30 days for a price, paid by
+ * The bots' subscription (the owner, 12-15): a month for a price - to the
+ * same day of the next month since 12-21 (shiftMonths), or some days - paid by
  * a Click or a Payme link the bot gives as buttons. Who pays: everyone but
  * ours, the ones let in before the payment existed and the ones the admin
  * lets in for free (they have no subscription row).
  *
  *   order()     an offer to one person; its id goes into both links
  *   buttons()   the two buttons, in the person's language
- *   pay()       Click's Complete / Payme's Perform: the days added on top
- *               of what is left, the bot lets the person in and tells them
- *   refund()    Payme took a payment back: its days taken off
+ *   pay()       Click's Complete / Payme's Perform: the month (or days)
+ *               added on top of what is left, the bot lets the person in
+ *               and tells them
+ *   refund()    Payme took a payment back: its month (or days) taken off
  *   sweep()     every few minutes: "ends in 3 days" and "ended" (shut)
  *
  * Click and Payme call our server straight
@@ -91,13 +93,15 @@ final class BotPayments
     public function order(string $bot, int $userId): TelegramBotOrder
     {
         $price = $this->settings->bot($bot);
+        $term = $this->settings->term($bot);
 
         $open = TelegramBotOrder::query()
             ->where('bot', $bot)
             ->where('telegram_user_id', $userId)
             ->where('status', TelegramBotOrder::OPEN)
             ->where('amount', $price['price'])
-            ->where('days', $price['days'])
+            ->where('days', $term['days'])
+            ->when($term['months'] !== null, static fn ($query) => $query->where('months', $term['months']), static fn ($query) => $query->whereNull('months'))
             ->where('created_at', '>=', now()->subHours(self::REUSE_HOURS))
             ->latest('id')
             ->first();
@@ -107,7 +111,8 @@ final class BotPayments
             'telegram_user_id' => $userId,
             ...$this->person($bot, $userId),
             'amount' => $price['price'],
-            'days' => $price['days'],
+            'days' => $term['days'],
+            'months' => $term['months'],
             'status' => TelegramBotOrder::OPEN,
         ]);
     }
@@ -219,17 +224,54 @@ final class BotPayments
     }
 
     /**
-     * The words the bots put the price in.
+     * The words the bots put the price in: "30 000" for "1 месяц".
      *
-     * @return array{price: string, days: int}
+     * @return array{price: string, period: string}
      */
-    public function price(string $bot): array
+    public function price(string $bot, string $locale = 'ru'): array
     {
         $one = $this->settings->bot($bot);
 
-        return ['price' => self::sum($one['price']), 'days' => $one['days']];
+        return ['price' => self::sum($one['price']), 'period' => self::period($this->settings->term($bot), $locale)];
     }
 
+    /**
+     * A term in words: "1 месяц", "3 месяца", "30 дней".
+     *
+     * @param array{months: int|null, days: int} $term
+     */
+    public static function period(array $term, string $locale): string
+    {
+        return $term['months'] !== null
+            ? trans_choice('bot_payments.period.months', $term['months'], ['count' => $term['months']], $locale)
+            : trans_choice('bot_payments.duration.days', $term['days'], ['count' => $term['days']], $locale);
+    }
+
+    /**
+     * $months on from $base to the same day of the month (the owner, 12-21,
+     * as Stripe and Netflix count): a day the month has not - its last day;
+     * $anchor, the day the subscription is tied to, brings a month cut short
+     * back (31.01 -> 28.02 -> 31.03). The time of day stays. $months may be
+     * negative (a refund).
+     *
+     * @return array{0: Carbon, 1: int} the end and the day it is tied to now
+     */
+    public static function shiftMonths(Carbon $base, int $months, ?int $anchor = null): array
+    {
+        $day = $base->day;
+
+        /* Cut short by a short month: the day it was tied to. */
+        if ($anchor !== null && $anchor > $day && $day === $base->daysInMonth) {
+            $day = $anchor;
+        }
+
+        $end = $base->copy()->setDay(1)->addMonths($months);
+        $end->setDay(min($day, $end->daysInMonth));
+
+        return [$end, $day];
+    }
+
+    /** A sum as the bots say it: 99 900 - with no-break spaces, so Telegram never cuts it in two (12-21). */
     public static function sum(int $amount): string
     {
         return number_format($amount, 0, '', ' ');
@@ -258,12 +300,22 @@ final class BotPayments
             ?? new TelegramBotSubscription(['bot' => $order->bot, 'telegram_user_id' => $order->telegram_user_id]);
 
         $now = now();
-        $from = $subscription->exists && $subscription->paid_until->isFuture() ? $subscription->paid_until->copy() : $now->copy();
-        $until = $from->copy()->addDays($order->days);
+        $going = $subscription->exists && $subscription->paid_until->isFuture();
+        $from = $going ? $subscription->paid_until->copy() : $now->copy();
+        $anchor = $subscription->anchor_day;
+
+        /* A month to the same day (12-21; tied to the day it started, a new start - today's), or days as before. */
+        if ($order->months !== null && $order->months > 0) {
+            [$until, $anchor] = self::shiftMonths($from, $order->months, $going ? $subscription->anchor_day : null);
+        } else {
+            $until = $from->copy()->addDays($order->days);
+        }
+
         $person = $this->person($order->bot, $order->telegram_user_id);
 
         $subscription->forceFill([
             'paid_until' => $until,
+            'anchor_day' => $anchor,
             'name' => $person['name'] ?? $order->name,
             'username' => $person['username'] ?? $order->username,
         ])->save();
@@ -404,7 +456,9 @@ final class BotPayments
             return;
         }
 
-        $until = $subscription->paid_until->copy()->subDays($order->days);
+        $until = $order->months !== null && $order->months > 0
+            ? self::shiftMonths($subscription->paid_until, -$order->months, $subscription->anchor_day)[0]
+            : $subscription->paid_until->copy()->subDays($order->days);
         $left = $until->isFuture() ? $until : null;
 
         $subscription->forceFill([
