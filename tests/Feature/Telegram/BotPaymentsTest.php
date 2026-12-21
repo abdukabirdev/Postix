@@ -93,6 +93,7 @@ final class BotPaymentsTest extends TestCase
             '2026_12_14_160000_create_telegram_security_bot_users_table',
             '2026_12_15_100000_create_telegram_bot_payment_tables',
             '2026_12_19_100000_create_telegram_bot_cards_table',
+            '2026_12_19_120000_add_status_to_telegram_security_bot_users',
         ] as $migration) {
             (include database_path("migrations/{$migration}.php"))->up();
         }

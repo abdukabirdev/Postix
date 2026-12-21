@@ -61,6 +61,7 @@ final class SecurityBotTest extends TestCase
         (include database_path('migrations/2026_12_16_130000_add_retry_times_to_telegram_security_bot_updates.php'))->up();
         (include database_path('migrations/2026_12_14_160000_create_telegram_security_bot_users_table.php'))->up();
         (include database_path('migrations/2026_12_15_100000_create_telegram_bot_payment_tables.php'))->up();
+        (include database_path('migrations/2026_12_19_120000_add_status_to_telegram_security_bot_users.php'))->up();
 
         $this->storage = sys_get_temp_dir() . '/security-bot-test-' . uniqid();
         $this->app->useStoragePath($this->storage);
@@ -1249,6 +1250,72 @@ final class SecurityBotTest extends TestCase
 
         $this->patchJson(route('api.telegram.security-bot.update'), ['enabled' => false, 'password' => self::PASSWORD])->assertStatus(429);
         $this->assertTrue($settings->enabled());
+    }
+
+    public function test_the_panel_moves_a_person_between_ban_allowed_denied_and_waits_for_the_payment(): void
+    {
+        $this->signIn();
+        $this->connected();
+        $this->agreed(7004);
+
+        /* A stranger with two profiles, and one of ours. */
+        $this->webhook(['update_id' => 1, 'business_connection' => $this->connection('bc-2', 7004, 'stranger')]);
+        $this->webhook(['update_id' => 2, 'business_connection' => $this->connection('bc-3', 7004, 'stranger')]);
+        $this->webhook(['update_id' => 3, 'business_connection' => $this->connection('bc-late', 7003, 'late')]);
+        $stranger = TelegramSecurityBotConnection::query()->where('connection_id', 'bc-2')->sole();
+        $ours = TelegramSecurityBotConnection::query()->where('connection_id', 'bc-late')->sole();
+        $this->assertSame(SecurityBotAccess::PENDING, $stranger->access);
+        $this->assertSame(SecurityBotAccess::OPERATOR, $ours->access);
+        $status = fn (TelegramSecurityBotConnection $profile, string $to) => $this->postJson(route('api.telegram.security-bot.profiles.status', $profile->id), ['status' => $to]);
+        $accesses = fn () => TelegramSecurityBotConnection::query()->where('user_id', 7004)->orderBy('id')->pluck('access')->all();
+
+        /* Ban: every profile of the person; the bot is silent to them, nothing of theirs kept. */
+        $this->sent = [];
+        $status($stranger, 'banned')->assertOk();
+        $this->assertSame(['banned', 'banned'], $accesses());
+        $this->assertSame('banned', TelegramSecurityBotUser::query()->where('user_id', 7004)->value('status'));
+        $this->command('/start', 10, from: 7004);
+        $this->webhook(['update_id' => 11, 'business_message' => [...$this->businessMessage('Salom', from: self::CLIENT), 'business_connection_id' => 'bc-2']])->assertJson(['skipped' => true]);
+        $this->assertSame([], $this->sent);
+
+        /* Allowed: in for free, greeted. */
+        $status($stranger, 'allowed')->assertOk();
+        $this->assertSame(['allowed', 'allowed'], $accesses());
+        $this->assertStringContainsString('Доступ открыт', $this->only('sendMessage')['text']);
+
+        /* Waits for the payment while the payment is off: refused, nothing changes. */
+        $status($stranger, 'pay')->assertStatus(422)->assertJson(['message' => __('driver_check.security_bot.messages.pay_off')]);
+        $this->assertSame(['allowed', 'allowed'], $accesses());
+
+        /* The payment on: the person gets the price and the buttons, the admin is not asked. */
+        config(['services.payme' => ['merchant_id' => 'm-1', 'key' => 'payme-key', 'test' => false, 'test_key' => null]]);
+        $this->app->make(\App\Application\Telegram\Payments\BotPaymentSettings::class)->save(['bots' => ['security' => ['enabled' => true, 'price' => 30000, 'days' => 30]]]);
+        $this->sent = [];
+        $status($stranger, 'pay')->assertOk();
+        $this->assertSame(['pending', 'pending'], $accesses());
+        $offer = $this->only('sendMessage');
+        $this->assertSame(7004, $offer['chat_id']);
+        $this->assertStringContainsString('оплатите подписку', $offer['text']);
+        $this->assertNotEmpty($offer['reply_markup']['inline_keyboard']);
+
+        /* One of ours put on the payment: it holds, the bot does not make them "ours" again. */
+        $status($ours, 'pay')->assertOk();
+        $this->webhook(['update_id' => 12, 'business_connection' => $this->connection('bc-late', 7003, 'late')]);
+        $this->assertSame(SecurityBotAccess::PENDING, $ours->fresh()->access);
+
+        /* Denied: told. */
+        $this->sent = [];
+        $status($stranger, 'denied')->assertOk();
+        $this->assertSame(['denied', 'denied'], $accesses());
+        $this->assertStringContainsString('закрыт', $this->only('sendMessage')['text']);
+
+        /* The panel shows the status on both pages; an unknown one is refused. */
+        $status($stranger, 'vip')->assertStatus(422);
+        $this->getJson(route('api.telegram.security-bot.profiles'))->assertOk()
+            ->assertJsonFragment(['connection_id' => 'bc-2', 'status' => 'denied', 'status_manual' => true])
+            ->assertJsonFragment(['connection_id' => 'bc-late', 'status' => 'pay', 'status_manual' => true]);
+        $this->getJson(route('api.telegram.security-bot.users'))->assertOk()
+            ->assertJsonFragment(['telegram_id' => 7003, 'status' => 'pay']);
     }
 
     /** People who have accepted the bot's terms already. */
