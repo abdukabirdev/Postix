@@ -8,6 +8,7 @@ use App\Application\Telegram\Payments\BotPaymentSettings;
 use App\Application\Telegram\SecurityBot\SecurityBotAccess;
 use App\Application\Telegram\SecurityBot\SecurityBotCommands;
 use App\Application\Telegram\SecurityBot\SecurityBotNotifier;
+use App\Application\Telegram\SecurityBot\SecurityBotPayments;
 use App\Application\Telegram\SecurityBot\SecurityBotPrefs;
 use App\Application\Telegram\SecurityBot\SecurityBotService;
 use App\Application\Telegram\SecurityBot\SecurityBotSettings;
@@ -23,6 +24,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 /**
  * The panel of the profile bot (Zanjeer Security): the token and switch,
@@ -248,6 +250,9 @@ final class SecurityBotController extends Controller
                     'received' => $messages - $sent,
                     'chats' => (int) ($count->chats ?? 0),
                     'access' => $row->access ?? SecurityBotAccess::PENDING,
+                    /* The panel's status (set by hand, or what the bot's decision means); null - the bot's own. */
+                    'status' => SecurityBotAccess::shownStatus($row->owner?->status, $row->access),
+                    'status_manual' => $row->owner?->status !== null,
                     'access_at' => $row->access_at?->toIso8601String(),
                     'paid_until' => isset($paidUntil[$row->user_id]) ? Carbon::parse($paidUntil[$row->user_id])->toIso8601String() : null,
                     'agreed_at' => $row->owner?->agreed_at?->toIso8601String(),
@@ -355,19 +360,36 @@ final class SecurityBotController extends Controller
      * The admin lets a profile in, or shuts it out; its owner hears it
      * from the bot.
      */
-    public function access(Request $request, TelegramSecurityBotConnection $securityBotConnection, SecurityBotAccess $access, SecurityBotCommands $commands): JsonResponse
+    public function access(Request $request, TelegramSecurityBotConnection $securityBotConnection, SecurityBotCommands $commands): JsonResponse
     {
         $data = $request->validate(['allow' => ['required', 'boolean']]);
         $allow = (bool) $data['allow'];
-        $was = $securityBotConnection->access;
 
-        $access->decide($securityBotConnection, $allow);
-
-        if (SecurityBotAccess::granted($was) !== $allow) {
-            $commands->tellDecision($securityBotConnection->fresh(), $allow);
-        }
+        $commands->changeStatus($securityBotConnection->user_id, $allow ? SecurityBotAccess::STATUS_ALLOWED : SecurityBotAccess::STATUS_DENIED, $request->user()?->getAuthIdentifier());
 
         return response()->json(['message' => __('driver_check.security_bot.messages.' . ($allow ? 'access_allowed' : 'access_denied'))]);
+    }
+
+    /**
+     * The person's status set by hand (the owner, 12-19): ban, allowed,
+     * denied, waits for the payment - for every profile of theirs.
+     */
+    public function status(Request $request, TelegramSecurityBotConnection $securityBotConnection, SecurityBotCommands $commands, SecurityBotPayments $payments): JsonResponse
+    {
+        $data = $request->validate(['status' => ['required', 'string', Rule::in(SecurityBotAccess::STATUSES)]]);
+        $status = $data['status'];
+
+        /* Waits for the payment with the payment off: nothing to pay with. */
+        if ($status === SecurityBotAccess::STATUS_PAY && ! $payments->ready()) {
+            return response()->json(['message' => __('driver_check.security_bot.messages.pay_off')], 422);
+        }
+
+        $commands->changeStatus($securityBotConnection->user_id, $status, $request->user()?->getAuthIdentifier());
+
+        return response()->json(['message' => __('driver_check.security_bot.messages.status_set', [
+            'who' => $securityBotConnection->name ?: 'ID ' . $securityBotConnection->user_id,
+            'status' => __('driver_check.security_bot.profiles.statuses.' . $status),
+        ])]);
     }
 
     /** One update as Telegram sent it. */

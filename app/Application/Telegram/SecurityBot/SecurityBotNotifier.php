@@ -363,7 +363,8 @@ final class SecurityBotNotifier
             $error = 'owner: ' . $e->reason();
         }
 
-        $admin = $this->access->adminId();
+        /* Put on the payment by hand in the panel: the admin has decided already. */
+        $admin = SecurityBotAccess::status($connection->user_id) === SecurityBotAccess::STATUS_PAY ? null : $this->access->adminId();
 
         if ($admin !== null) {
             try {

@@ -19,6 +19,9 @@ use Illuminate\Database\Eloquent\Model;
  * @property int|null    $agreed_version
  * @property \Illuminate\Support\Carbon|null $declined_at
  * @property \Illuminate\Support\Carbon|null $asked_at
+ * @property string|null $status          set in the panel: banned / allowed / denied / pay (SecurityBotAccess::STATUSES)
+ * @property int|null    $status_by       users.id; null - the admin's button in Telegram
+ * @property \Illuminate\Support\Carbon|null $status_at
  */
 class TelegramSecurityBotUser extends Model
 {
@@ -33,6 +36,9 @@ class TelegramSecurityBotUser extends Model
         'agreed_version',
         'declined_at',
         'asked_at',
+        'status',
+        'status_by',
+        'status_at',
     ];
 
     protected function casts(): array
@@ -43,6 +49,8 @@ class TelegramSecurityBotUser extends Model
             'agreed_version' => 'integer',
             'declined_at' => 'datetime',
             'asked_at' => 'datetime',
+            'status_by' => 'integer',
+            'status_at' => 'datetime',
         ];
     }
 }

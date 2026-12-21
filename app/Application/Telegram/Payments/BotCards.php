@@ -195,7 +195,8 @@ final class BotCards
                 ->each(function (TelegramBotCard $card) use (&$taken): void {
                     $subscription = $this->payments->subscription($card->bot, $card->telegram_user_id);
 
-                    if ($subscription === null) {
+                    /* Free now, denied or banned (12-19): the card waits, no tries counted, nobody told. */
+                    if ($subscription === null || ! $this->payments->target($card->bot)->canPay($card->telegram_user_id)) {
                         return;
                     }
 

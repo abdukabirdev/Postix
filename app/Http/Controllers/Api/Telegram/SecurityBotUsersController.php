@@ -31,6 +31,7 @@ final class SecurityBotUsersController extends Controller
         'no_terms' => 'using',
         'waiting' => 'using',
         'denied' => 'using',
+        'banned' => 'using',
         'off' => 'off',
         'started' => 'not_using',
         'never' => 'not_using',
@@ -129,6 +130,7 @@ final class SecurityBotUsersController extends Controller
         $state = match (true) {
             $connection !== null && $connection->is_enabled => match (true) {
                 ! SecurityBotOnboarding::agreed($connection->user_id) => 'no_terms',
+                $connection->access === SecurityBotAccess::BANNED => 'banned',
                 $connection->access === SecurityBotAccess::DENIED => 'denied',
                 ! SecurityBotAccess::granted($connection->access) => 'waiting',
                 $prefs->on($connection, 'paused') => 'paused',
@@ -146,6 +148,10 @@ final class SecurityBotUsersController extends Controller
             'state' => $state,
             'group' => self::GROUPS[$state],
             'profile_id' => $connection?->id,
+            /* The panel's status, changed right here as on Профили (12-19). */
+            'access' => $connection?->access,
+            'status' => $connection !== null ? SecurityBotAccess::shownStatus($person?->status, $connection->access) : null,
+            'status_manual' => $person?->status !== null,
             'connected_at' => ($connection?->connected_at ?? $connection?->created_at)?->toIso8601String(),
             'disconnected_at' => $connection !== null && ! $connection->is_enabled ? ($connection->disconnected_at ?? $connection->updated_at)?->toIso8601String() : null,
             'started_at' => $person?->created_at?->toIso8601String(),

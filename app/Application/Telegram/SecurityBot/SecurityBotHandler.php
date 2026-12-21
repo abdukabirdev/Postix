@@ -26,6 +26,11 @@ final class SecurityBotHandler
     public function handle(TelegramSecurityBotUpdate $row): void
     {
         try {
+            /* Banned in the panel (the owner, 12-19): the bot is silent to them. */
+            if ($this->banned($row)) {
+                return;
+            }
+
             match ($row->type) {
                 TelegramSecurityBotUpdate::BUSINESS_DELETED => $this->notifier->deletion($row),
                 TelegramSecurityBotUpdate::BUSINESS_EDITED => $this->notifier->edit($row),
@@ -38,6 +43,23 @@ final class SecurityBotHandler
         } catch (Throwable $e) {
             Log::error('Security bot update not handled', ['update_id' => $row->update_id, 'type' => $row->type, 'error' => $e->getMessage()]);
         }
+    }
+
+    /**
+     * The person behind the bot's own chat, a button or the bot added is
+     * banned. Their profile's messages never get here: not kept at all.
+     */
+    private function banned(TelegramSecurityBotUpdate $row): bool
+    {
+        $userId = match ($row->type) {
+            'message', 'callback_query' => $row->from_id,
+            TelegramSecurityBotUpdate::BUSINESS_CONNECTION => $row->connection_id !== null
+                ? TelegramSecurityBotConnection::query()->where('connection_id', $row->connection_id)->value('user_id')
+                : null,
+            default => null,
+        };
+
+        return $userId !== null && SecurityBotAccess::banned((int) $userId);
     }
 
     /** The bot added by someone who has not accepted the terms: the first steps, nothing else yet. */

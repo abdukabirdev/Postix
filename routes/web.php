@@ -1193,6 +1193,7 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                 Route::post('/hook', 'setWebhook')->name('api.telegram.security-bot.hook.set');
                 Route::get('/profiles', 'profiles')->name('api.telegram.security-bot.profiles');
                 Route::post('/profiles/{securityBotConnection}/access', 'access')->name('api.telegram.security-bot.profiles.access');
+                Route::post('/profiles/{securityBotConnection}/status', 'status')->name('api.telegram.security-bot.profiles.status');
                 Route::get('/inbox', 'inbox')->name('api.telegram.security-bot.inbox');
                 Route::get('/inbox/{securityBotUpdate}', 'payload')->name('api.telegram.security-bot.inbox.show');
                 Route::post('/inbox/{securityBotUpdate}/notice', 'renotify')->name('api.telegram.security-bot.inbox.notice');

@@ -70,11 +70,13 @@ final class SecurityBotPayments implements BotPaymentTarget
         return __($this->ready() ? 'security_bot.pay.allow_free' : 'security_bot.buttons.allow', [], 'ru');
     }
 
+    /** Only the ones on the payment: not ours, not let in free, not denied or banned (12-19). */
     public function canPay(int $userId): bool
     {
         $connection = $this->latest($userId);
 
-        return $connection === null || $connection->access !== SecurityBotAccess::DENIED;
+        return $connection === null
+            || in_array($connection->access, [null, SecurityBotAccess::PENDING, SecurityBotAccess::EXPIRED, SecurityBotAccess::PAID], true);
     }
 
     public function paid(int $userId, Carbon $until, TelegramBotOrder $order): void
@@ -87,7 +89,7 @@ final class SecurityBotPayments implements BotPaymentTarget
                 $connection->forceFill(['access' => SecurityBotAccess::PAID, 'access_at' => now()])->save();
             }
 
-            $closed = $closed || $connection->access === SecurityBotAccess::DENIED;
+            $closed = $closed || in_array($connection->access, [SecurityBotAccess::DENIED, SecurityBotAccess::BANNED], true);
         }
 
         Log::info('Security bot paid', ['user_id' => $userId, 'order' => $order->id, 'until' => $until->toIso8601String()]);

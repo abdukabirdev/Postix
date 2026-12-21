@@ -541,6 +541,51 @@ final class SecurityBotCommands
         }
     }
 
+    /**
+     * The panel sets a person's status (12-19): every profile of theirs
+     * takes it, and the person hears it when it changes what the bot does
+     * for them. $by: the panel user.
+     *
+     * @return string the access the profiles have now
+     */
+    public function changeStatus(int $userId, string $status, ?int $by): string
+    {
+        $was = ($this->ownerOf($userId) ?? $this->ownerOf($userId, enabledOnly: false))?->access;
+        $access = $this->access->setStatus($userId, $status, $by);
+
+        $this->tellStatus($userId, $was);
+
+        return $access;
+    }
+
+    /**
+     * Let in - the greeting; denied - told; on the payment and not paid -
+     * the price and the buttons; banned - nothing, the bot is silent.
+     */
+    private function tellStatus(int $userId, ?string $was): void
+    {
+        $connection = $this->ownerOf($userId) ?? $this->ownerOf($userId, enabledOnly: false);
+
+        if ($connection === null || $connection->access === $was) {
+            return;
+        }
+
+        $now = $connection->access;
+
+        try {
+            match (true) {
+                $now === SecurityBotAccess::BANNED => null,
+                SecurityBotAccess::granted($now) => SecurityBotAccess::granted($was) ? null : $this->notifier->welcome($connection, allowedNow: true),
+                $now === SecurityBotAccess::DENIED => $this->out->text($connection->ownerChat(), __('security_bot.denied', [], $connection->locale())),
+                default => app(SecurityBotPayments::class)->ready()
+                    ? app(SecurityBotPayments::class)->offer($connection, $now === SecurityBotAccess::EXPIRED ? 'ended' : 'needed')
+                    : null,
+            };
+        } catch (BotApiError) {
+            /* Nothing more to do: the panel shows the status. */
+        }
+    }
+
     /** @param array{path: string, name: string, count: int} $file @throws BotApiError */
     private function document(int $chat, array $file, string $caption): void
     {
