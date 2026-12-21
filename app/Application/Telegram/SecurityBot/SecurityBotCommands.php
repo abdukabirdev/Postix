@@ -231,6 +231,26 @@ final class SecurityBotCommands
         }
     }
 
+    /**
+     * What /start says now - an answer owed since Telegram was out of reach
+     * (BotOwedReplies): the first steps, the price, the status.
+     */
+    public function state(int $chat, int $userId): void
+    {
+        try {
+            if (! SecurityBotOnboarding::agreed($userId)) {
+                $this->onboarding->continue($chat, $userId, []);
+
+                return;
+            }
+
+            $connection = $this->ownerOf($userId);
+            $this->start($chat, $connection, $connection?->locale() ?? ($this->onboarding->person($userId)->language ?? 'ru'));
+        } catch (BotApiError $e) {
+            Log::warning('Security bot owed answer failed', ['chat' => $chat, 'error' => $e->reason()]);
+        }
+    }
+
     /** /start: connected or not, and how. @throws BotApiError */
     private function start(int $chat, ?TelegramSecurityBotConnection $connection, string $locale): void
     {

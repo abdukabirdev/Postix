@@ -6,6 +6,7 @@ namespace App\Console\Commands\Telegram;
 
 use App\Application\Telegram\SecurityBot\SecurityBotBursts;
 use App\Application\Telegram\SecurityBot\SecurityBotCommands;
+use App\Application\Telegram\SecurityBot\SecurityBotHandler;
 use App\Application\Telegram\SecurityBot\SecurityBotMedia;
 use App\Application\Telegram\SecurityBot\SecurityBotNotifier;
 use App\Application\Telegram\SecurityBot\SecurityBotReminders;
@@ -24,7 +25,9 @@ use Throwable;
  *   - "no answer for an hour" reminders;
  *   - files older than 30 days and profiles taken off 30 days ago removed
  *     (once an hour);
- *   - the command menu set when it changed.
+ *   - the command menu set when it changed;
+ *   - the answers owed since Telegram was out of reach, once per person
+ *     (BotOwedReplies), and the admin's requests that did not reach them.
  *
  * One part failing does not stop the others.
  */
@@ -40,9 +43,11 @@ final class TelegramSecurityBotNoticesCommand extends Command
         SecurityBotMedia $media,
         SecurityBotReminders $reminders,
         SecurityBotCommands $commands,
+        SecurityBotHandler $handler,
     ): int {
         $steps = [
             'menu' => static fn () => $commands->ensureMenu(),
+            'owed' => static fn () => $handler->retryOwed(),
             'notices' => static fn () => $notifier->retry(),
             'bursts' => static fn () => $bursts->close(),
             'reminders' => static fn () => $reminders->run(),

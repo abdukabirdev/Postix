@@ -30,6 +30,21 @@ final class BotApi
      */
     private static ?CurlHandler $handler = null;
 
+    /** Calls that found api.telegram.org out of reach, and calls that went (BotOwedReplies compares them around a piece of work). */
+    private static int $unreachable = 0;
+
+    private static int $delivered = 0;
+
+    public static function unreachable(): int
+    {
+        return self::$unreachable;
+    }
+
+    public static function delivered(): int
+    {
+        return self::$delivered;
+    }
+
     public function __construct(private readonly string $token) {}
 
     private static function http(): PendingRequest
@@ -66,10 +81,15 @@ final class BotApi
                 ->asJson()
                 ->post("https://api.telegram.org/bot{$this->token}/{$method}", $params);
         } catch (ConnectionException $e) {
+            self::$unreachable++;
+
             throw new BotApiError('NETWORK: ' . mb_substr($e->getMessage(), 0, 200), 0, true);
         }
 
-        return $this->result($response, $method, $params);
+        $result = $this->result($response, $method, $params);
+        self::$delivered++;
+
+        return $result;
     }
 
     /**
@@ -96,6 +116,8 @@ final class BotApi
                 ->attach($field, $stream, $name)
                 ->post("https://api.telegram.org/bot{$this->token}/{$method}", $fields);
         } catch (ConnectionException $e) {
+            self::$unreachable++;
+
             throw new BotApiError('NETWORK: ' . mb_substr($e->getMessage(), 0, 200), 0, true);
         } finally {
             if (is_resource($stream)) {
@@ -103,7 +125,10 @@ final class BotApi
             }
         }
 
-        return $this->result($response, $method, $params);
+        $result = $this->result($response, $method, $params);
+        self::$delivered++;
+
+        return $result;
     }
 
     /**

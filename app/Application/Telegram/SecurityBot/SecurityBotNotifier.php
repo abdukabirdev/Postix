@@ -33,6 +33,9 @@ use Throwable;
  */
 final class SecurityBotNotifier
 {
+    /** The mark of a request that did not reach the admin for the network: tried again (askAdminAgain). */
+    private const UNREACHABLE = '[network] ';
+
     /** The wait before the next try, after try 1, 2, ... minutes; then it is given up (TRIES). */
     public const RETRY_MINUTES = [1, 3, 10, 30, 60, 180];
 
@@ -363,25 +366,81 @@ final class SecurityBotNotifier
             $error = 'owner: ' . $e->reason();
         }
 
-        /* Put on the payment by hand in the panel: the admin has decided already. */
-        $admin = SecurityBotAccess::status($connection->user_id) === SecurityBotAccess::STATUS_PAY ? null : $this->access->adminId();
+        $adminError = $this->askAdmin($connection);
 
-        if ($admin !== null) {
-            try {
-                $this->out->text($admin, __('security_bot.request', [
-                    'who' => SecurityBotOut::person($connection->user_id, $connection->name),
-                    'username' => $connection->username !== null ? '@' . SecurityBotOut::e($connection->username) : '',
-                    'id' => $connection->user_id,
-                ], 'ru') . $payments->adminLine(), SecurityBotOut::keyboard([[
-                    SecurityBotOut::button($payments->allowLabel(), 'sb:acc:' . $connection->id . ':1'),
-                    SecurityBotOut::button(__('security_bot.buttons.deny', [], 'ru'), 'sb:acc:' . $connection->id . ':0'),
-                ]]));
-            } catch (BotApiError $e) {
-                $error = trim(($error ?? '') . ' admin: ' . $e->reason());
-            }
+        if ($adminError !== null) {
+            $error = trim(($error ?? '') . ' admin: ' . $adminError);
         }
 
         $connection->forceFill(['request_notified_at' => now(), 'request_error' => $error !== null ? mb_substr($error, 0, 255) : null])->save();
+    }
+
+    /**
+     * The admin's request with the two buttons (not for one put on the
+     * payment by hand: the admin has decided already).
+     *
+     * @return string|null why it did not reach the admin
+     */
+    public function askAdmin(TelegramSecurityBotConnection $connection): ?string
+    {
+        $admin = SecurityBotAccess::status($connection->user_id) === SecurityBotAccess::STATUS_PAY ? null : $this->access->adminId();
+
+        if ($admin === null) {
+            return null;
+        }
+
+        $payments = app(SecurityBotPayments::class);
+
+        try {
+            $this->out->text($admin, __('security_bot.request', [
+                'who' => SecurityBotOut::person($connection->user_id, $connection->name),
+                'username' => $connection->username !== null ? '@' . SecurityBotOut::e($connection->username) : '',
+                'id' => $connection->user_id,
+            ], 'ru') . $payments->adminLine(), SecurityBotOut::keyboard([[
+                SecurityBotOut::button($payments->allowLabel(), 'sb:acc:' . $connection->id . ':1'),
+                SecurityBotOut::button(__('security_bot.buttons.deny', [], 'ru'), 'sb:acc:' . $connection->id . ':0'),
+            ]]));
+        } catch (BotApiError $e) {
+            return ($e->transient && $e->getCode() === 0 ? self::UNREACHABLE : '') . $e->reason();
+        }
+
+        return null;
+    }
+
+    /**
+     * The requests that did not reach the admin because Telegram was out of
+     * reach (the owner, 12-21: profile 28 waited with nobody told): again,
+     * while the profile still waits, for a day.
+     *
+     * @return int sent
+     */
+    public function askAdminAgain(): int
+    {
+        $sent = 0;
+
+        $waiting = TelegramSecurityBotConnection::query()
+            ->where('access', SecurityBotAccess::PENDING)
+            ->where('is_enabled', true)
+            /* Marked since 12-21; before that the reason itself (prod 12-21 10:06-10:11: "cURL error 7 ..."). */
+            ->where(static fn ($q) => $q->where('request_error', 'like', '%admin: ' . self::UNREACHABLE . '%')->orWhere('request_error', 'like', '%admin: cURL error%'))
+            ->where('request_notified_at', '>=', now()->subDay())
+            ->orderBy('id')
+            ->limit(10)
+            ->get();
+
+        foreach ($waiting as $connection) {
+            $error = $this->askAdmin($connection);
+            $left = trim((string) preg_replace('/\s*admin: .*$/s', '', (string) $connection->request_error));
+
+            if ($error !== null && str_starts_with($error, self::UNREACHABLE)) {
+                break;
+            }
+
+            $connection->forceFill(['request_error' => $error !== null ? mb_substr(trim($left . ' admin: ' . $error), 0, 255) : ($left !== '' ? $left : null)])->save();
+            $sent += $error === null ? 1 : 0;
+        }
+
+        return $sent;
     }
 
     /** Taken off the profile: what happens to what was kept (once). */

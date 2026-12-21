@@ -602,6 +602,30 @@ final class SenderBotDialog
         return app(SenderBotPayments::class);
     }
 
+    /**
+     * What /start would say now, as the person stands - an answer owed
+     * since Telegram was out of reach (BotOwedReplies): the question of the
+     * step they are at, or the menu, the price, the language.
+     *
+     * @throws BotApiError
+     */
+    public function resume(BotApi $api, TelegramSenderBotUser $user): void
+    {
+        if ($user->status !== TelegramSenderBotUser::STATUS_APPROVED) {
+            $this->start($api, $user);
+
+            return;
+        }
+
+        match ($user->step) {
+            self::STEP_TEXT => $this->say($api, $user, 'ask_text', keyboard: $this->cancelKeyboard($user)),
+            self::STEP_CHAT => $this->say($api, $user, 'chat_ask', keyboard: $this->cancelKeyboard($user)),
+            self::STEP_TIMES, self::STEP_INTERVAL => $this->askTimes($api, $user, (array) $user->draft),
+            self::STEP_CONFIRM, self::STEP_START_AT => $this->confirm($api, $user, (array) $user->draft),
+            default => $this->menu($api, $user),
+        };
+    }
+
     /** The admin of the bot does not ask themselves: let in once a language is chosen. */
     private function letAdminIn(TelegramSenderBotUser $user): void
     {

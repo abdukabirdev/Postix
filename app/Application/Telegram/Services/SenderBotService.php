@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Services;
 
+use App\Application\Telegram\Payments\BotPaymentSettings;
 use App\Application\Telegram\Support\BotApi;
 use App\Application\Telegram\Support\BotApiError;
+use App\Application\Telegram\Support\BotOwedReplies;
+use App\Models\Telegram\TelegramBotOwedReply;
 use App\Models\Telegram\TelegramSenderBotEvent;
 use App\Models\Telegram\TelegramSenderBotGroup;
 use App\Models\Telegram\TelegramSenderBotUser;
 use DomainException;
+use Illuminate\Support\Facades\Log;
 
 /**
  * The sender bot itself: the token from the panel, the updates (they come
@@ -33,6 +37,9 @@ final class SenderBotService
     /** The longest sleep between two looks at the posts, seconds. */
     private const NAP = 20;
 
+    /** The person whose own dialog the update in hand is (owed an answer if none could go). */
+    private ?int $person = null;
+
     public function __construct(
         private readonly SenderBotSettings $settings,
         private readonly SenderBotDialog $dialog,
@@ -41,6 +48,7 @@ final class SenderBotService
         private readonly SenderBotDrivers $drivers,
         private readonly SenderBotChat $chat,
         private readonly SenderBotTranscript $transcript,
+        private readonly BotOwedReplies $owedReplies,
     ) {}
 
     /**
@@ -189,6 +197,12 @@ final class SenderBotService
         $api = new BotApi($token);
         $until = time() + $seconds;
 
+        try {
+            $this->retryOwed($api);
+        } catch (\Throwable $e) {
+            Log::error('Sender bot owed answers failed', ['error' => $e->getMessage()]);
+        }
+
         do {
             if (! $this->settings->enabled() || $this->settings->token() !== $token) {
                 break;
@@ -220,8 +234,63 @@ final class SenderBotService
             return;
         }
 
-        $this->handle($api, $update);
+        $this->person = null;
+        $unreachable = BotApi::unreachable();
+        $delivered = BotApi::delivered();
+
+        try {
+            $this->handle($api, $update);
+        } finally {
+            $this->owed(BotApi::unreachable() > $unreachable, BotApi::delivered() > $delivered);
+        }
+
         $this->settings->setState(['polled_at' => now()->toIso8601String(), 'error' => null, 'error_at' => null]);
+    }
+
+    /**
+     * Each minute while the bot is on: the answers owed since Telegram was
+     * out of reach, once per person (BotOwedReplies; the owner, 12-21) -
+     * what /start would say now, at the step they are at.
+     */
+    public function retryOwed(BotApi $api): int
+    {
+        return $this->owedReplies->retry(BotPaymentSettings::SENDER, function (TelegramBotOwedReply $owed) use ($api): bool {
+            $user = TelegramSenderBotUser::query()->where('telegram_user_id', $owed->telegram_user_id)->first();
+
+            if ($user === null || $user->status === TelegramSenderBotUser::STATUS_BLOCKED) {
+                return true;
+            }
+
+            $unreachable = BotApi::unreachable();
+
+            try {
+                $this->dialog->resume($api, $user);
+            } catch (BotApiError $e) {
+                if (! ($e->transient && $e->getCode() === 0)) {
+                    Log::info('Sender bot owed answer refused', ['user_id' => $user->telegram_user_id, 'error' => $e->reason()]);
+                }
+            }
+
+            return BotApi::unreachable() === $unreachable;
+        });
+    }
+
+    /** A person's own dialog got no answer at all (Telegram out of reach): one is owed; something went - none. */
+    private function owed(bool $unreachable, bool $delivered): void
+    {
+        if ($this->person === null || $this->settings->isAdmin($this->person)) {
+            return;
+        }
+
+        try {
+            if ($unreachable && ! $delivered) {
+                $this->owedReplies->owe(BotPaymentSettings::SENDER, $this->person, $this->person, null, 'Telegram out of reach');
+            } elseif ($delivered) {
+                $this->owedReplies->settle(BotPaymentSettings::SENDER, $this->person);
+            }
+        } catch (\Throwable $e) {
+            Log::error('Sender bot owed answer not kept', ['user_id' => $this->person, 'error' => $e->getMessage()]);
+        }
     }
 
     /**
@@ -308,9 +377,14 @@ final class SenderBotService
                 return;
             }
 
-            str_starts_with($data, 'am:') || str_starts_with($data, 'a:')
-                ? $this->admin->callback($api, $query)
-                : $this->dialog->callback($api, $query);
+            if (str_starts_with($data, 'am:') || str_starts_with($data, 'a:')) {
+                $this->admin->callback($api, $query);
+
+                return;
+            }
+
+            $this->person = isset($query['from']['id']) ? (int) $query['from']['id'] : null;
+            $this->dialog->callback($api, $query);
 
             return;
         }
@@ -327,7 +401,10 @@ final class SenderBotService
                 $this->chat->fromAdmin($api, $message) => null,
                 $this->admin->wants($message) => $this->admin->message($api, $message),
                 $this->drivers->wants($message) && ! $this->writingPost($message) => $this->drivers->handle($api, $message),
-                default => $this->dialog->message($api, $message),
+                default => (function () use ($api, $message): void {
+                    $this->person = isset($message['from']['id']) ? (int) $message['from']['id'] : null;
+                    $this->dialog->message($api, $message);
+                })(),
             };
 
             return;

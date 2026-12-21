@@ -24,6 +24,24 @@ final class SecurityBotOut
 
     private static float $last = 0.0;
 
+    /** Calls Telegram did not take because it was out of reach (cURL), counted for SecurityBotHandler. */
+    private static int $unreachable = 0;
+
+    /** Calls Telegram took, counted the same way. */
+    private static int $delivered = 0;
+
+    /** How many calls found Telegram out of reach so far (compare before and after a piece of work). */
+    public static function unreachable(): int
+    {
+        return self::$unreachable;
+    }
+
+    /** How many calls went through so far. */
+    public static function delivered(): int
+    {
+        return self::$delivered;
+    }
+
     public function __construct(private readonly SecurityBotSettings $settings) {}
 
     public function api(): ?BotApi
@@ -122,9 +140,24 @@ final class SecurityBotOut
         $this->breathe();
 
         try {
-            return self::messageId($api->upload($method, array_filter($params, static fn ($value) => $value !== null), $field, $path, $name));
+            $result = self::messageId($api->upload($method, array_filter($params, static fn ($value) => $value !== null), $field, $path, $name));
+            self::$delivered++;
+
+            return $result;
+        } catch (BotApiError $e) {
+            self::count($e);
+
+            throw $e;
         } finally {
             self::$last = microtime(true);
+        }
+    }
+
+    /** Telegram out of reach (no connection, not a refusal): counted. */
+    private static function count(BotApiError $e): void
+    {
+        if ($e->transient && $e->getCode() === 0) {
+            self::$unreachable++;
         }
     }
 
@@ -135,13 +168,18 @@ final class SecurityBotOut
             $this->breathe();
 
             try {
-                return $api->call($method, $params);
+                $result = $api->call($method, $params);
+                self::$delivered++;
+
+                return $result;
             } catch (BotApiError $e) {
                 if ($try === 1 && $e->getCode() === 429 && $e->retryAfter > 0 && $e->retryAfter <= self::MAX_WAIT) {
                     usleep($e->retryAfter * 1_000_000);
 
                     continue;
                 }
+
+                self::count($e);
 
                 throw $e;
             } finally {
