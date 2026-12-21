@@ -155,6 +155,8 @@ final class BotPaymentController extends Controller
             'bots.*.enabled' => ['sometimes', 'boolean'],
             'bots.*.price' => ['sometimes', 'integer', 'min:0', 'max:100000000'],
             'bots.*.days' => ['sometimes', 'integer', 'min:1', 'max:366'],
+            'bots.*.use_click' => ['sometimes', 'boolean'],
+            'bots.*.use_payme' => ['sometimes', 'boolean'],
             'remind_days' => ['sometimes', 'integer', 'min:0', 'max:10'],
             'fiscal' => ['sometimes', 'array'],
             'fiscal.code' => ['nullable', 'string', 'max:32'],
@@ -172,18 +174,44 @@ final class BotPaymentController extends Controller
             }
         }
 
-        /* A bot's payment switched off (everyone in for free) or its price or days changed: only with the password (the owner, 12-19). */
-        $touched = collect($values['bots'])->filter(function (mixed $one, string $bot): bool {
+        /*
+         * Click or Payme switched off for a bot (the owner, 12-21): never the
+         * last way that works while the bot asks for money - the bot would
+         * then let everyone in for free. That is the payment's own switch.
+         */
+        $switchedOff = static fn (array $now, array $one, string $key): bool => $now[$key] && array_key_exists($key, $one) && ! filter_var($one[$key], FILTER_VALIDATE_BOOLEAN);
+
+        foreach ($values['bots'] as $bot => $one) {
             $now = $this->settings->bot($bot);
             $one = (array) $one;
 
-            return ($now['enabled'] && array_key_exists('enabled', $one) && ! filter_var($one['enabled'], FILTER_VALIDATE_BOOLEAN))
+            if (! $switchedOff($now, $one, 'use_click') && ! $switchedOff($now, $one, 'use_payme')) {
+                continue;
+            }
+
+            $useClick = filter_var($one['use_click'] ?? $now['use_click'], FILTER_VALIDATE_BOOLEAN);
+            $usePayme = filter_var($one['use_payme'] ?? $now['use_payme'], FILTER_VALIDATE_BOOLEAN);
+            $enabled = filter_var($one['enabled'] ?? $now['enabled'], FILTER_VALIDATE_BOOLEAN);
+
+            if ($enabled && $this->settings->ready($bot) && ! $this->settings->works($bot, $useClick, $usePayme)) {
+                return response()->json(['message' => __('driver_check.bot_payments.messages.methods_last')], 422);
+            }
+        }
+
+        /* A bot's payment switched off (everyone in for free), Click or Payme switched off, its price or days changed: only with the password (the owner, 12-19, 12-21). */
+        $touched = collect($values['bots'])->filter(function (mixed $one, string $bot) use ($switchedOff): bool {
+            $now = $this->settings->bot($bot);
+            $one = (array) $one;
+
+            return $switchedOff($now, $one, 'enabled')
+                || $switchedOff($now, $one, 'use_click')
+                || $switchedOff($now, $one, 'use_payme')
                 || (array_key_exists('price', $one) && (int) $one['price'] !== $now['price'])
                 || (array_key_exists('days', $one) && (int) $one['days'] !== $now['days']);
         });
 
         if ($touched->isNotEmpty()) {
-            ActionPassword::confirm($request, 'bot_payments.price', ['bots' => $touched->keys()->all()]);
+            ActionPassword::confirm($request, 'bot_payments.price', ['bots' => $touched->keys()->all(), 'changes' => $values['bots']]);
         }
 
         $this->settings->save($values);

@@ -8,6 +8,8 @@
 |
 |   state          does this bot ask for money now, and why not
 |   price          the price, the days, the reminder; the switch
+|   methods        Click and Payme shown in the bot or not, each on its own
+|                  (only while the payment is on; off with the password)
 |   cashiers       this bot's own Click (CLICK_SENDER_* ...; empty - the shared
 |                  CLICK_*) and Payme, one for both bots: set in .env on the
 |                  server, only shown here (a key by its last four characters)
@@ -26,6 +28,12 @@ import { everyVisible, stages } from './stages';
 import { formatDate, formatNumber, EM_DASH } from './format';
 
 const REFRESH = 30000;
+
+/* The ways to pay, as the switches show them: the providers' own colours. */
+const METHODS = [
+    { key: 'use_click', name: 'Click', letter: 'C', color: '#0a7cff' },
+    { key: 'use_payme', name: 'Payme', letter: 'P', color: '#18bfc4' },
+];
 
 /* The order's tones, as the tags show them. */
 const ORDER_TONES = { paid: 'ok', open: 'run', refunded: 'warn', cancelled: '' };
@@ -115,7 +123,7 @@ export function botPaymentsPage(config) {
         },
 
         get mine() {
-            return this.settings?.bots?.[this.bot] ?? { enabled: false, price: 0, days: 30, ready: false };
+            return this.settings?.bots?.[this.bot] ?? { enabled: false, price: 0, days: 30, ready: false, use_click: true, use_payme: true };
         },
 
         get numbers() {
@@ -135,8 +143,10 @@ export function botPaymentsPage(config) {
             const click = this.mine.click ?? {};
             const payme = this.settings.payme ?? {};
             const cashiers = [
-                `Click ${click.ready ? '✓' : '✗'}`,
-                `Payme ${payme.ready ? '✓' : '✗'}${payme.test ? ' (' + t.cash.test_short + ')' : ''}`,
+                `Click ${this.mine.use_click === false ? t.state.method_off : (click.ready ? '✓' : '✗')}`,
+                this.mine.use_payme === false
+                    ? `Payme ${t.state.method_off}`
+                    : `Payme ${payme.ready ? '✓' : '✗'}${payme.test ? ' (' + t.cash.test_short + ')' : ''}`,
             ].join(' · ');
             const price = t.state.price.replace(':price', this.sum(this.mine.price)).replace(':days', this.mine.days);
 
@@ -185,6 +195,39 @@ export function botPaymentsPage(config) {
             this.save({ bots: { [this.bot]: { enabled: this.price.enabled } } }).then((saved) => {
                 if (!saved) {
                     this.price.enabled = !this.price.enabled;
+                }
+            });
+        },
+
+        /* The two switches under the price: on - the bot shows the button; can - the payment is on and the cashier filled in. */
+        methods() {
+            const mine = this.mine;
+            const ready = { use_click: Boolean(mine.click?.ready), use_payme: Boolean(mine.payme_ready) };
+            const card = this.settings?.subscribe?.ready ? ` ${t.methods.card}` : '';
+
+            return METHODS.map((method) => {
+                const on = mine[method.key] !== false && ready[method.key];
+                let line = t.methods.off;
+
+                if (!ready[method.key]) {
+                    line = t.methods.no_keys;
+                } else if (on && !mine.enabled) {
+                    line = t.methods.switched_on;
+                } else if (on) {
+                    line = t.methods.on + (method.key === 'use_payme' ? card : '');
+                }
+
+                return { ...method, on, can: Boolean(mine.enabled) && ready[method.key], line };
+            });
+        },
+
+        /* Saved at once; refused (the last way, the password not given) - the switch goes back. */
+        toggleMethod(key, event) {
+            const want = event.target.checked;
+
+            this.save({ bots: { [this.bot]: { [key]: want } } }).then((saved) => {
+                if (!saved) {
+                    event.target.checked = !want;
                 }
             });
         },

@@ -143,8 +143,8 @@ final class BotPayments
         $click = null;
         $payme = null;
 
-        /* The order's bot's own Click (or the shared one) and the one Payme (BotPaymentSettings). */
-        if ($this->settings->clickReady($order->bot)) {
+        /* The order's bot's own Click (or the shared one) and the one Payme (BotPaymentSettings), each when switched on for the bot. */
+        if ($this->settings->clickOn($order->bot)) {
             $click = 'https://my.click.uz/services/pay?' . http_build_query(array_filter([
                 'service_id' => $cashClick['service_id'],
                 'merchant_id' => $cashClick['merchant_id'],
@@ -155,7 +155,7 @@ final class BotPayments
             ], static fn ($value) => $value !== null && $value !== ''));
         }
 
-        if ($this->settings->paymeReady()) {
+        if ($this->settings->paymeOn($order->bot)) {
             $params = array_filter([
                 'm' => $cashPayme['merchant_id'],
                 'ac.' . BotPaymentSettings::PAYME_FIELD => (string) $order->id,
@@ -200,7 +200,7 @@ final class BotPayments
         /* Payme's Subscribe cashier: the card kept, each month taken by itself (BotCards; the owner, 12-19). */
         $cards = app(BotCards::class);
 
-        if ($cards->ready()) {
+        if ($this->settings->cardOn($bot)) {
             $kept = $cards->card($bot, $userId);
             $rows[] = [[
                 'text' => $kept !== null

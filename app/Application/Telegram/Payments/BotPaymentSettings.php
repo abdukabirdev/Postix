@@ -58,7 +58,7 @@ final class BotPaymentSettings
      *     click: array{service_id: string, merchant_id: string, merchant_user_id: string, secret_key: string},
      *     payme: array{merchant_id: string, key: string, test_key: string, test: bool},
      *     own: array<string, array{click: array{service_id: string, merchant_id: string, merchant_user_id: string, secret_key: string}}>,
-     *     bots: array<string, array{enabled: bool, price: int, days: int}>,
+     *     bots: array<string, array{enabled: bool, price: int, days: int, use_click: bool, use_payme: bool}>,
      *     remind_days: int,
      *     fiscal: array{code: string, package_code: string, vat: int},
      * }
@@ -92,6 +92,9 @@ final class BotPaymentSettings
                 'enabled' => filter_var($one['enabled'] ?? false, FILTER_VALIDATE_BOOLEAN),
                 'price' => max(0, (int) ($one['price'] ?? 0)),
                 'days' => max(1, min(366, (int) ($one['days'] ?? self::DAYS))),
+                /* The way to pay shown in the bot, switched on the page (the owner, 12-21); on until switched off. */
+                'use_click' => filter_var($one['use_click'] ?? true, FILTER_VALIDATE_BOOLEAN),
+                'use_payme' => filter_var($one['use_payme'] ?? true, FILTER_VALIDATE_BOOLEAN),
             ];
         }
 
@@ -224,18 +227,42 @@ final class BotPaymentSettings
         ));
     }
 
-    /** The bot asks for money: on, with a price, and a cashier to pay into (its Click, Payme, or Payme's card cashier). */
+    /** The bot asks for money: on, with a price, and a way to pay switched on and filled in (its Click, Payme, or Payme's card cashier). */
     public function ready(string $bot): bool
     {
         $one = $this->current()['bots'][$bot] ?? null;
 
-        return $one !== null && $one['enabled'] && $one['price'] > 0 && ($this->clickReady($bot) || $this->paymeReady() || $this->subscribeReady());
+        return $one !== null && $one['enabled'] && $one['price'] > 0 && $this->works($bot, $one['use_click'], $one['use_payme']);
     }
 
-    /** @return array{enabled: bool, price: int, days: int} */
+    /** Some way to pay is left with these switches: a switched-on one whose cashier is filled in. */
+    public function works(string $bot, bool $useClick, bool $usePayme): bool
+    {
+        return ($useClick && $this->clickReady($bot)) || ($usePayme && ($this->paymeReady() || $this->subscribeReady()));
+    }
+
+    /** The bot shows the Click button: switched on and filled in. */
+    public function clickOn(string $bot): bool
+    {
+        return $this->bot($bot)['use_click'] && $this->clickReady($bot);
+    }
+
+    /** The bot shows the Payme link: switched on and filled in. */
+    public function paymeOn(string $bot): bool
+    {
+        return $this->bot($bot)['use_payme'] && $this->paymeReady();
+    }
+
+    /** The bot shows «Привязать карту» (Payme's Subscribe cashier): the Payme switch counts for it too. */
+    public function cardOn(string $bot): bool
+    {
+        return $this->bot($bot)['use_payme'] && $this->subscribeReady();
+    }
+
+    /** @return array{enabled: bool, price: int, days: int, use_click: bool, use_payme: bool} */
     public function bot(string $bot): array
     {
-        return $this->current()['bots'][$bot] ?? ['enabled' => false, 'price' => 0, 'days' => self::DAYS];
+        return $this->current()['bots'][$bot] ?? ['enabled' => false, 'price' => 0, 'days' => self::DAYS, 'use_click' => true, 'use_payme' => true];
     }
 
     /**
@@ -259,6 +286,8 @@ final class BotPaymentSettings
                     'enabled' => filter_var($one['enabled'] ?? $bots[$bot]['enabled'], FILTER_VALIDATE_BOOLEAN),
                     'price' => max(0, (int) ($one['price'] ?? $bots[$bot]['price'])),
                     'days' => max(1, min(366, (int) ($one['days'] ?? $bots[$bot]['days']))),
+                    'use_click' => filter_var($one['use_click'] ?? $bots[$bot]['use_click'], FILTER_VALIDATE_BOOLEAN),
+                    'use_payme' => filter_var($one['use_payme'] ?? $bots[$bot]['use_payme'], FILTER_VALIDATE_BOOLEAN),
                 ];
             }
         }
@@ -311,6 +340,8 @@ final class BotPaymentSettings
                     ...$now['bots'][$bot],
                     'ready' => $this->ready($bot),
                     'click' => [...$clickShown($this->click($bot)), 'ready' => $this->clickReady($bot)],
+                    /* Payme here: its link or its card cashier filled in (one switch for both). */
+                    'payme_ready' => $this->paymeReady() || $this->subscribeReady(),
                 ],
                 array_combine(self::BOTS, self::BOTS),
             ),

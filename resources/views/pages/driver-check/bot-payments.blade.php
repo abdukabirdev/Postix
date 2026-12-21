@@ -129,6 +129,50 @@
                         <x-driver-check.button type="submit" variant="primary" ::disabled="busy">{{ __('driver_check.bot_payments.save') }}</x-driver-check.button>
                     </div>
                 </form>
+
+                {{-- The ways to pay the bot shows (the owner, 12-21): saved at once, only while the payment is on; off with the password --}}
+                <div class="border-t border-gray-100 px-5 pb-5 pt-4 dark:border-gray-800" x-show="loaded" x-cloak>
+                    <div class="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                        <p class="text-[13px] font-semibold text-gray-900 dark:text-white">{{ __('driver_check.bot_payments.methods.title') }}</p>
+                        <p class="text-[12px] text-gray-500" x-text="mine.enabled ? t.methods.hint : t.methods.locked"></p>
+                    </div>
+
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <template x-for="method in methods()" :key="method.key">
+                            <label
+                                class="flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition"
+                                :class="[
+                                    method.can ? 'cursor-pointer hover:border-gray-300 dark:hover:border-gray-600' : 'cursor-not-allowed opacity-50',
+                                    method.on ? 'border-gray-200 bg-white dark:border-gray-700 dark:bg-white/[0.03]' : 'border-gray-100 bg-gray-50 dark:border-gray-800 dark:bg-white/[0.01]',
+                                ]"
+                            >
+                                <span class="flex min-w-0 items-center gap-3">
+                                    <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[14px] font-bold text-white shadow-sm" :style="`background: ${method.color}`" x-text="method.letter"></span>
+                                    <span class="min-w-0">
+                                        <span class="block text-sm font-semibold text-gray-950 dark:text-white" x-text="method.name"></span>
+                                        <span class="block truncate text-[12px]" :class="method.on ? 'text-gray-600 dark:text-gray-300' : 'text-gray-400'" x-text="method.line"></span>
+                                    </span>
+                                </span>
+
+                                <span class="relative inline-flex h-7 w-12 shrink-0 items-center">
+                                    <input
+                                        type="checkbox"
+                                        class="peer sr-only"
+                                        :checked="method.on"
+                                        :disabled="busy || !method.can"
+                                        :aria-label="method.name"
+                                        x-on:change="toggleMethod(method.key, $event)"
+                                    >
+                                    <span
+                                        class="absolute inset-0 rounded-full bg-gray-300 shadow-inner transition-colors duration-200 peer-focus-visible:ring-2 peer-focus-visible:ring-brand-500/50 dark:bg-gray-700"
+                                        :style="method.on ? `background: ${method.color}` : ''"
+                                    ></span>
+                                    <span class="absolute left-1 h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-200 peer-checked:translate-x-5"></span>
+                                </span>
+                            </label>
+                        </template>
+                    </div>
+                </div>
             </x-driver-check.surface>
 
             {{-- How it goes, who pays: folded, read once (12-18: "too much text") --}}
