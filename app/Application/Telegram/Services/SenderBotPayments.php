@@ -69,6 +69,7 @@ final class SenderBotPayments implements BotPaymentTarget
 
         $api->call('sendMessage', array_filter([
             'chat_id' => $user->telegram_user_id,
+            'parse_mode' => 'HTML',
             'text' => __('sender_bot.pay.' . $key, [
                 ...$this->payments->price(self::BOT, $locale),
                 'until' => $until?->format('d.m.Y') ?? '',
@@ -225,6 +226,7 @@ final class SenderBotPayments implements BotPaymentTarget
         if (! $blocked) {
             $this->quietly(fn () => $api->call('sendMessage', [
                 'chat_id' => $user->telegram_user_id,
+                'parse_mode' => 'HTML',
                 'text' => __('sender_bot.pay.paid', ['price' => BotPayments::sum($order->amount), 'until' => $until->format('d.m.Y')], $user->locale()),
                 'reply_markup' => app(SenderBotDialog::class)->menuKeyboard($user),
             ]));
@@ -283,6 +285,7 @@ final class SenderBotPayments implements BotPaymentTarget
             if ($api !== null) {
                 $this->quietly(fn () => $api->call('sendMessage', [
                     'chat_id' => $user->telegram_user_id,
+                    'parse_mode' => 'HTML',
                     'text' => __('sender_bot.pay.refunded', ['price' => $price, 'until' => $until->format('d.m.Y')], $user->locale()),
                 ]));
             }

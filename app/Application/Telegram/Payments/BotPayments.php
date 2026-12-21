@@ -274,7 +274,7 @@ final class BotPayments
     /** A sum as the bots say it: 99 900 - with no-break spaces, so Telegram never cuts it in two (12-21). */
     public static function sum(int $amount): string
     {
-        return number_format($amount, 0, '', ' ');
+        return number_format($amount, 0, '', "\u{00A0}");
     }
 
     /** An end as the bots say it: 21.01.2027 14:05 (time given may be minutes). */
