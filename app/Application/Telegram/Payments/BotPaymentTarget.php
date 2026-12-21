@@ -18,6 +18,19 @@ interface BotPaymentTarget
     /** May pay now: not shut out by the admin (rejected, blocked, closed). */
     public function canPay(int $userId): bool;
 
+    /**
+     * Uses the bot for free (ours, the admin, let in free by hand) and is
+     * not put on the payment: time given to them would mean nothing.
+     */
+    public function free(int $userId): bool;
+
+    /**
+     * Time given without a payment (BotPayments::grant: a coupon, or by
+     * hand in the panel): let in until $until, told in the bot's words.
+     * $kind: TelegramBotGrant::COUPON / MANUAL.
+     */
+    public function granted(int $userId, Carbon $until, string $kind, int $minutes): void;
+
     /** Paid: let in until $until, told, the admin told. */
     public function paid(int $userId, Carbon $until, TelegramBotOrder $order): void;
 

@@ -6,6 +6,7 @@ namespace App\Application\Telegram\Payments;
 
 use App\Application\Telegram\SecurityBot\SecurityBotPayments;
 use App\Application\Telegram\Services\SenderBotPayments;
+use App\Models\Telegram\TelegramBotGrant;
 use App\Models\Telegram\TelegramBotOrder;
 use App\Models\Telegram\TelegramBotSubscription;
 use App\Models\Telegram\TelegramBotTransaction;
@@ -209,6 +210,11 @@ final class BotPayments
             ]];
         }
 
+        /* A coupon instead of the money (the owner, 12-21): only while the bot has a coupon that works. */
+        if (app(BotCoupons::class)->hasActive($bot)) {
+            $rows[] = [['text' => __('bot_payments.btn_coupon', [], $locale), 'callback_data' => BotCoupons::BUTTON[$bot]]];
+        }
+
         return $rows;
     }
 
@@ -227,6 +233,12 @@ final class BotPayments
     public static function sum(int $amount): string
     {
         return number_format($amount, 0, '', ' ');
+    }
+
+    /** An end as the bots say it: 21.01.2027 14:05 (time given may be minutes). */
+    public static function when(Carbon $time): string
+    {
+        return $time->copy()->timezone(config('app.timezone'))->format('d.m.Y H:i');
     }
 
     /**
@@ -280,6 +292,80 @@ final class BotPayments
         $this->afterAnswer(fn () => $this->target($order->bot)->paid($order->telegram_user_id, $until->copy(), $order));
 
         return $until;
+    }
+
+    /**
+     * Time of the subscription given without a payment (the owner, 12-21):
+     * by hand in the panel ("+10 минут", "+7 дней") or by a coupon. It goes
+     * on top of what is left, like a payment; the person is let in and
+     * told. $by: the panel user, null - the person by a coupon.
+     */
+    public function grant(string $bot, int $userId, int $minutes, string $kind, ?int $couponId = null, ?int $by = null, ?string $note = null): Carbon
+    {
+        $until = DB::transaction(fn () => $this->extend($bot, $userId, $minutes, $kind, $couponId, $by, $note));
+
+        $this->quietly(fn () => $this->target($bot)->granted($userId, $until->copy(), $kind, $minutes), $bot, 'granted');
+
+        return $until;
+    }
+
+    /**
+     * The grant's part in the database, inside the caller's transaction
+     * (the subscription row locked): the new end, and the grant kept.
+     */
+    public function extend(string $bot, int $userId, int $minutes, string $kind, ?int $couponId = null, ?int $by = null, ?string $note = null): Carbon
+    {
+        $subscription = TelegramBotSubscription::query()
+            ->where('bot', $bot)
+            ->where('telegram_user_id', $userId)
+            ->lockForUpdate()
+            ->first()
+            ?? new TelegramBotSubscription(['bot' => $bot, 'telegram_user_id' => $userId]);
+
+        $from = $subscription->exists && $subscription->paid_until->isFuture() ? $subscription->paid_until->copy() : now();
+        $until = $from->copy()->addMinutes($minutes);
+        $person = $this->person($bot, $userId);
+
+        $subscription->forceFill([
+            'paid_until' => $until,
+            'name' => $person['name'] ?? $subscription->name,
+            'username' => $person['username'] ?? $subscription->username,
+        ])->save();
+
+        TelegramBotGrant::query()->create([
+            'bot' => $bot,
+            'telegram_user_id' => $userId,
+            ...$person,
+            'kind' => $kind,
+            'coupon_id' => $couponId,
+            'minutes' => $minutes,
+            'until' => $until,
+            'by_user_id' => $by,
+            'note' => $note !== null ? mb_substr($note, 0, 255) : null,
+        ]);
+
+        Log::info('Bot time granted', ['bot' => $bot, 'user_id' => $userId, 'kind' => $kind, 'minutes' => $minutes, 'coupon' => $couponId, 'by' => $by, 'until' => $until->toIso8601String()]);
+
+        return $until;
+    }
+
+    /**
+     * A length of time in words: "10 минут", "7 дней", "1 час 30 минут".
+     */
+    public static function duration(int $minutes, string $locale): string
+    {
+        $days = intdiv($minutes, 1440);
+        $hours = intdiv($minutes % 1440, 60);
+        $rest = $minutes % 60;
+        $parts = [];
+
+        foreach (['days' => $days, 'hours' => $hours, 'minutes' => $rest] as $unit => $count) {
+            if ($count > 0) {
+                $parts[] = trans_choice('bot_payments.duration.' . $unit, $count, ['count' => $count], $locale);
+            }
+        }
+
+        return $parts !== [] ? implode(' ', $parts) : trans_choice('bot_payments.duration.minutes', 0, ['count' => 0], $locale);
     }
 
     /**
