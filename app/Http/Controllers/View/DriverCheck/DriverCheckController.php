@@ -462,6 +462,11 @@ final class DriverCheckController extends Controller
 
         abort_unless(isset(self::SENDER_PAGES[$page]), 404);
 
+        /* The owner, 12-21: «Пользователи» and «Подписчики» are one page - the bot's people with their subscription. */
+        if ($page === 'requests') {
+            return view('pages.driver-check.bot-people', ['bot' => 'sender']);
+        }
+
         return view('pages.driver-check.sender-bot', ['part' => self::SENDER_PAGES[$page], 'page' => $page]);
     }
 
@@ -483,10 +488,14 @@ final class DriverCheckController extends Controller
         return view('pages.driver-check.bot-payments', ['bot' => $bot]);
     }
 
-    /** The bot's people and their subscription (12-21). */
+    /** The bot's people and their subscription (12-21); the sender bot's are on its «Пользователи» now. */
     public function botPeople(string $bot)
     {
         abort_unless(in_array($bot, ['sender', 'security'], true), 404);
+
+        if ($bot === 'sender') {
+            return redirect()->route('driver-check.sender-bot');
+        }
 
         return view('pages.driver-check.bot-people', ['bot' => $bot]);
     }

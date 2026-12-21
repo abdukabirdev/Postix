@@ -172,7 +172,6 @@ final class DriverCheckNav
             ],
             /* The bot's clients (the owner, 12-21): who, the subscription, coupons, a mailing to all; the payment. */
             'clients' => [
-                ['sender_people', 'sender-bot/people', 'user'],
                 ['sender_coupons', 'sender-bot/coupons', 'key'],
                 ['sender_broadcast', 'sender-bot/broadcast', 'mail'],
                 ['sender_payments', 'sender-bot/payments', 'card'],

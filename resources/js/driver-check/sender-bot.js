@@ -37,8 +37,6 @@ const EVENT_TONES = {
     paid: 'ok', expired: 'warn', refunded: 'warn',
 };
 
-const FIRST_FILTER = { requests: 'pending' };
-
 /* The rows of a long list drawn at first, and added by "show more". */
 const PAGE_ROWS = 25;
 
@@ -168,7 +166,7 @@ export function senderBotPage(config) {
         data: null,
         rows: [],
         rowsLoaded: false,
-        filter: FIRST_FILTER[config.part] ?? 'all',
+        filter: 'all',
         busy: false,
         timer: null,
 
@@ -181,11 +179,6 @@ export function senderBotPage(config) {
 
         /* How many rows of a long list are drawn (12-18: the posts page ran to 120 rows); more on a press. */
         shown: PAGE_ROWS,
-
-        /* The user row opened for managing, and what is typed in it. */
-        manage: null,
-        draft: { note: '', limit_active: '', limit_per_day: '', text: '' },
-        broadcastText: '',
 
         /* One person's posts / history: ?user=ID in the address. */
         person: new URLSearchParams(window.location.search).get('user'),
@@ -362,7 +355,6 @@ export function senderBotPage(config) {
 
         async loadRows(before = null) {
             const lists = {
-                requests: ['users', 'users', 'status'],
                 posts: ['posts', 'posts', 'status'],
                 groups: ['groups', 'groups', null],
                 leads: ['leads', 'leads', 'status'],
@@ -386,7 +378,7 @@ export function senderBotPage(config) {
                 query.set('user', this.person);
             }
 
-            if (this.search.trim() !== '' && (this.part === 'requests' || this.part === 'posts' || this.part === 'chats')) {
+            if (this.search.trim() !== '' && (this.part === 'posts' || this.part === 'chats')) {
                 query.set('q', this.search.trim());
             }
 
@@ -547,20 +539,9 @@ export function senderBotPage(config) {
             };
         },
 
-        /* The filter tiles of the requests and posts pages. */
+        /* The filter tiles of the posts and leads pages. */
         tiles() {
             const c = this.counts;
-
-            if (this.part === 'requests') {
-                return [
-                    { value: 'pending', label: t.users.filters.pending, total: c.pending, warn: c.pending > 0 },
-                    { value: 'approved', label: t.users.filters.approved, total: c.approved },
-                    { value: 'rejected', label: t.users.filters.rejected, total: c.rejected },
-                    { value: 'blocked', label: t.users.filters.blocked, total: c.blocked },
-                    { value: 'expired', label: t.users.filters.expired, total: c.expired },
-                    { value: 'all', label: t.users.filters.all, total: (c.pending ?? 0) + (c.approved ?? 0) + (c.rejected ?? 0) + (c.blocked ?? 0) + (c.expired ?? 0) + (c.new ?? 0) },
-                ];
-            }
 
             if (this.part === 'leads') {
                 const l = this.extra?.counts ?? {};
@@ -599,19 +580,6 @@ export function senderBotPage(config) {
 
         language(code) {
             return code === 'uz' ? "O'zbekcha" : code === 'ru' ? 'Русский' : '—';
-        },
-
-        /* What the listener did with the request. */
-        noticeLine(user) {
-            if (user.notified_at) {
-                return { tone: 'ok', text: t.users.notice.sent.replace(':time', this.time(user.notified_at)) };
-            }
-
-            if (user.notify_error) {
-                return { tone: 'bad', text: t.users.notice.failed, title: user.notify_error };
-            }
-
-            return user.status === 'pending' ? { tone: 'warn', text: t.users.notice.waiting } : null;
         },
 
         postTone(post) {
@@ -2218,10 +2186,6 @@ export function senderBotPage(config) {
             this.act(this.url('decide', user.id), 'POST', { verdict });
         },
 
-        renotify(user) {
-            this.act(this.url('renotify', user.id));
-        },
-
         addGroup() {
             this.act(this.endpoints.groupsStore, 'POST', { chat: this.groupInput.trim() }, () => { this.groupInput = ''; });
         },
@@ -2253,73 +2217,6 @@ export function senderBotPage(config) {
         stopPost(post) {
             if (window.confirm(t.confirm.stop.replace(':id', post.id))) {
                 this.act(this.url('postStop', post.id));
-            }
-        },
-
-        /* ---------- The users: one opened for managing ---------- */
-
-        toggleManage(user) {
-            if (this.manage === user.id) {
-                this.manage = null;
-
-                return;
-            }
-
-            this.manage = user.id;
-            this.draft = {
-                note: user.note ?? '',
-                limit_active: user.limit_active ?? '',
-                limit_per_day: user.limit_per_day ?? '',
-                text: '',
-            };
-        },
-
-        limitsLine(user) {
-            const own = user.limit_active || user.limit_per_day;
-            const line = t.users.limits_line.replace(':active', user.limits.max_active).replace(':day', user.limits.per_day);
-
-            return own ? `${line} · ${t.users.limits_own}` : line;
-        },
-
-        limitsHint() {
-            const l = this.extra?.limits ?? this.data?.limits ?? {};
-
-            return t.users.limits_hint.replace(':active', l.max_active ?? '—').replace(':day', l.per_day ?? '—');
-        },
-
-        saveUser(user) {
-            const number = (value) => (String(value ?? '').trim() === '' ? null : Number(value));
-
-            this.act(this.url('usersUpdate', user.id), 'PATCH', {
-                note: String(this.draft.note || '').trim() || null,
-                limit_active: number(this.draft.limit_active),
-                limit_per_day: number(this.draft.limit_per_day),
-            });
-        },
-
-        stopUser(user) {
-            if (window.confirm(t.confirm.stop_user.replace(':name', this.userName(user)))) {
-                this.act(this.url('usersStop', user.id));
-            }
-        },
-
-        async messageUser(user) {
-            const text = String(this.draft.text || '').trim();
-
-            if (text !== '' && await this.act(this.url('usersMessage', user.id), 'POST', { text })) {
-                this.draft.text = '';
-            }
-        },
-
-        async broadcast() {
-            const text = this.broadcastText.trim();
-
-            if (text === '' || !window.confirm(t.confirm.broadcast.replace(':count', this.counts.approved ?? 0))) {
-                return;
-            }
-
-            if (await this.act(this.endpoints.usersBroadcast, 'POST', { text })) {
-                this.broadcastText = '';
             }
         },
 

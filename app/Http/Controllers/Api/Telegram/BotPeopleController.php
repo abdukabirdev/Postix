@@ -7,10 +7,15 @@ namespace App\Http\Controllers\Api\Telegram;
 use App\Application\Telegram\Payments\BotPayments;
 use App\Application\Telegram\Payments\BotPaymentSettings;
 use App\Application\Telegram\Payments\BotPeople;
+use App\Application\Telegram\Services\SenderBotPosts;
+use App\Application\Telegram\Services\SenderBotSettings;
+use App\Application\Telegram\Services\SenderBotStats;
 use App\Application\Telegram\Support\BotApiError;
 use App\Http\Controllers\Controller;
 use App\Models\Telegram\TelegramBotGrant;
 use App\Models\Telegram\TelegramBotOrder;
+use App\Models\Telegram\TelegramSenderBotPost;
+use App\Models\Telegram\TelegramSenderBotUser;
 use DomainException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -23,6 +28,11 @@ use Illuminate\Validation\Rule;
  * or for many at once (told to each), time given by hand, the payment
  * asked for (the price sent again). Nothing here needs the password: the
  * everyday work with people.
+ *
+ * 12-21 later (the owner: "Пользователи и Подписчики объединить в 1
+ * страницу"): in the sender bot each person also carries their work - the
+ * posts, copies, leads, note, own limits, whether the admin heard of the
+ * request (`work`), so the old «Пользователи» list lives here now.
  */
 final class BotPeopleController extends Controller
 {
@@ -38,13 +48,107 @@ final class BotPeopleController extends Controller
     {
         $bot = $this->bot($request);
         $rows = $this->people->list($bot);
+        $counts = $this->people->counts($rows);
+        $sender = null;
+
+        if ($bot === BotPaymentSettings::SENDER) {
+            $rows = $this->withSenderWork($rows);
+            $counts['pending'] = $rows->where('bot_status', TelegramSenderBotUser::STATUS_PENDING)->count();
+            $sender = $this->senderBot();
+        }
 
         return response()->json([
             'bot' => $bot,
             'pay_ready' => $this->payments->ready($bot),
-            'counts' => $this->people->counts($rows),
-            'people' => $rows,
+            'counts' => $counts,
+            'people' => $rows->values(),
+            'sender' => $sender,
         ]);
+    }
+
+    /**
+     * The sender bot's people with their work, as the old «Пользователи»
+     * page showed it: the ones waiting for the admin first, then the latest.
+     *
+     * @param \Illuminate\Support\Collection<int, array<string, mixed>> $rows
+     * @return \Illuminate\Support\Collection<int, array<string, mixed>>
+     */
+    private function withSenderWork(\Illuminate\Support\Collection $rows): \Illuminate\Support\Collection
+    {
+        $settings = app(SenderBotSettings::class);
+        $stats = app(SenderBotStats::class);
+        $posts = app(SenderBotPosts::class);
+        $today = SenderBotStats::today();
+
+        $users = TelegramSenderBotUser::query()
+            ->with('operationUser:id,name')
+            ->withCount([
+                'posts',
+                'posts as active_posts_count' => fn ($q) => $q->where('status', TelegramSenderBotPost::STATUS_ACTIVE),
+                'posts as paused_posts_count' => fn ($q) => $q->where('status', TelegramSenderBotPost::STATUS_PAUSED),
+                'posts as today_posts_count' => fn ($q) => $q->where('created_at', '>=', $today),
+            ])
+            ->withMax('posts as last_post_at', 'created_at')
+            ->whereIn('id', $rows->pluck('ref')->filter()->all())
+            ->get()
+            ->keyBy('id');
+
+        $ids = $users->keys()->all();
+        $copies = $stats->copiesByUser($ids);
+        $copiesToday = $stats->copiesByUser($ids, $today);
+        $leads = $stats->leadsByUser($ids);
+
+        return $rows
+            ->map(function (array $row) use ($users, $copies, $copiesToday, $leads, $settings, $posts): array {
+                $u = $users->get($row['ref'] ?? 0);
+
+                if ($u === null) {
+                    return $row;
+                }
+
+                return [
+                    ...$row,
+                    'work' => [
+                        'is_admin' => $settings->isAdmin($u->telegram_user_id),
+                        'operator' => $u->operationUser?->name,
+                        'note' => $u->note,
+                        'limit_active' => $u->limit_active,
+                        'limit_per_day' => $u->limit_per_day,
+                        'limits' => $posts->limitsOf($u),
+                        'requested_at' => $u->requested_at?->toIso8601String(),
+                        'decided_at' => $u->decided_at?->toIso8601String(),
+                        'notified_at' => $u->notified_at?->toIso8601String(),
+                        'notify_error' => $u->notify_error,
+                        'posts' => $u->posts_count,
+                        'active_posts' => $u->active_posts_count,
+                        'paused_posts' => $u->paused_posts_count,
+                        'today_posts' => $u->today_posts_count,
+                        'last_post_at' => $u->last_post_at !== null ? \Illuminate\Support\Carbon::parse($u->last_post_at)->toIso8601String() : null,
+                        'copies' => $copies[$u->id] ?? 0,
+                        'copies_today' => $copiesToday[$u->id] ?? 0,
+                        'leads' => $leads[$u->id] ?? 0,
+                    ],
+                ];
+            })
+            ->sortBy(fn (array $row): array => [
+                ($row['bot_status'] ?? null) === TelegramSenderBotUser::STATUS_PENDING ? 0 : 1,
+                -strtotime((string) ($row['work']['requested_at'] ?? $row['since'] ?? '1970-01-01')),
+            ])
+            ->values();
+    }
+
+    /** The sender bot itself: its name, whether it works, the common limits. @return array<string, mixed> */
+    private function senderBot(): array
+    {
+        $settings = app(SenderBotSettings::class);
+        $current = $settings->current();
+
+        return [
+            'username' => $current['bot']['username'] ?? null,
+            'connected' => $current['token'] !== null,
+            'limits' => $settings->limits(),
+            'max' => ['active' => SenderBotSettings::MAX_ACTIVE, 'per_day' => SenderBotSettings::MAX_PER_DAY],
+        ];
     }
 
     /** One person: the time given, the payments. */

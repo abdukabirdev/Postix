@@ -9,6 +9,11 @@
 | and the bill for one person or for all the ticked ones at once - each
 | told by the bot. The data: /api/telegram/bot-people (BotPeopleController).
 |
+| 12-21 later ("Пользователи и Подписчики - одна страница"): in the sender
+| bot each person also carries `work` (posts, copies, leads, note, own
+| limits, whether the admin heard of the request); a row opens into access,
+| note and limits, a message. The tiles on top are the filters.
+|
 */
 
 import { requestJson } from './monitoring';
@@ -23,6 +28,9 @@ const ENDING_MINUTES = 3 * 24 * 60;
 
 const STATE_TONES = { active: 'ok', free: 'ok', waiting: 'warn', new: '', ended: 'warn', denied: 'bad', banned: 'bad' };
 
+/* The tiles that are more than one state. */
+const GROUPS = { waiting: ['waiting', 'new'], closed: ['denied', 'banned'] };
+
 const QUICK = { '10m': 10, '1d': 1440, '7d': 7 * 1440, '30d': 30 * 1440 };
 
 const UNITS = { minutes: 1, hours: 60, days: 1440 };
@@ -36,9 +44,13 @@ export function botPeoplePage(config) {
         t,
         bot: config.bot,
         endpoints: config.endpoints,
+        /* The sender bot's words of the old «Пользователи» page; null in the profile bot. */
+        work: config.work,
 
         people: [],
         counts: {},
+        /* The sender bot: its name, connected, the common limits. */
+        sender: null,
         payReady: false,
         loaded: false,
         busy: false,
@@ -56,9 +68,10 @@ export function botPeoplePage(config) {
         timeUnit: 'days',
         timeNote: '',
 
-        /* One person opened: the time given, the payments. */
+        /* One person opened: the time given, the payments; the note, limits, a message (sender). */
         openId: null,
         details: null,
+        draft: { note: '', limit_active: '', limit_per_day: '', text: '' },
 
         init() {
             this.loadStage('main');
@@ -83,6 +96,7 @@ export function botPeoplePage(config) {
             this.people = json.people ?? [];
             this.counts = json.counts ?? {};
             this.payReady = !!json.pay_ready;
+            this.sender = json.sender ?? null;
             this.loaded = true;
 
             /* Ticks of people gone from the list drop. */
@@ -96,21 +110,37 @@ export function botPeoplePage(config) {
 
         /* ---------------- the list ---------------- */
 
-        filters() {
+        /* The tiles: what each counts is what it shows below. */
+        tiles() {
             const c = this.counts;
             const ending = this.people.filter((row) => this.ending(row)).length;
 
             return [
                 { value: 'all', label: t.filters.all, count: c.all },
+                ...(this.work ? [{ value: 'pending', label: t.filters.pending, count: c.pending, warn: (c.pending ?? 0) > 0 }] : []),
                 { value: 'active', label: t.filters.active, count: c.active },
-                { value: 'ending', label: t.filters.ending, count: ending },
-                { value: 'waiting', label: t.filters.waiting, count: c.waiting },
-                { value: 'new', label: t.filters.new, count: c.new },
+                { value: 'ending', label: t.filters.ending, count: ending, warn: ending > 0 },
+                { value: 'waiting', label: t.filters.waiting, count: (c.waiting ?? 0) + (c.new ?? 0) },
                 { value: 'ended', label: t.filters.ended, count: c.ended },
                 { value: 'free', label: t.filters.free, count: c.free },
-                { value: 'denied', label: t.filters.denied, count: c.denied },
-                { value: 'banned', label: t.filters.banned, count: c.banned },
-            ].filter((one) => one.value === 'all' || one.value === this.filter || (one.count ?? 0) > 0);
+                { value: 'closed', label: t.filters.closed, count: (c.denied ?? 0) + (c.banned ?? 0) },
+            ];
+        },
+
+        fits(row) {
+            if (this.filter === 'all') {
+                return true;
+            }
+
+            if (this.filter === 'ending') {
+                return this.ending(row);
+            }
+
+            if (this.filter === 'pending') {
+                return row.bot_status === 'pending';
+            }
+
+            return (GROUPS[this.filter] ?? [this.filter]).includes(row.state);
         },
 
         ending(row) {
@@ -121,7 +151,7 @@ export function botPeoplePage(config) {
             const query = this.search.trim().toLowerCase().replace(/^@/, '');
 
             return this.people.filter((row) => {
-                if (this.filter === 'ending' ? !this.ending(row) : (this.filter !== 'all' && row.state !== this.filter)) {
+                if (!this.fits(row)) {
                     return false;
                 }
 
@@ -131,25 +161,13 @@ export function botPeoplePage(config) {
 
                 return String(row.id).includes(query)
                     || (row.name ?? '').toLowerCase().includes(query)
-                    || (row.username ?? '').toLowerCase().includes(query);
+                    || (row.username ?? '').toLowerCase().includes(query)
+                    || (row.work?.note ?? '').toLowerCase().includes(query);
             });
         },
 
         get visible() {
             return this.matching.slice(0, this.shown);
-        },
-
-        numbers() {
-            const c = this.counts;
-
-            return [
-                { label: t.numbers.all, value: c.all },
-                { label: t.numbers.active, value: c.active },
-                { label: t.numbers.waiting, value: (c.waiting ?? 0) + (c.new ?? 0) },
-                { label: t.numbers.ended, value: c.ended },
-                { label: t.numbers.free, value: c.free },
-                { label: t.numbers.closed, value: (c.denied ?? 0) + (c.banned ?? 0) },
-            ];
         },
 
         /* ---------------- ticks ---------------- */
@@ -177,7 +195,7 @@ export function botPeoplePage(config) {
 
         /* ---------------- actions ---------------- */
 
-        async act(url, body, confirmText) {
+        async act(url, body, confirmText, method = 'POST') {
             if (this.busy || (confirmText && !window.confirm(confirmText))) {
                 return false;
             }
@@ -185,7 +203,7 @@ export function botPeoplePage(config) {
             this.busy = true;
 
             try {
-                const json = await requestJson(url, 'POST', { bot: this.bot, ...body });
+                const json = await requestJson(url, method, { bot: this.bot, ...body });
                 notify(json.message);
                 await this.loadStage('main');
 
@@ -271,7 +289,88 @@ export function botPeoplePage(config) {
 
             this.openId = row.id;
             this.details = null;
+            this.draft = {
+                note: row.work?.note ?? '',
+                limit_active: row.work?.limit_active ?? '',
+                limit_per_day: row.work?.limit_per_day ?? '',
+                text: '',
+            };
             this.loadDetails(row.id);
+        },
+
+        /* ---------------- the sender bot's work ---------------- */
+
+        url(name, row) {
+            return this.endpoints[name].replace('__ID__', row.ref);
+        },
+
+        reject(row) {
+            if (window.confirm(this.work.confirm.reject.replace(':name', this.person(row)))) {
+                this.setStatus([row.id], 'denied');
+            }
+        },
+
+        renotify(row) {
+            this.act(this.url('renotify', row), {});
+        },
+
+        saveWork(row) {
+            const number = (value) => (String(value ?? '').trim() === '' ? null : Number(value));
+
+            this.act(this.url('usersUpdate', row), {
+                note: String(this.draft.note || '').trim() || null,
+                limit_active: number(this.draft.limit_active),
+                limit_per_day: number(this.draft.limit_per_day),
+            }, null, 'PATCH');
+        },
+
+        stopUser(row) {
+            this.act(this.url('usersStop', row), {}, this.work.confirm.stop_user.replace(':name', this.person(row)));
+        },
+
+        async messageUser(row) {
+            const text = String(this.draft.text || '').trim();
+
+            if (text !== '' && await this.act(this.url('usersMessage', row), { text })) {
+                this.draft.text = '';
+            }
+        },
+
+        personUrl(base, row) {
+            return `${base}?user=${row.ref}`;
+        },
+
+        /* What the listener did with the request. */
+        noticeLine(row) {
+            const w = row.work;
+            const n = this.work?.users.notice;
+
+            if (!w || !n) {
+                return null;
+            }
+
+            if (w.notified_at) {
+                return { tone: 'ok', text: n.sent.replace(':time', this.time(w.notified_at)) };
+            }
+
+            if (w.notify_error) {
+                return { tone: 'bad', text: n.failed, title: w.notify_error };
+            }
+
+            return { tone: 'warn', text: n.waiting };
+        },
+
+        limitsLine(row) {
+            const w = row.work;
+            const line = this.work.users.limits_line.replace(':active', w.limits.max_active).replace(':day', w.limits.per_day);
+
+            return w.limit_active || w.limit_per_day ? `${line} · ${this.work.users.limits_own}` : line;
+        },
+
+        limitsHint() {
+            const l = this.sender?.limits ?? {};
+
+            return this.work.users.limits_hint.replace(':active', l.max_active ?? '—').replace(':day', l.per_day ?? '—');
         },
 
         async loadDetails(id) {
@@ -299,11 +398,22 @@ export function botPeoplePage(config) {
         },
 
         handle(row) {
-            return [row.username ? `@${row.username}` : null, `ID ${row.id}`].filter(Boolean).join(' · ');
+            const language = row.language === 'uz' ? "O'zbekcha" : (row.language === 'ru' ? 'Русский' : null);
+
+            return [row.username ? `@${row.username}` : null, `ID ${row.id}`, language].filter(Boolean).join(' · ');
         },
 
         stateTone(row) {
             return this.ending(row) ? 'warn' : (STATE_TONES[row.state] ?? '');
+        },
+
+        /* The request waiting for the admin says so first; else the subscription. */
+        accessLabel(row) {
+            return row.bot_status === 'pending' && this.work ? t.pending : (t.states[row.state] ?? row.state);
+        },
+
+        accessTone(row) {
+            return row.bot_status === 'pending' && this.work ? 'warn' : this.stateTone(row);
         },
 
         stateLine(row) {
