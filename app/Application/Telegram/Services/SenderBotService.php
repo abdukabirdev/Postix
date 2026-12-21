@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Application\Telegram\Services;
 
+use App\Application\Telegram\Payments\BotBroadcasts;
 use App\Application\Telegram\Payments\BotPaymentSettings;
 use App\Application\Telegram\Support\BotApi;
 use App\Application\Telegram\Support\BotApiError;
@@ -49,6 +50,7 @@ final class SenderBotService
         private readonly SenderBotChat $chat,
         private readonly SenderBotTranscript $transcript,
         private readonly BotOwedReplies $owedReplies,
+        private readonly BotBroadcasts $broadcasts,
     ) {}
 
     /**
@@ -210,6 +212,13 @@ final class SenderBotService
 
             $totals['copied'] += $this->delivery->dispatch($api, $say);
             $this->settings->setState(['polled_at' => now()->toIso8601String(), 'ran_at' => now()->toIso8601String()]);
+
+            /* The panel's mailing to the bot's people, between the posts (BotBroadcasts). */
+            try {
+                $this->broadcasts->run(BotPaymentSettings::SENDER, max(0, min(self::NAP, $until - time() - 2)));
+            } catch (\Throwable $e) {
+                Log::error('Sender bot mailing failed', ['error' => $e->getMessage()]);
+            }
 
             $nap = min(self::NAP, $this->delivery->dueIn(self::NAP), $until - time() - 1);
 

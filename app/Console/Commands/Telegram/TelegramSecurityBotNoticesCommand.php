@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Console\Commands\Telegram;
 
 use App\Application\Telegram\SecurityBot\SecurityBotBursts;
+use App\Application\Telegram\Payments\BotBroadcasts;
+use App\Application\Telegram\Payments\BotPaymentSettings;
 use App\Application\Telegram\SecurityBot\SecurityBotCommands;
 use App\Application\Telegram\SecurityBot\SecurityBotHandler;
 use App\Application\Telegram\SecurityBot\SecurityBotMedia;
@@ -27,7 +29,8 @@ use Throwable;
  *     (once an hour);
  *   - the command menu set when it changed;
  *   - the answers owed since Telegram was out of reach, once per person
- *     (BotOwedReplies), and the admin's requests that did not reach them.
+ *     (BotOwedReplies), and the admin's requests that did not reach them;
+ *   - the panel's mailing to the bot's people (BotBroadcasts), ~40 s a run.
  *
  * One part failing does not stop the others.
  */
@@ -44,6 +47,7 @@ final class TelegramSecurityBotNoticesCommand extends Command
         SecurityBotReminders $reminders,
         SecurityBotCommands $commands,
         SecurityBotHandler $handler,
+        BotBroadcasts $broadcasts,
     ): int {
         $steps = [
             'menu' => static fn () => $commands->ensureMenu(),
@@ -54,6 +58,8 @@ final class TelegramSecurityBotNoticesCommand extends Command
             'media' => static fn () => $media->fetch(),
             /* Once an hour is enough for what is 30 days old. */
             'cleanup' => static fn () => now()->minute === 17 ? array_sum($media->cleanup()) : 0,
+            /* Last: it takes what is left of the minute. */
+            'broadcast' => static fn () => $broadcasts->run(BotPaymentSettings::SECURITY, 40),
         ];
 
         foreach ($steps as $name => $step) {
