@@ -61,9 +61,11 @@ final class SecurityBotTest extends TestCase
         (include database_path('migrations/2026_12_16_130000_add_retry_times_to_telegram_security_bot_updates.php'))->up();
         (include database_path('migrations/2026_12_14_160000_create_telegram_security_bot_users_table.php'))->up();
         (include database_path('migrations/2026_12_15_100000_create_telegram_bot_payment_tables.php'))->up();
+        (include database_path('migrations/2026_12_21_140000_add_months_to_telegram_bot_subscriptions.php'))->up();
         (include database_path('migrations/2026_12_19_120000_add_status_to_telegram_security_bot_users.php'))->up();
         (include database_path('migrations/2026_12_21_100000_create_telegram_bot_coupons_and_grants.php'))->up();
         (include database_path('migrations/2026_12_21_110000_create_telegram_bot_broadcasts.php'))->up();
+        (include database_path('migrations/2026_12_21_150000_add_buttons_to_telegram_bot_broadcasts.php'))->up();
         (include database_path('migrations/2026_12_21_120000_create_telegram_bot_owed_replies.php'))->up();
 
         $this->storage = sys_get_temp_dir() . '/security-bot-test-' . uniqid();
@@ -1303,7 +1305,7 @@ final class SecurityBotTest extends TestCase
         $this->assertSame(['pending', 'pending'], $accesses());
         $offer = $this->only('sendMessage');
         $this->assertSame(7004, $offer['chat_id']);
-        $this->assertStringContainsString('оплатите подписку', $offer['text']);
+        $this->assertStringContainsString('Zanjeer Security ждёт оплату', $offer['text']);
         $this->assertNotEmpty($offer['reply_markup']['inline_keyboard']);
 
         /* One of ours put on the payment: it holds, the bot does not make them "ours" again. */

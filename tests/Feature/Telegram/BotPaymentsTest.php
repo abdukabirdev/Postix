@@ -101,10 +101,12 @@ final class BotPaymentsTest extends TestCase
             '2026_12_14_160000_create_telegram_security_bot_users_table',
             '2026_12_16_130000_add_retry_times_to_telegram_security_bot_updates',
             '2026_12_15_100000_create_telegram_bot_payment_tables',
+            '2026_12_21_140000_add_months_to_telegram_bot_subscriptions',
             '2026_12_19_100000_create_telegram_bot_cards_table',
             '2026_12_19_120000_add_status_to_telegram_security_bot_users',
             '2026_12_21_100000_create_telegram_bot_coupons_and_grants',
             '2026_12_21_110000_create_telegram_bot_broadcasts',
+            '2026_12_21_150000_add_buttons_to_telegram_bot_broadcasts',
             '2026_12_21_120000_create_telegram_bot_owed_replies',
             '2026_12_21_130000_add_on_payment_to_telegram_sender_bot_users',
         ] as $migration) {
@@ -192,11 +194,11 @@ final class BotPaymentsTest extends TestCase
 
         $this->assertSame(TelegramSenderBotUser::STATUS_PENDING, $this->person()->status);
         $order = TelegramBotOrder::query()->sole();
-        $this->assertSame(['sender', self::PERSON, 50000, 30, 'open'], [$order->bot, $order->telegram_user_id, $order->amount, $order->days, $order->status]);
+        $this->assertSame(['sender', self::PERSON, 50000, 0, 1, 'open'], [$order->bot, $order->telegram_user_id, $order->amount, $order->days, $order->months, $order->status]);
         $this->assertSame(['Ali', 'ali_uz'], [$order->name, $order->username]);
 
         $offer = $this->to(self::PERSON)[0];
-        $this->assertStringContainsString('30 дней за 50 000 сум', $offer['text']);
+        $this->assertStringContainsString("1 месяц — <b>50\u{00A0}000\u{00A0}сум</b>", $offer['text']);
         [$click, $payme] = $this->links($offer);
 
         parse_str((string) parse_url($click, PHP_URL_QUERY), $query);
@@ -223,7 +225,7 @@ final class BotPaymentsTest extends TestCase
         $this->assertSame(1, TelegramBotOrder::query()->count());
     }
 
-    public function test_click_prepare_and_complete_let_the_person_in_for_30_days(): void
+    public function test_click_prepare_and_complete_let_the_person_in_for_a_month(): void
     {
         $this->pending();
         $order = $this->payments()->order('sender', self::PERSON);
@@ -244,7 +246,7 @@ final class BotPaymentsTest extends TestCase
         $this->assertSame([TelegramBotOrder::PAID, 'click', '5001'], [$order->status, $order->provider, $order->provider_transaction_id]);
         $this->assertSame(TelegramBotTransaction::DONE, $transaction->fresh()->status);
         $until = $this->subscription('sender', self::PERSON)->paid_until;
-        $this->assertTrue($until->between(now()->addDays(30)->subMinute(), now()->addDays(30)->addMinute()));
+        $this->assertTrue($until->between(now()->addMonthNoOverflow()->subMinute(), now()->addMonthNoOverflow()->addMinute()));
 
         /* The bill reads by itself: who, the days it gave. */
         $this->assertSame(['Ali', null], [$order->name, $order->username]);
@@ -255,20 +257,22 @@ final class BotPaymentsTest extends TestCase
 
         /* Told: paid, until when, the menu with «💳 Подписка»; the admin told too. */
         $told = $this->to(self::PERSON)[0];
-        $this->assertStringContainsString('Оплата получена — 50 000 сум', $told['text']);
+        $this->assertStringContainsString('Оплата получена!', $told['text']);
         $this->assertStringContainsString($until->format('d.m.Y'), $told['text']);
         $this->assertContains('💳 Подписка', collect($told['reply_markup']['keyboard'])->flatten(1)->pluck('text')->all());
-        $this->assertStringContainsString('💳 Оплата: 50 000 сум (Click)', $this->to(self::ADMIN)[0]['text']);
+        $this->assertStringContainsString("💳 Оплата: 50\u{00A0}000 сум (Click)", $this->to(self::ADMIN)[0]['text']);
 
         /* Click asking Complete again: already paid. */
         $this->assertSame(-4, $this->click($this->clickFields($order, action: 1, prepareId: $transaction->id))->json('error'));
 
-        /* Paying ahead: the days go on top of what is left. */
+        /* Paying ahead: a month on top of what is left, to the same day. */
+        $anchor = $this->subscription('sender', self::PERSON)->anchor_day;
+        $this->assertSame($until->day, $anchor);
         $next = $this->payments()->order('sender', self::PERSON);
         $this->assertNotSame($order->id, $next->id);
         $this->click($this->clickFields($next, action: 0, clickId: 5002));
         $this->click($this->clickFields($next, action: 1, clickId: 5002, prepareId: TelegramBotTransaction::query()->latest('id')->value('id')));
-        $this->assertTrue($this->subscription('sender', self::PERSON)->paid_until->between($until->copy()->addDays(30)->subMinute(), $until->copy()->addDays(30)->addMinute()));
+        $this->assertTrue($this->subscription('sender', self::PERSON)->paid_until->equalTo(BotPayments::shiftMonths($until, 1, $anchor)[0]));
     }
 
     public function test_click_refuses_a_wrong_signature_amount_order_and_a_failed_payment(): void
@@ -322,7 +326,7 @@ final class BotPaymentsTest extends TestCase
         $this->assertSame($performed, $this->payme('PerformTransaction', ['id' => 'pm-1'])->json('result'));
         $this->assertSame([TelegramBotOrder::PAID, 'payme'], [$order->fresh()->status, $order->fresh()->provider]);
         $this->assertSame(TelegramSenderBotUser::STATUS_APPROVED, $this->person()->status);
-        $this->assertStringContainsString('💳 Оплата: 50 000 сум (Payme)', $this->to(self::ADMIN)[0]['text']);
+        $this->assertStringContainsString("💳 Оплата: 50\u{00A0}000 сум (Payme)", $this->to(self::ADMIN)[0]['text']);
 
         $check = $this->payme('CheckTransaction', ['id' => 'pm-1'])->json('result');
         $this->assertSame([2, 0, null], [$check['state'], $check['cancel_time'], $check['reason']]);
@@ -340,7 +344,7 @@ final class BotPaymentsTest extends TestCase
         $this->assertSame([TelegramBotTransaction::REFUNDED, 5], [TelegramBotTransaction::query()->sole()->status, TelegramBotTransaction::query()->sole()->cancel_reason]);
         $this->assertFalse($this->subscription('sender', self::PERSON)->active());
         $this->assertSame(TelegramSenderBotUser::STATUS_EXPIRED, $this->person()->status);
-        $this->assertStringContainsString('возвращён, подписка закрыта', $this->to(self::PERSON)[0]['text']);
+        $this->assertStringContainsString('🔒 Подписка закрыта', $this->to(self::PERSON)[0]['text']);
         $this->assertSame(-2, $this->payme('CheckTransaction', ['id' => 'pm-1'])->json('result.state'));
 
         $this->assertSame(-32601, $this->payme('Nope', [])->json('error.code'));
@@ -444,7 +448,7 @@ final class BotPaymentsTest extends TestCase
         $this->assertSame(SecurityBotAccess::PENDING, $profile->access);
 
         $offer = $this->to(self::OWNER, 'security')[0];
-        $this->assertStringContainsString('30 дней за <b>30 000 сум</b>', $offer['text']);
+        $this->assertStringContainsString("1 месяц — <b>30\u{00A0}000\u{00A0}сум</b>", $offer['text']);
         $this->assertCount(2, $offer['reply_markup']['inline_keyboard']);
         $admin = $this->to(self::ADMIN, 'security')[0];
         $this->assertStringContainsString('Ждёт оплаты', $admin['text']);
@@ -479,7 +483,7 @@ final class BotPaymentsTest extends TestCase
         $this->assertSame(1, $this->payments()->sweep());
         $ended = $this->to(self::OWNER, 'security')[0]['text'];
         $this->assertStringContainsString('Подписка Zanjeer Security закончилась', $ended);
-        $this->assertStringContainsString('Ещё 7 дней я сохраняю переписки', $ended);
+        $this->assertStringContainsString('Ещё 7 дней я тихо сохраняю переписки', $ended);
         $this->assertSame(0, $this->payments()->sweep());
 
         /* The week over: nothing kept any more. */
@@ -522,8 +526,8 @@ final class BotPaymentsTest extends TestCase
         $this->sent = [];
         $this->securityWebhook($this->ownerPress('sb:agree', 3));
         $offer = $this->to(self::OWNER, 'security')[0];
-        $this->assertStringContainsString('Оплатите, затем добавьте бота', $offer['text']);
-        $this->assertStringContainsString('30 дней за <b>30 000 сум</b>', $offer['text']);
+        $this->assertStringContainsString('Добавьте бота в профиль', $offer['text']);
+        $this->assertStringContainsString("1 месяц — <b>30\u{00A0}000\u{00A0}сум</b>", $offer['text']);
         $this->links($offer);
         $this->assertCount(2, $offer['reply_markup']['inline_keyboard']);
         $this->assertSame(0, TelegramSecurityBotConnection::query()->count());
@@ -679,15 +683,27 @@ final class BotPaymentsTest extends TestCase
         /* The banned one never counts. */
         $this->assertSame(['all' => 3, 'paying' => 1, 'waiting' => 0, 'free' => 2], $index->json('audiences'));
 
-        $draft = $this->postJson(route('api.telegram.bot-broadcasts.store'), [
-            'bot' => 'sender', 'text' => '<b>Yangi</b> narxlar', 'audience' => 'free', 'button_text' => 'Sayt', 'button_url' => 'https://example.uz',
-        ])->assertOk()->json('broadcast.id');
+        /* Buttons in rows, each with its colour (12-21 later); a colour Telegram does not know is refused. */
+        $rows = [
+            [['text' => ' Sayt ', 'url' => 'https://example.uz', 'style' => 'primary'], ['text' => 'Aloqa', 'url' => 'https://t.me/our_admin', 'style' => null]],
+            [['text' => 'Obuna', 'url' => 'https://t.me/our_sender_bot', 'style' => 'success']],
+        ];
+        $this->postJson(route('api.telegram.bot-broadcasts.store'), [
+            'bot' => 'sender', 'text' => 'x', 'audience' => 'free', 'buttons' => [[['text' => 'Gold', 'url' => 'https://example.uz', 'style' => 'gold']]],
+        ])->assertStatus(422);
 
-        /* The test: to the admin only. */
+        $draft = $this->postJson(route('api.telegram.bot-broadcasts.store'), [
+            'bot' => 'sender', 'text' => '<b>Yangi</b> narxlar', 'audience' => 'free', 'buttons' => $rows,
+        ])->assertOk()->assertJsonPath('broadcast.buttons.0.0.text', 'Sayt')->json('broadcast.id');
+
+        /* The test: to the admin only, the buttons as they were set. */
         $this->sent = [];
         $this->postJson(route('api.telegram.bot-broadcasts.test', $draft), ['bot' => 'sender'])->assertOk();
         $this->assertSame('<b>Yangi</b> narxlar', $this->to(self::ADMIN)[0]['text']);
-        $this->assertSame('https://example.uz', $this->to(self::ADMIN)[0]['reply_markup']['inline_keyboard'][0][0]['url']);
+        $this->assertSame([
+            [['text' => 'Sayt', 'url' => 'https://example.uz', 'style' => 'primary'], ['text' => 'Aloqa', 'url' => 'https://t.me/our_admin']],
+            [['text' => 'Obuna', 'url' => 'https://t.me/our_sender_bot', 'style' => 'success']],
+        ], $this->to(self::ADMIN)[0]['reply_markup']['inline_keyboard']);
 
         /* Started: the password first. */
         $this->postJson(route('api.telegram.bot-broadcasts.start', $draft), ['bot' => 'sender'])->assertStatus(423);
@@ -709,6 +725,32 @@ final class BotPaymentsTest extends TestCase
         $this->app->make(\App\Application\Telegram\Payments\BotBroadcasts::class)->run('sender', 20);
         $this->assertCount(1, collect($this->sent)->where('method', 'deleteMessage'));
         $this->getJson(route('api.telegram.bot-broadcasts.show', $draft) . '?bot=sender')->assertJsonPath('broadcast.status', 'deleted')->assertJsonPath('broadcast.removed', 1);
+    }
+
+    public function test_a_file_without_words_goes_with_no_caption_and_the_page_can_show_the_file(): void
+    {
+        $this->signIn();
+        \Illuminate\Support\Facades\Storage::fake('local');
+        \Illuminate\Support\Facades\Storage::disk('local')->put('bot-broadcasts/1/photo.jpg', 'jpeg-bytes');
+
+        $draft = $this->postJson(route('api.telegram.bot-broadcasts.store'), ['bot' => 'sender', 'text' => '', 'audience' => 'all'])->assertOk()->json('broadcast.id');
+        \App\Models\Telegram\TelegramBotBroadcast::query()->whereKey($draft)->update([
+            'media_kind' => 'photo', 'media_path' => 'bot-broadcasts/1/photo.jpg', 'media_name' => 'photo.jpg', 'media_file_id' => 'AgAC-photo',
+        ]);
+
+        /* The owner, 12-21: no words - no "null" under the photo, no caption at all. */
+        $this->sent = [];
+        $this->postJson(route('api.telegram.bot-broadcasts.test', $draft), ['bot' => 'sender'])->assertOk();
+        $photo = collect($this->sent)->firstWhere('method', 'sendPhoto')['params'];
+        $this->assertSame(self::ADMIN, (int) $photo['chat_id']);
+        $this->assertSame('AgAC-photo', $photo['photo']);
+        $this->assertArrayNotHasKey('caption', $photo);
+        $this->assertArrayNotHasKey('reply_markup', $photo);
+
+        /* The page's preview gets the draft's own file - only in its own bot. */
+        $url = $this->getJson(route('api.telegram.bot-broadcasts.show', $draft) . '?bot=sender')->json('broadcast.file_url');
+        $this->assertSame('jpeg-bytes', $this->get($url)->assertOk()->streamedContent());
+        $this->get(route('api.telegram.bot-broadcasts.file', ['broadcast' => $draft, 'bot' => 'security']))->assertNotFound();
     }
 
     public function test_the_sender_bot_answers_once_what_it_owed_while_telegram_was_out_of_reach(): void
@@ -745,7 +787,12 @@ final class BotPaymentsTest extends TestCase
             ->assertOk()
             ->assertJsonPath('people.0.status', 'allowed')
             ->assertJsonPath('people.0.state', 'free')
-            ->assertJsonPath('counts.free', 1);
+            ->assertJsonPath('counts.free', 1)
+            /* One page with the old «Пользователи» (12-21 later): the person's work, the bot itself. */
+            ->assertJsonPath('people.0.work.posts', 0)
+            ->assertJsonPath('people.0.work.limits.max_active', $this->app->make(SenderBotSettings::class)->limits()['max_active'])
+            ->assertJsonPath('counts.pending', 0)
+            ->assertJsonPath('sender.username', 'our_sender_bot');
 
         /* Time is not for the free ones. */
         $this->postJson(route('api.telegram.bot-people.time'), ['bot' => 'sender', 'ids' => [self::PERSON], 'minutes' => 10])->assertStatus(422);
@@ -756,7 +803,7 @@ final class BotPaymentsTest extends TestCase
         $person->refresh();
         $this->assertTrue($person->on_payment);
         $this->assertSame(TelegramSenderBotUser::STATUS_PENDING, $person->status);
-        $this->assertStringContainsString('50 000 сум', $this->to(self::PERSON)[0]['text']);
+        $this->assertStringContainsString("50\u{00A0}000\u{00A0}сум", $this->to(self::PERSON)[0]['text']);
 
         /* 10 minutes as a gift: in, told. */
         $this->sent = [];
@@ -768,7 +815,7 @@ final class BotPaymentsTest extends TestCase
         /* The bill again. */
         $this->sent = [];
         $this->postJson(route('api.telegram.bot-people.offer'), ['bot' => 'sender', 'ids' => [self::PERSON]])->assertOk();
-        $this->assertStringContainsString('Подписка действует до', $this->to(self::PERSON)[0]['text']);
+        $this->assertStringContainsString('Подписка активна', $this->to(self::PERSON)[0]['text']);
 
         /* Zanjeer: someone who never added the bot, put on the payment - told in their chat with the bot. */
         TelegramSecurityBotUser::query()->create(['user_id' => self::OWNER, 'agreed_at' => now(), 'agreed_version' => SecurityBotOnboarding::TERMS_VERSION, 'language' => 'ru']);
@@ -778,7 +825,7 @@ final class BotPaymentsTest extends TestCase
         $this->assertStringContainsString('Доступ открыт', $this->to(self::OWNER, 'security')[0]['text']);
         $this->sent = [];
         $this->postJson(route('api.telegram.bot-people.status'), ['bot' => 'security', 'ids' => [self::OWNER], 'status' => 'pay'])->assertOk();
-        $this->assertStringContainsString('30 000 сум', $this->to(self::OWNER, 'security')[0]['text']);
+        $this->assertStringContainsString("30\u{00A0}000\u{00A0}сум", $this->to(self::OWNER, 'security')[0]['text']);
     }
 
     public function test_a_start_that_found_telegram_out_of_reach_is_answered_once_later(): void
@@ -802,7 +849,7 @@ final class BotPaymentsTest extends TestCase
         $this->assertSame(1, $this->app->make(SecurityBotHandler::class)->retryOwed());
         $answers = $this->to(self::OWNER, 'security');
         $this->assertCount(1, $answers);
-        $this->assertStringContainsString('30 000 сум', $answers[0]['text']);
+        $this->assertStringContainsString("30\u{00A0}000\u{00A0}сум", $answers[0]['text']);
         $this->assertSame(0, TelegramBotOwedReply::query()->count());
     }
 
@@ -964,9 +1011,10 @@ final class BotPaymentsTest extends TestCase
         $this->payme('CreateTransaction', ['id' => 'pm-2x', 'time' => now()->getTimestampMs(), 'amount' => 5000000, 'account' => $account]);
         $this->payViaClick($order);
         $once = $this->subscription('sender', self::PERSON)->paid_until->copy();
+        $anchor = $this->subscription('sender', self::PERSON)->anchor_day;
         $this->payme('PerformTransaction', ['id' => 'pm-2x'])->assertJsonPath('result.state', 2);
 
-        $this->assertTrue($this->subscription('sender', self::PERSON)->paid_until->equalTo($once->copy()->addDays(30)));
+        $this->assertTrue($this->subscription('sender', self::PERSON)->paid_until->equalTo(BotPayments::shiftMonths($once, 1, $anchor)[0]));
         $this->assertSame([TelegramBotOrder::PAID, 'payme', 'pm-2x'], [$order->fresh()->status, $order->fresh()->provider, $order->fresh()->provider_transaction_id]);
 
         /* Payme gives its money back: the Click payment stands, the bill stays paid by it. */
@@ -1001,7 +1049,7 @@ final class BotPaymentsTest extends TestCase
             $this->assertSame($t('export.sheets.paid'), $paid->title());
             $this->assertSame([$t('export.cols.order'), $t('export.cols.paid_at'), $t('export.cols.bot'), $t('export.cols.telegram_id')], array_slice($paid->headings(), 0, 4));
             $row = $paid->array()[0];
-            $this->assertSame([self::PERSON, 'Ali', 50000, 30, 'Click', '5001', $t('orders.statuses.paid')], [$row[3], $row[4], $row[6], $row[7], $row[8], $row[9], $row[12]]);
+            $this->assertSame([self::PERSON, 'Ali', 50000, '1 месяц', 'Click', '5001', $t('orders.statuses.paid')], [$row[3], $row[4], $row[6], $row[7], $row[8], $row[9], $row[12]]);
             $this->assertIsFloat($row[1]);
 
             /* Only this bot's bills. */
@@ -1038,7 +1086,7 @@ final class BotPaymentsTest extends TestCase
         $this->assertTrue($done['ok']);
         $this->assertTrue($done['charged']);
         $this->assertSame('6311', $done['card']);
-        $this->assertSame(now()->addDays(30)->format('d.m.Y'), $done['until']);
+        $this->assertSame(now()->addMonthNoOverflow()->format('d.m.Y'), $done['until']);
 
         /* The calls, as Payme wants them: the card ones with the id only, the rest with id:key. */
         $this->assertSame(
@@ -1102,12 +1150,13 @@ final class BotPaymentsTest extends TestCase
         $this->assertSame([], $this->to(self::PERSON));
         $this->assertSame(1, TelegramBotOrder::query()->where('status', 'paid')->count());
 
-        /* A day left: taken, 30 days on top. */
+        /* A day left: taken, a month on top. */
         $end = now()->addHours(20)->startOfSecond();
         TelegramBotSubscription::query()->update(['paid_until' => $end]);
+        $anchor = $this->subscription('sender', self::PERSON)->anchor_day;
         $this->payments()->sweep();
         $this->assertSame(1, TelegramBotOrder::query()->where('status', 'paid')->where('provider', 'paymesub')->count());
-        $this->assertTrue($this->subscription('sender', self::PERSON)->paid_until->equalTo($end->copy()->addDays(30)));
+        $this->assertTrue($this->subscription('sender', self::PERSON)->paid_until->equalTo(BotPayments::shiftMonths($end, 1, $anchor)[0]));
         $this->assertStringContainsString('Оплата получена', $this->to(self::PERSON)[0]['text']);
 
         /* The next month the card has no money: three tries 6 hours apart, then the person is told. */
@@ -1131,7 +1180,7 @@ final class BotPaymentsTest extends TestCase
         $this->assertStringContainsString('Недостаточно средств', (string) $card->error);
         $told = $this->to(self::PERSON);
         $this->assertCount(1, $told);
-        $this->assertStringContainsString('Не удалось списать 50 000 сум с карты •••• 6311', $told[0]['text']);
+        $this->assertStringContainsString("Не удалось списать 50\u{00A0}000\u{00A0}сум</b> с карты •••• 6311", $told[0]['text']);
         $this->assertCount(3, $told[0]['reply_markup']['inline_keyboard']);
         $this->assertSame(3, collect($this->paymeCalls)->where('method', 'receipts.cancel')->count());
 
@@ -1215,6 +1264,62 @@ final class BotPaymentsTest extends TestCase
             ->assertOk()
             ->assertJsonPath('message', __('driver_check.bot_payments.messages.saved_not_ready'));
         $this->assertFalse($settings->ready('sender'));
+    }
+
+    /**
+     * A month to the same date (the owner, 12-21: as Netflix and Stripe),
+     * not 30 days: paid on the 31st - the last day of a short month, then
+     * the 31st again; a refund takes the month back the same way; a bot
+     * counted in days still gives days; the term changes with the password.
+     */
+    public function test_a_month_runs_to_the_same_date_and_the_31st_comes_back(): void
+    {
+        /* The rule itself. */
+        $at = static fn (string $time): Carbon => Carbon::parse($time, config('app.timezone'));
+        [$feb, $day] = BotPayments::shiftMonths($at('2027-01-31 10:15'), 1);
+        $this->assertSame(['2027-02-28 10:15', 31], [$feb->format('Y-m-d H:i'), $day]);
+        $this->assertSame('2027-03-31 10:15', BotPayments::shiftMonths($feb, 1, 31)[0]->format('Y-m-d H:i'));
+        $this->assertSame('2028-02-29 10:15', BotPayments::shiftMonths($at('2028-01-30 10:15'), 1)[0]->format('Y-m-d H:i'));
+        $this->assertSame('2027-01-21 09:00', BotPayments::shiftMonths($at('2026-12-21 09:00'), 1)[0]->format('Y-m-d H:i'));
+        $this->assertSame('2027-04-15 09:00', BotPayments::shiftMonths($at('2027-01-15 09:00'), 3)[0]->format('Y-m-d H:i'));
+        $this->assertSame('2027-01-31 10:15', BotPayments::shiftMonths($feb, -1, 31)[0]->format('Y-m-d H:i'));
+
+        /* Paid on 31.01: until 28.02, the 31st kept; paid again - until 31.03. */
+        Carbon::setTestNow($at('2027-01-31 12:00'));
+        $this->pending();
+        $this->payViaClick($this->payments()->order('sender', self::PERSON));
+        $subscription = $this->subscription('sender', self::PERSON);
+        $this->assertSame(['2027-02-28 12:00', 31], [$subscription->paid_until->format('Y-m-d H:i'), $subscription->anchor_day]);
+
+        Carbon::setTestNow($at('2027-02-10 08:00'));
+        $this->payViaClick($this->payments()->order('sender', self::PERSON), 5002);
+        $this->assertSame('2027-03-31 12:00', $this->subscription('sender', self::PERSON)->paid_until->format('Y-m-d H:i'));
+
+        /* Over and paid anew on 05.04: tied to the 5th now. */
+        Carbon::setTestNow($at('2027-04-05 16:30'));
+        $this->payViaClick($this->payments()->order('sender', self::PERSON), 5003);
+        $subscription = $this->subscription('sender', self::PERSON);
+        $this->assertSame(['2027-05-05 16:30', 5], [$subscription->paid_until->format('Y-m-d H:i'), $subscription->anchor_day]);
+
+        /* The panel: the term needs the password; days - a bill of days, the words say so. */
+        $this->signIn();
+        $change = ['bots' => ['sender' => ['unit' => 'day', 'days' => 7]]];
+        $this->patchJson(route('api.telegram.bot-payments.update'), $change)->assertStatus(423);
+        $this->patchJson(route('api.telegram.bot-payments.update'), [...$change, 'password' => self::PASSWORD])
+            ->assertOk()
+            ->assertJsonPath('settings.bots.sender.unit', 'day')
+            ->assertJsonPath('settings.bots.sender.days', 7);
+        $order = $this->payments()->order('sender', self::PERSON);
+        $this->assertSame([7, null, '7 дней'], [$order->days, $order->months, $order->period('ru')]);
+        $this->assertSame('7 kun', $order->period('uz'));
+        $this->payViaClick($order, 5004);
+        $this->assertSame('2027-05-12 16:30', $this->subscription('sender', self::PERSON)->paid_until->format('Y-m-d H:i'));
+
+        $this->patchJson(route('api.telegram.bot-payments.update'), ['bots' => ['sender' => ['unit' => 'month', 'months' => 3]], 'password' => self::PASSWORD])->assertOk();
+        $this->assertSame(['price' => "50\u{00A0}000", 'period' => '3 месяца'], $this->payments()->price('sender', 'ru'));
+        $this->assertSame(['price' => "50\u{00A0}000", 'period' => '3 oy'], $this->payments()->price('sender', 'uz'));
+
+        Carbon::setTestNow();
     }
 
     /* ======================================================== helpers */

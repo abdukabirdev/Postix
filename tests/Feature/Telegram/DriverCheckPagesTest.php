@@ -106,14 +106,19 @@ class DriverCheckPagesTest extends TestCase
         $this->assertNull(DriverCheckNav::locate('/driver-check/profile'));
     }
 
-    public function test_the_sender_bot_is_fourteen_pages_and_the_old_addresses_lead_to_them(): void
+    public function test_the_sender_bot_is_thirteen_pages_and_the_old_addresses_lead_to_them(): void
     {
         $section = collect(DriverCheckNav::tree())->firstWhere('key', 'sender_bot');
 
         $this->assertSame('zanjeer', $section['zone']);
         $this->assertSame('zanjeer', collect(DriverCheckNav::tree())->firstWhere('key', 'security_bot')['zone']);
-        /* 11 of 12-16, then the clients (12-21): the people, the coupons, the mailing. */
-        $this->assertCount(14, collect($section['groups'])->flatMap(static fn (array $group): array => $group['items']));
+        /* 11 of 12-16, then the clients (12-21): the coupons, the mailing; the people are «Пользователи» (12-21 later). */
+        $this->assertCount(13, collect($section['groups'])->flatMap(static fn (array $group): array => $group['items']));
+
+        /* «Пользователи» and «Подписчики» are one page: the old address leads to it. */
+        $this->get('/driver-check/sender-bot')->assertOk()->assertSee('dcBotPeople', false);
+        $this->get('/driver-check/sender-bot/people')->assertRedirect(route('driver-check.sender-bot'));
+        $this->get('/driver-check/security-bot/people')->assertOk()->assertSee('dcBotPeople', false);
 
         /* The history is a tab of the posts. */
         $this->assertSame('sender_posts', DriverCheckNav::locate('/driver-check/sender-bot/history')['item']['key']);
