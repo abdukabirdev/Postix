@@ -47,7 +47,6 @@ final class ContractReader
             return [
                 'chat_id' => $chatId,
                 'last_id' => 0,
-                'top_id' => 0,
                 'started_at' => null,
                 'caught_up_at' => null,
                 'checked_at' => null,
@@ -57,32 +56,6 @@ final class ContractReader
         }
 
         return $state;
-    }
-
-    /**
-     * The same for the page: its state in a word, the share read, the times.
-     *
-     * @return array{status: string, percent: int, checked_at: Carbon|null, error: string|null}
-     */
-    public function progress(): array
-    {
-        $state = $this->state();
-        $checked = $state['checked_at'] === null ? null : Carbon::parse($state['checked_at'])->setTimezone((string) config('app.timezone'));
-        $top = max(1, (int) ($state['top_id'] ?? 0));
-
-        return [
-            'status' => match (true) {
-                $checked === null => 'waiting',
-                /* A tick is every 30 seconds: silent for five minutes is a stopped process. */
-                $checked->lt(now()->subMinutes(5)) => 'stale',
-                $state['error'] !== null => 'error',
-                $state['caught_up_at'] === null => 'reading',
-                default => 'done',
-            },
-            'percent' => $state['caught_up_at'] !== null ? 100 : min(99, intdiv((int) $state['last_id'] * 100, $top)),
-            'checked_at' => $checked,
-            'error' => $state['error'],
-        ];
     }
 
     public function tick(object $telegram): void
@@ -117,11 +90,6 @@ final class ContractReader
     private function read(object $telegram, array &$state): void
     {
         $chatId = (int) $state['chat_id'];
-
-        /* How far there is to go, for the progress on the page. */
-        if ((int) ($state['top_id'] ?? 0) === 0) {
-            $state['top_id'] = (int) max([0, ...array_column($this->page($telegram, $chatId, 0, 0)['messages'], 'id')]);
-        }
 
         for ($i = 0; $i < max(1, (int) config('contracts.pages_per_tick', 5)); $i++) {
             $last = (int) $state['last_id'];

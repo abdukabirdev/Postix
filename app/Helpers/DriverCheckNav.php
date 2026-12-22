@@ -47,12 +47,6 @@ final class DriverCheckNav
                 ['penalty_texts', 'penalties/settings', 'pencil'],
             ],
         ]],
-        /* The contracts group: the bot's cards and the lawyer's terms (the owner, 12-22). */
-        ['contracts', 'check', 'book', [
-            'list' => [
-                ['contracts', 'contracts', 'book'],
-            ],
-        ]],
         ['ai', 'check', 'spark', [
             'work' => [
                 ['ai_overview', 'ai', 'pulse'],
