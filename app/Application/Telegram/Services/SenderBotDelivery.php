@@ -273,8 +273,8 @@ final class SenderBotDelivery
             return $copied;
         }
 
-        /* A request under the CRM that was set to go once has no pause of its own: the channel's one. */
-        $interval = $endless && $post->interval_minutes < 1 ? SenderBotRelay::options()['interval'] : max(1, $post->interval_minutes);
+        /* A request under the CRM goes rarer the more it went. */
+        $interval = $endless ? SenderBotCrm::pauseAfter($post, $round) : max(1, $post->interval_minutes);
 
         /* From the time the round was due, so the pauses do not creep; never in the past. */
         $next = ($post->next_at ?? now())->copy()->addMinutes($interval);
@@ -290,7 +290,8 @@ final class SenderBotDelivery
             $changes['times'] = $round + 1;
         }
 
-        if ($endless && $post->interval_minutes < 1) {
+        /* Kept on the post: the cards and the panel show the pause it goes with now. */
+        if ($endless && $post->interval_minutes !== $interval) {
             $changes['interval_minutes'] = $interval;
         }
 

@@ -19,7 +19,8 @@ use Throwable;
  * - before each round the CRM is asked (GET /v1/queries?filter[custom_id]=…);
  *   only a request that is "Актуальный" or "Поиск перевозчика"
  *   (QueryStatus::isActual) goes, and it goes again and again, `interval`
- *   apart, for as long as it stays so;
+ *   apart, for as long as it stays so - rarer the more it went (SLOWER,
+ *   the owner, 12-22: a group's admin complained of too many posts);
  * - once it is not (another status, cancelled, gone from the CRM), it is
  *   stopped - the requests between their rounds are asked every
  *   CHECK_EVERY seconds for that; its copies stay in the groups (the owner,
@@ -64,6 +65,9 @@ final class SenderBotCrm
     /** Requests asked in one look between the rounds. */
     private const SWEEP = 20;
 
+    /** After this many rounds the channel's pause is this many times longer (30 min: 1 h, 2 h, 4 h). */
+    private const SLOWER = [30 => 8, 20 => 4, 10 => 2];
+
     /** A request number the CRM knows (EGS22552); one without ("msg123") is not asked. */
     private const NUMBER = '/^[A-Z]{2,6}\d+$/';
 
@@ -96,6 +100,30 @@ final class SenderBotCrm
             && (bool) $post->until_crm
             && self::knowsNumber($post->relay_ref)
             && app(CrmApiClient::class)->configured();
+    }
+
+    /**
+     * The pause after round $round of a request that goes while it is
+     * actual, minutes: its own one (the channel's, when it has none), then
+     * the channel's one made longer by SLOWER. The rounds a manager asked
+     * for by "4 times in 4 hours" (SenderBotCargo::quick) keep their pause.
+     */
+    public static function pauseAfter(TelegramSenderBotPost $post, int $round): int
+    {
+        $channel = SenderBotRelay::options();
+        $own = $post->interval_minutes < 1 ? $channel['interval'] : $post->interval_minutes;
+
+        if ($round < $post->times && $post->times > $channel['times']) {
+            return $own;
+        }
+
+        foreach (self::SLOWER as $rounds => $longer) {
+            if ($round >= $rounds) {
+                return $channel['interval'] * $longer;
+            }
+        }
+
+        return $own;
     }
 
     /**
