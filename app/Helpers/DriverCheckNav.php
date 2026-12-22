@@ -47,6 +47,12 @@ final class DriverCheckNav
                 ['penalty_texts', 'penalties/settings', 'pencil'],
             ],
         ]],
+        /* The contracts group: the bot's cards and the lawyer's terms (the owner, 12-22). */
+        ['contracts', 'check', 'book', [
+            'list' => [
+                ['contracts', 'contracts', 'book'],
+            ],
+        ]],
         ['ai', 'check', 'spark', [
             'work' => [
                 ['ai_overview', 'ai', 'pulse'],
@@ -192,6 +198,15 @@ final class DriverCheckNav
             'data' => [
                 ['security_chats', 'security-bot/chats', 'message'],
                 ['security_inbox', 'security-bot/inbox', 'inbox'],
+            ],
+        ]],
+        /* The ZanjeerGram desktop client (the owner, 12-22): who is logged in to it, next to the bots; and its updates. */
+        ['zanjeergram', 'zanjeer', 'telegram', [
+            'users' => [
+                ['zanjeergram_users', 'zanjeergram/users', 'users'],
+            ],
+            'updates' => [
+                ['zanjeergram_updates', 'zanjeergram/updates', 'download'],
             ],
         ]],
         ['telegram', 'system', 'telegram', [

@@ -60,8 +60,11 @@ use App\Http\Controllers\View\CatalogController;
 use App\Http\Controllers\View\Department\DepartmentController;
 use App\Http\Controllers\View\Department\UserDepartmenIndexController;
 use App\Http\Controllers\View\Department\UserDepartmentController;
+use App\Http\Controllers\View\DriverCheck\ContractsController;
 use App\Http\Controllers\View\DriverCheck\DriverCheckController;
 use App\Http\Controllers\View\DriverCheck\DriverCheckProfileController;
+use App\Http\Controllers\View\DriverCheck\ZanjeergramController;
+use App\Http\Controllers\Api\Zanjeergram\ZanjeergramFeedController;
 use App\Http\Controllers\View\MessageGroupController;
 use App\Http\Controllers\View\Messages\ShowController;
 use App\Http\Controllers\View\ProfileController;
@@ -75,6 +78,15 @@ require __DIR__.'/methods/web.php';
 // The sender bot's buttons open this page, not Telegram straight (public, no login).
 Route::get('/t/{name}', TelegramGoController::class)->where('name', '[A-Za-z][A-Za-z0-9_]{3,31}')->name('telegram.go');
 Route::get('/t/{name}/go', [TelegramGoController::class, 'on'])->where('name', '[A-Za-z][A-Za-z0-9_]{3,31}')->name('telegram.go.on');
+
+// The ZanjeerGram client's update feed (public, no session: every client checks it). Published on Driver Check > ZanjeerGram > Updates.
+Route::get('/zanjeergram/updates/v2/current6', [ZanjeergramFeedController::class, 'current'])
+    ->withoutMiddleware('web')
+    ->name('zanjeergram.feed');
+Route::get('/zanjeergram/updates/v2/td-update-win-x64-{version}', [ZanjeergramFeedController::class, 'package'])
+    ->whereNumber('version')
+    ->withoutMiddleware('web')
+    ->name('zanjeergram.feed.package');
 
 // The bots' card page (Payme's Subscribe API, auto-payment): public, opened by a link the bot signs (BotCards::url).
 Route::middleware('signed')->group(function () {
@@ -546,6 +558,23 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                     ->name("driver-check.{$clientsBot}-bot.{$clientsPage}");
             }
         }
+
+        /* The contracts group: the reading, the contracts with the lawyer's terms, Excel. */
+        Route::get('/contracts', [ContractsController::class, 'index'])->name('driver-check.contracts');
+        Route::get('/contracts/export', [ContractsController::class, 'export'])->name('driver-check.contracts.export');
+
+        /*
+         * ZanjeerGram, the desktop client (the owner, 12-22): who is logged
+         * in to it, and its updates - upload a signed package, publish it,
+         * make it required. The client reads the feed from the public
+         * /zanjeergram/updates/v2/... routes at the top of this file.
+         */
+        Route::get('/zanjeergram/users', [ZanjeergramController::class, 'users'])->name('driver-check.zanjeergram.users');
+        Route::get('/zanjeergram/updates', [ZanjeergramController::class, 'updates'])->name('driver-check.zanjeergram.updates');
+        Route::post('/zanjeergram/updates', [ZanjeergramController::class, 'upload'])->name('driver-check.zanjeergram.updates.upload');
+        Route::post('/zanjeergram/updates/required', [ZanjeergramController::class, 'required'])->name('driver-check.zanjeergram.updates.required');
+        Route::post('/zanjeergram/updates/{version}/publish', [ZanjeergramController::class, 'publish'])->whereNumber('version')->name('driver-check.zanjeergram.updates.publish');
+        Route::delete('/zanjeergram/updates/{version}', [ZanjeergramController::class, 'destroy'])->whereNumber('version')->name('driver-check.zanjeergram.updates.destroy');
 
         /*
          * Join group: the marked accounts find groups and join them by
