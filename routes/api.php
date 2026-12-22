@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\Telegram\BotPaymentReportController;
 use App\Http\Controllers\Api\Telegram\BotPaymentWebhookController;
 use App\Http\Controllers\Api\Telegram\ChatReaderController;
 use App\Http\Controllers\Api\Telegram\ContactSyncDevReportController;
+use App\Http\Controllers\Api\Telegram\ContractsReportController;
 use App\Http\Controllers\Api\Telegram\CrmLoginReportController;
 use App\Http\Controllers\Api\Telegram\GroupInviteReportController;
 use App\Http\Controllers\Api\Telegram\OutreachController;
@@ -77,6 +78,11 @@ Route::get('/telegram/report/payments', BotPaymentReportController::class)
 Route::get('/telegram/report/ai', AiReportController::class)
     ->middleware('throttle:30,1')
     ->name('telegram.report.ai');
+
+// The contracts group read into the database: how far, how many, what the lawyer's terms did not parse - the same token.
+Route::get('/telegram/report/contracts', ContractsReportController::class)
+    ->middleware('throttle:30,1')
+    ->name('telegram.report.contracts');
 
 // Who never answers the penalties (no word, no reaction), the same token.
 Route::get('/telegram/report/silent-people', SilentPeopleReportController::class)
