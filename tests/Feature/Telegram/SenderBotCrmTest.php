@@ -15,6 +15,7 @@ use App\Models\Telegram\TelegramSenderBotGroup;
 use App\Models\Telegram\TelegramSenderBotPost;
 use App\Models\Telegram\TelegramSenderBotSend;
 use App\Models\Telegram\TelegramSenderBotUser;
+use App\Models\Telegram\TelegramSetting;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -147,6 +148,42 @@ final class SenderBotCrmTest extends TestCase
         $this->assertNull($cargo->removed_at);
         $this->assertSame([1, 2, 3, 4, 5, 6, 7], TelegramSenderBotCargoRound::query()->orderBy('id')->pluck('round')->all());
         $this->assertSame([2, 2], [TelegramSenderBotCargoRound::query()->first()->groups, TelegramSenderBotCargoRound::query()->first()->copies]);
+    }
+
+    /** 12-22: a group's admin complained of too many posts. */
+    public function test_the_more_a_request_went_the_rarer_it_goes(): void
+    {
+        TelegramSetting::set(SenderBotRelay::SETTINGS_KEY, ['times' => 8, 'interval' => 30]);
+        $this->crm['EGS22552'] = [11];
+        $post = $this->cargo('EGS22552');
+        $post->update(['times' => 8, 'interval_minutes' => 30]);
+        $pauses = [];
+
+        for ($round = 1; $round <= 31; $round++) {
+            $this->dispatch();
+            $post->refresh();
+            $this->assertSame($round, $post->sent_times);
+            $pauses[$round] = $post->interval_minutes;
+            $this->assertEqualsWithDelta($post->interval_minutes * 60, now()->diffInSeconds($post->next_at), 2);
+            $this->travelTo($post->next_at);
+        }
+
+        $this->assertSame(
+            array_merge(array_fill(0, 9, 30), array_fill(0, 10, 60), array_fill(0, 10, 120), [240, 240]),
+            array_values($pauses),
+        );
+
+        /* The manager's "4 times in 4 hours" is kept, then it is rare again. */
+        $this->app->make(SenderBotCargo::class)->quick($post);
+        $pauses = [];
+
+        for ($i = 0; $i < 4; $i++) {
+            $this->dispatch();
+            $pauses[] = $post->refresh()->interval_minutes;
+            $this->travelTo($post->next_at);
+        }
+
+        $this->assertSame([60, 60, 60, 240], $pauses);
     }
 
     public function test_a_request_that_is_no_longer_actual_is_stopped_and_its_copies_stay(): void
