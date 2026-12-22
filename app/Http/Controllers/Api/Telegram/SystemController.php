@@ -82,7 +82,7 @@ final class SystemController extends Controller
 
             ['key' => 'contracts', 'movable' => true, 'accounts' => [
                 $account($this->owners->owner(TelegramListener::DUTY_CONTRACTS)),
-            ], 'link' => '/driver-check/listeners/duties'],
+            ], 'link' => '/driver-check/contracts'],
 
             ['key' => 'scheduled_messages', 'movable' => true, 'accounts' => $this->scheduledAccounts($account), 'link' => '/driver-check/scheduled-messages'],
 

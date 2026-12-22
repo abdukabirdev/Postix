@@ -60,6 +60,7 @@ use App\Http\Controllers\View\CatalogController;
 use App\Http\Controllers\View\Department\DepartmentController;
 use App\Http\Controllers\View\Department\UserDepartmenIndexController;
 use App\Http\Controllers\View\Department\UserDepartmentController;
+use App\Http\Controllers\View\DriverCheck\ContractsController;
 use App\Http\Controllers\View\DriverCheck\DriverCheckController;
 use App\Http\Controllers\View\DriverCheck\DriverCheckProfileController;
 use App\Http\Controllers\View\DriverCheck\ZanjeergramController;
@@ -557,6 +558,10 @@ Route::middleware(['auth', 'role:driverCheck,superadmin'])
                     ->name("driver-check.{$clientsBot}-bot.{$clientsPage}");
             }
         }
+
+        /* The contracts group: the reading, the contracts with the lawyer's terms, Excel. */
+        Route::get('/contracts', [ContractsController::class, 'index'])->name('driver-check.contracts');
+        Route::get('/contracts/export', [ContractsController::class, 'export'])->name('driver-check.contracts.export');
 
         /*
          * ZanjeerGram, the desktop client (the owner, 12-22): who is logged
