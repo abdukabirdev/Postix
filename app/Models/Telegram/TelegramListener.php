@@ -76,6 +76,13 @@ class TelegramListener extends Model
     public const DUTY_FILE_ROUTES = 'file_routes';
 
     /**
+     * The contracts group read into telegram_contracts: the bot's cards and
+     * the lawyer's terms (Contracts\ContractReader). The account must be a
+     * member of the group.
+     */
+    public const DUTY_CONTRACTS = 'contracts';
+
+    /**
      * What is done by exactly one account, chosen in the panel (DutyOwners).
      *
      * @var list<string>
@@ -84,6 +91,7 @@ class TelegramListener extends Model
         self::DUTY_PENALTY_INTAKE,
         self::DUTY_PENALTIES,
         self::DUTY_FILE_ROUTES,
+        self::DUTY_CONTRACTS,
     ];
 
     protected $fillable = [

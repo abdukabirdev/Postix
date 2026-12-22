@@ -302,14 +302,14 @@ class ListenerTest extends TestCase
     {
         $owners = app(DutyOwners::class);
 
-        $this->assertSame(['penalty_intake' => null, 'penalties' => null, 'file_routes' => null], $owners->current());
+        $this->assertSame(['penalty_intake' => null, 'penalties' => null, 'file_routes' => null, 'contracts' => null], $owners->current());
         $this->assertTrue($owners->ownedBy('penalties', null));
         $this->assertFalse($owners->ownedBy('penalties', 'ceo'));
 
         $this->listener('ceo', self::CEO);
         $owners->save(['penalties' => 'ceo']);
 
-        $this->assertSame(['penalty_intake' => null, 'penalties' => 'ceo', 'file_routes' => null], $owners->current());
+        $this->assertSame(['penalty_intake' => null, 'penalties' => 'ceo', 'file_routes' => null, 'contracts' => null], $owners->current());
         $this->assertTrue($owners->ownedBy('penalties', 'ceo'));
         $this->assertFalse($owners->ownedBy('penalties', null), 'a duty has exactly one owner');
         $this->assertTrue($owners->ownedBy('file_routes', null));
@@ -323,7 +323,7 @@ class ListenerTest extends TestCase
         $owners->save(['penalties' => 'ceo', 'file_routes' => 'ceo']);
 
         $ceo->update(['is_enabled' => false]);
-        $this->assertSame(['penalty_intake' => null, 'penalties' => null, 'file_routes' => null], $owners->current());
+        $this->assertSame(['penalty_intake' => null, 'penalties' => null, 'file_routes' => null, 'contracts' => null], $owners->current());
         $this->assertSame('ceo', $owners->saved()['penalties'], 'the choice is kept for when it is switched on again');
 
         $ceo->update(['is_enabled' => true]);
@@ -494,7 +494,7 @@ class ListenerTest extends TestCase
 
         $this->deleteJson("/api/telegram/listeners/{$ceo->id}")->assertOk();
 
-        $this->assertSame(['penalty_intake' => null, 'penalties' => null, 'file_routes' => null], app(DutyOwners::class)->saved());
+        $this->assertSame(['penalty_intake' => null, 'penalties' => null, 'file_routes' => null, 'contracts' => null], app(DutyOwners::class)->saved());
     }
 
     public function test_the_system_page_lists_every_logic_and_who_does_it(): void
@@ -512,7 +512,7 @@ class ListenerTest extends TestCase
         $logics = collect($json['logics'])->keyBy('key');
 
         $this->assertSame(
-            ['driver_checks', 'penalty_intake', 'penalties_sales', 'penalties_operation', 'file_routes', 'scheduled_messages', 'contact_sync', 'phone_resolver', 'group_join'],
+            ['driver_checks', 'penalty_intake', 'penalties_sales', 'penalties_operation', 'file_routes', 'contracts', 'scheduled_messages', 'contact_sync', 'phone_resolver', 'group_join'],
             $logics->keys()->all(),
         );
         $this->assertSame('HEAD_SALES', $logics['penalties_sales']['accounts'][0]['name']);

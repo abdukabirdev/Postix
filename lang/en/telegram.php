@@ -971,6 +971,10 @@ return [
                     'name' => 'Files from the bots',
                     'hint' => 'Forwarding the notifications bot\'s morning files into the groups by kind. The account must be in the chat with the bot',
                 ],
+                'contracts' => [
+                    'name' => 'Contracts',
+                    'hint' => 'Reads the "Contracts-Договоры" group and records every contract with the lawyer\'s terms. The account must be a member of that group',
+                ],
             ],
             'roles' => [
                 'title' => 'Penalties by role',
@@ -2664,6 +2668,11 @@ return [
                 'name' => 'Files from the bot',
                 'what' => 'The notifications bot\'s morning files go to groups by kind. Each kind has its own sender account and its own groups.',
                 'note' => 'The number next to an account is how many kinds of files it sends.',
+            ],
+            'contracts' => [
+                'name' => 'Contracts',
+                'what' => 'Reads the "Contracts-Договоры" group: the contract card and the lawyer\'s answer (prepayment, rest, term) go into the database by columns. The whole history the first time, then only what is new.',
+                'note' => 'The account must be a member of that group.',
             ],
             'scheduled_messages' => [
                 'name' => 'Scheduled messages',

@@ -238,6 +238,10 @@ final class ListenerController extends Controller
             $duties[] = TelegramListener::DUTY_FILE_ROUTES;
         }
 
+        if ($this->owners->ownedBy(TelegramListener::DUTY_CONTRACTS, $l->key)) {
+            $duties[] = TelegramListener::DUTY_CONTRACTS;
+        }
+
         return $duties;
     }
 

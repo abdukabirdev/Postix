@@ -11,6 +11,7 @@ use App\Application\Telegram\Actions\ProcessClientCheckMessage;
 use App\Application\Telegram\Actions\ProcessRequestCancellation;
 use App\Application\Telegram\Actions\ProcessUntrackedOrders;
 use App\Application\Telegram\Actions\RouteTelegramFile;
+use App\Application\Telegram\Contracts\ContractReader;
 use App\Application\Telegram\Services\AutoReplyTelegramGifs;
 use App\Application\Telegram\Services\ChatReader;
 use App\Application\Telegram\Services\ClientCheckSender;
@@ -697,6 +698,24 @@ final class TelegramListenerHandler extends SimpleEventHandler
     }
 
     /**
+     * Duty "contracts": the contracts group read into the database - all of
+     * it the first time, then what is new (Contracts\ContractReader).
+     */
+    #[Cron(period: 30.0)]
+    public function readContracts(): void
+    {
+        if ($this->restartRequested || ! app(DutyOwners::class)->ownedBy(TelegramListener::DUTY_CONTRACTS, self::$key)) {
+            return;
+        }
+
+        try {
+            app(ContractReader::class)->tick($this);
+        } catch (Throwable $e) {
+            Log::error('TelegramListenerHandler: contracts not read', ['key' => self::$key, 'error' => $e->getMessage(), 'exception' => $e::class]);
+        }
+    }
+
+    /**
      * MadelineProto can lose its update loop without the process noticing;
      * a dead loop is unrecoverable in place, so the process is stopped and
      * the watchdog starts a new one.
@@ -784,6 +803,10 @@ final class TelegramListenerHandler extends SimpleEventHandler
 
         if ($owners->ownsFiles($listener->key)) {
             $owned[] = TelegramListener::DUTY_FILE_ROUTES;
+        }
+
+        if ($owners->ownedBy(TelegramListener::DUTY_CONTRACTS, $listener->key)) {
+            $owned[] = TelegramListener::DUTY_CONTRACTS;
         }
 
         return [...$listener->duties(), ...$owned];

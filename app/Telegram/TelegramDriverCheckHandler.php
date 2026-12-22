@@ -16,6 +16,7 @@ use App\Application\Telegram\Actions\ProcessTelegramDriverCheckResults;
 use App\Application\Telegram\Actions\ProcessUpdatedDriverMessage;
 use App\Application\Telegram\Actions\RouteTelegramFile;
 use App\Application\Telegram\Actions\TelegramDriverCheckStarter;
+use App\Application\Telegram\Contracts\ContractReader;
 use App\Application\Telegram\Services\AutoReplyTelegramGifs;
 use App\Application\Telegram\Services\ChatReader;
 use App\Application\Telegram\Services\ClientCheckSender;
@@ -663,6 +664,24 @@ final class TelegramDriverCheckHandler extends SimpleEventHandler
                     'exception' => $e::class,
                 ],
             );
+        }
+    }
+
+    /**
+     * Duty "contracts": the contracts group read into the database - all of
+     * it the first time, then what is new (Contracts\ContractReader).
+     */
+    #[Cron(period: 30.0)]
+    public function readContracts(): void
+    {
+        if ($this->restartRequested || ! app(DutyOwners::class)->ownedBy(TelegramListener::DUTY_CONTRACTS, null)) {
+            return;
+        }
+
+        try {
+            app(ContractReader::class)->tick($this);
+        } catch (Throwable $e) {
+            Log::error('TelegramDriverCheckHandler: contracts not read', ['error' => $e->getMessage(), 'exception' => $e::class]);
         }
     }
 

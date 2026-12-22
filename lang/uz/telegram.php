@@ -970,6 +970,10 @@ return [
                     'name' => 'Botlardan fayllar',
                     'hint' => 'Bildirishnoma botining ertalabki fayllarini turlari bo\'yicha guruhlarga yuborish. Akkaunt bot bilan chatda bo\'lishi kerak',
                 ],
+                'contracts' => [
+                    'name' => 'Shartnomalar',
+                    'hint' => '«Contracts-Договоры» guruhini o\'qiydi va har bir shartnomani hamda yurist shartlarini bazaga yozadi. Akkaunt shu guruhda a\'zo bo\'lishi kerak',
+                ],
             ],
             'roles' => [
                 'title' => 'Rollar bo\'yicha jarimalar',
@@ -2663,6 +2667,11 @@ return [
                 'name' => 'Botdan fayllar',
                 'what' => 'Bildirishnoma botining ertalabki fayllari turlar bo\'yicha guruhlarga ketadi. Har bir turning o\'z yuboruvchi akkaunti va guruhlari bor.',
                 'note' => 'Akkaunt yonidagi raqam — u nechta tur faylni yuborishi.',
+            ],
+            'contracts' => [
+                'name' => 'Shartnomalar',
+                'what' => '«Contracts-Договоры» guruhini o\'qiydi: shartnoma kartochkasi va yurist javobini (oldindan to\'lov, qoldiq, muddat) bazaga ustunlar bo\'yicha yozadi. Birinchi marta butun tarixni, keyin faqat yangilarini o\'qiydi.',
+                'note' => 'Akkaunt shu guruhda a\'zo bo\'lishi kerak.',
             ],
             'scheduled_messages' => [
                 'name' => 'Jadval bo\'yicha xabarlar',
