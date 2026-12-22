@@ -60,6 +60,16 @@ class DriverCheckPagesTest extends TestCase
 
         config()->set('auto_replies.path', storage_path('framework/testing/auto-replies-' . bin2hex(random_bytes(4)) . '.json'));
 
+        /* ZanjeerGram > Users reads the client's accounts, > Updates an empty folder. */
+        Schema::dropIfExists('zanjeergram_users');
+        (require base_path('database/migrations/2026_12_18_100000_create_zanjeergram_users_table.php'))->up();
+        config()->set('zanjeergram.updates_path', storage_path('framework/testing/zanjeergram-' . bin2hex(random_bytes(4))));
+
+        /* Contracts reads its table and who has the duty. */
+        Schema::dropIfExists('telegram_contract_messages');
+        Schema::dropIfExists('telegram_contracts');
+        (require base_path('database/migrations/2026_12_22_120000_create_telegram_contracts_tables.php'))->up();
+
         $role = Role::query()->create(['name' => 'driverCheck']);
 
         $this->actingAs(User::query()->create(['name' => 'Checker', 'role_id' => $role->id]));
