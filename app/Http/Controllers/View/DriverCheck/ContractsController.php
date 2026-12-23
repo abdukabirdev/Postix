@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\View\DriverCheck;
 
+use App\Application\Telegram\Contracts\ContractCrm;
 use App\Application\Telegram\Contracts\ContractFilters;
 use App\Application\Telegram\Contracts\ContractReader;
 use App\Application\Telegram\Services\DutyOwners;
@@ -17,13 +18,14 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
  * Driver Check > Contracts (the owner, 12-22): how far the group is read,
- * the contracts with the lawyer's terms, and the same list as Excel.
+ * the contracts with the lawyer's terms, whether the terms are in the CRM,
+ * and the same list as Excel.
  */
 final class ContractsController extends Controller
 {
     private const PER_PAGE = 50;
 
-    public function index(Request $request, ContractReader $reader, DutyOwners $owners)
+    public function index(Request $request, ContractReader $reader, ContractCrm $crm, DutyOwners $owners)
     {
         $filters = ContractFilters::from($request);
         $clients = TelegramContract::query()->where('party', TelegramContract::PARTY_CLIENT);
@@ -33,6 +35,7 @@ final class ContractsController extends Controller
             'filters' => $filters,
             'contracts' => $filters->query()->orderByDesc('message_id')->paginate(self::PER_PAGE)->withQueryString(),
             'reader' => $reader->progress(),
+            'crm' => $crm->progress(),
             'owner' => $key === null ? 'Driver Check' : (string) TelegramListener::query()->where('key', $key)->value('name'),
             'parties' => TelegramContract::query()->whereNotNull('party')->distinct()->orderBy('party')->pluck('party'),
             'companies' => TelegramContract::query()->whereNotNull('company')->distinct()->orderBy('company')->pluck('company'),

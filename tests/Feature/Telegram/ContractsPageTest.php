@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Telegram;
 
+use App\Application\Telegram\Contracts\ContractCrm;
 use App\Application\Telegram\Contracts\ContractReader;
 use App\Models\Role;
 use App\Models\Telegram\TelegramContract;
@@ -59,6 +60,7 @@ class ContractsPageTest extends TestCase
         });
 
         (require base_path('database/migrations/2026_12_22_120000_create_telegram_contracts_tables.php'))->up();
+        (require base_path('database/migrations/2026_12_23_120000_add_crm_to_telegram_contracts_table.php'))->up();
 
         app()->setLocale('ru');
 
@@ -117,6 +119,24 @@ class ContractsPageTest extends TestCase
         $this->get('/driver-check/contracts')->assertSee('Чтение остановилось');
     }
 
+    public function test_where_the_terms_stand_in_the_crm(): void
+    {
+        $this->signIn();
+        $this->reader(['last_id' => 8, 'top_id' => 8, 'caught_up_at' => now()->toIso8601String()]);
+        $this->get('/driver-check/contracts')->assertOk()->assertSee('Отправка в CRM выключена');
+
+        config(['services.crm.contragents_token' => 'zjc_test']);
+        $this->get('/driver-check/contracts')->assertSee('Отправка в CRM не работает');
+
+        TelegramSetting::set(ContractCrm::STATE, ['checked_at' => now()->toIso8601String()]);
+        $this->get('/driver-check/contracts')->assertSee('Отправляю условия в CRM: осталось 1')->assertSee('Ждёт отправки: 1');
+
+        TelegramContract::query()->where('message_id', 1)->update(['crm_status' => 'invalid', 'crm_id' => 5766, 'crm_error' => 'rest_days: Не больше 365.']);
+        $this->get('/driver-check/contracts?crm=invalid')->assertSee('Условия юриста в CRM')
+            ->assertSee('CRM не приняла: 1')->assertSee('ID 5766')->assertSee('rest_days: Не больше 365.')
+            ->assertSee('Альфа')->assertDontSee('Бета');
+    }
+
     public function test_the_filters(): void
     {
         $this->signIn();
@@ -129,6 +149,8 @@ class ContractsPageTest extends TestCase
         $this->assertSame(['Бета'], $seen('company=TLS'));
         $this->assertSame(['Бета'], $seen('q=N-2'));
         $this->assertSame(['Бета'], $seen('from=2026-12-21&to=2026-12-21'));
+        $this->assertSame(['Альфа'], $seen('crm=waiting'));
+        $this->assertSame([], $seen('crm=sent'));
         $this->assertSame([], $seen('q=%25'));
         $this->assertCount(3, $seen('from=bad&answer=bad'));
     }
@@ -149,6 +171,7 @@ class ContractsPageTest extends TestCase
         $this->assertSame('Работать', $row['Решение']);
         $this->assertSame(5, (int) $row['Дней']);
         $this->assertSame('20208000000000000001', $row['Расчётный счёт']);
+        $this->assertSame('Ждёт отправки', $row['CRM']);
     }
 
     public function test_others_do_not_see_it(): void

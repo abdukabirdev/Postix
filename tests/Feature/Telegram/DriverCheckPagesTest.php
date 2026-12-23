@@ -69,6 +69,7 @@ class DriverCheckPagesTest extends TestCase
         Schema::dropIfExists('telegram_contract_messages');
         Schema::dropIfExists('telegram_contracts');
         (require base_path('database/migrations/2026_12_22_120000_create_telegram_contracts_tables.php'))->up();
+        (require base_path('database/migrations/2026_12_23_120000_add_crm_to_telegram_contracts_table.php'))->up();
 
         $role = Role::query()->create(['name' => 'driverCheck']);
 

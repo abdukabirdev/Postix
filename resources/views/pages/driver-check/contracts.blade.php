@@ -7,7 +7,9 @@
     проверить данные и скачать эксель"): how far the group is read, the
     contracts with the lawyer's terms cut into columns, and Excel of the
     same list. Drawn on the server, 50 a page, the newest first; while the
-    history is being read the page renews itself.
+    history is being read the page renews itself. The terms go into the
+    CRM's contragent cards by themselves (12-23): the state of that, and
+    where each contract stands.
 --}}
 
 @section('content')
@@ -20,9 +22,12 @@
     $tones = ['reading' => 'off', 'waiting' => 'off', 'done' => 'ok', 'error' => 'warn', 'stale' => 'warn'];
     $dots = ['reading' => 'bg-brand-500', 'waiting' => 'bg-gray-400', 'done' => 'bg-success-500', 'error' => 'bg-warning-500', 'stale' => 'bg-warning-500'];
     $status = $reader['status'];
+    $crmTones = ['done' => 'ok', 'sending' => 'run', 'error' => 'warn', 'stale' => 'warn'];
+    $crmDots = ['done' => 'bg-success-500', 'sending' => 'bg-brand-500', 'error' => 'bg-warning-500', 'stale' => 'bg-warning-500'];
+    $crmTags = ['sent' => 'ok', 'waiting' => 'run', 'not_found' => 'warn', 'invalid' => 'bad', 'no_inn' => 'warn', 'no_decision' => 'warn'];
 @endphp
 
-@if ($status === 'reading' && ! $filtered && $contracts->currentPage() === 1)
+@if (($status === 'reading' || $crm['status'] === 'sending') && ! $filtered && $contracts->currentPage() === 1)
     <div x-data x-init="setTimeout(() => window.location.reload(), 15000)"></div>
 @endif
 
@@ -61,6 +66,27 @@
         </div>
     </div>
 
+    {{-- The terms in the CRM: a number is a filter of the list below --}}
+    <div class="dc-state" data-tone="{{ $crmTones[$crm['status']] ?? 'off' }}">
+        <div class="dc-state__text w-full">
+            <p class="dc-state__title flex items-center gap-2">
+                <span class="dc-dot shrink-0 {{ $crmDots[$crm['status']] ?? 'bg-gray-400' }}"></span>
+                <span>{{ __($t . 'crm_state.' . $crm['status'], ['count' => $number($crm['counts']['waiting'])]) }}</span>
+            </p>
+            @if ($crm['sent_at'])
+                <p class="dc-state__line">{{ __($t . 'crm_state.last', ['time' => $date($crm['sent_at'])]) }}</p>
+            @endif
+            @if ($crm['error'])
+                <p class="dc-state__line dc-break">{{ $crm['error'] }}</p>
+            @endif
+            <div class="mt-2 flex flex-wrap gap-2">
+                @foreach (array_filter($crm['counts']) as $place => $count)
+                    <a class="dc-tag" data-tone="{{ $crmTags[$place] ?? '' }}" href="{{ route('driver-check.contracts', ['crm' => $place]) }}">{{ __($t . 'crm.' . $place) }}: {{ $number($count) }}</a>
+                @endforeach
+            </div>
+        </div>
+    </div>
+
     <div class="dc-stats">
         @foreach (['total', 'clients', 'answered', 'none', 'review'] as $stat)
             <div class="dc-stat">
@@ -79,6 +105,13 @@
             <option value="">{{ __($t . 'answers.all') }}</option>
             @foreach (\App\Application\Telegram\Contracts\ContractFilters::ANSWERS as $answer)
                 <option value="{{ $answer }}" @selected($filters->answer === $answer)>{{ __($t . 'answers.' . $answer) }}</option>
+            @endforeach
+        </x-driver-check.select>
+
+        <x-driver-check.select name="crm" class="w-full sm:w-48" onchange="this.form.submit()" aria-label="{{ __($t . 'columns.crm_status') }}">
+            <option value="">{{ __($t . 'crm.all') }}</option>
+            @foreach (\App\Application\Telegram\Contracts\ContractCrm::STATUSES as $place)
+                <option value="{{ $place }}" @selected($filters->crm === $place)>{{ __($t . 'crm.' . $place) }}</option>
             @endforeach
         </x-driver-check.select>
 
@@ -114,7 +147,7 @@
         @if ($contracts->isEmpty())
             <p class="dc-none">{{ __($t . ($filtered ? 'nothing' : 'empty')) }}</p>
         @else
-            <x-driver-check.table min="1180px">
+            <x-driver-check.table min="1240px">
                 <thead>
                     <tr>
                         <th>{{ __($t . 'columns.posted_at') }}</th>
@@ -125,6 +158,7 @@
                         <th class="dc-num">{{ __($t . 'columns.prepayment_percent') }}</th>
                         <th>{{ __($t . 'rest') }}</th>
                         <th>{{ __($t . 'columns.answer_text') }}</th>
+                        <th>{{ __($t . 'columns.crm_status') }}</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -181,6 +215,20 @@
                                 @if ($contract->answer_text)
                                     <span class="whitespace-pre-line">{{ $contract->answer_text }}</span>
                                     <span class="dc-sub2 tabular-nums">{{ $date($contract->answered_at) }}</span>
+                                @else
+                                    —
+                                @endif
+                            </td>
+                            <td class="max-w-[200px]">
+                                @if ($contract->answered_at)
+                                    @php($place = $contract->crm_status ?? 'waiting')
+                                    <span class="dc-tag" data-tone="{{ $crmTags[$place] ?? '' }}">{{ __($t . 'crm.' . $place) }}</span>
+                                    @if ($contract->crm_id)
+                                        <span class="dc-sub2 tabular-nums">ID {{ $contract->crm_id }}</span>
+                                    @endif
+                                    @if ($contract->crm_error)
+                                        <p class="dc-break mt-1 text-[12px] text-gray-500">{{ $contract->crm_error }}</p>
+                                    @endif
                                 @else
                                     —
                                 @endif

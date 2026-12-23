@@ -25,6 +25,7 @@ final class ContractFilters
         public readonly string $answer = '',
         public readonly ?Carbon $from = null,
         public readonly ?Carbon $to = null,
+        public readonly string $crm = '',
     ) {}
 
     public static function from(Request $request): self
@@ -45,6 +46,7 @@ final class ContractFilters
             in_array($text('answer'), self::ANSWERS, true) ? $text('answer') : '',
             $from,
             $to,
+            in_array($text('crm'), ContractCrm::STATUSES, true) ? $text('crm') : '',
         );
     }
 
@@ -58,6 +60,7 @@ final class ContractFilters
             'party' => $this->party,
             'company' => $this->company,
             'answer' => $this->answer,
+            'crm' => $this->crm,
             'from' => (string) $this->from?->format('Y-m-d'),
             'to' => (string) $this->to?->format('Y-m-d'),
         ], static fn (string $value): bool => $value !== '');
@@ -81,6 +84,8 @@ final class ContractFilters
             /* The lawyer answers clients only: a carrier without an answer is not waiting for one. */
             ->when($this->answer === 'none', fn (Builder $query) => $query->whereNull('answered_at')->where('party', TelegramContract::PARTY_CLIENT))
             ->when($this->answer === 'review', fn (Builder $query) => $query->where('needs_review', true))
+            ->when($this->crm === ContractCrm::WAITING, fn (Builder $query) => $query->whereNotNull('answered_at')->whereNull('crm_status'))
+            ->when($this->crm !== '' && $this->crm !== ContractCrm::WAITING, fn (Builder $query) => $query->where('crm_status', $this->crm))
             ->when($this->from, fn (Builder $query) => $query->where('posted_at', '>=', $this->from->copy()->startOfDay()))
             ->when($this->to, fn (Builder $query) => $query->where('posted_at', '<=', $this->to->copy()->endOfDay()));
     }

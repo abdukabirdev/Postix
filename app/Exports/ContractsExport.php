@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Exports;
 
+use App\Application\Telegram\Contracts\ContractCrm;
 use App\Application\Telegram\Contracts\ContractFilters;
 use App\Models\Telegram\TelegramContract;
 use Carbon\CarbonInterface;
@@ -41,6 +42,7 @@ final class ContractsExport extends DefaultValueBinder implements FromGenerator,
         'answered_at' => 17, 'decision' => 26, 'prepayment_percent' => 14, 'prepayment_minimum' => 12, 'vehicle_after_payment' => 18,
         'rest_percent' => 11, 'rest_due' => 24, 'rest_days' => 10, 'under_control' => 14, 'extra_terms' => 36, 'answer_text' => 60,
         'needs_review' => 14, 'answered_by' => 20,
+        'crm_status' => 24, 'crm_id' => 10, 'crm_sent_at' => 17, 'crm_error' => 36,
         'bank_code' => 13, 'bank' => 40, 'account' => 26, 'vat_code' => 16, 'address' => 40,
     ];
 
@@ -68,6 +70,7 @@ final class ContractsExport extends DefaultValueBinder implements FromGenerator,
         $value = $contract->{$column};
 
         return match (true) {
+            $column === 'crm_status' => $contract->answered_at === null ? null : (string) __(self::T . 'crm.' . ($value ?? ContractCrm::WAITING)),
             $value === null => null,
             $value instanceof CarbonInterface => ExcelDate::dateTimeToExcel($value),
             $column === 'decision', $column === 'rest_due' => (string) __(self::T . $column . '.' . $value),
@@ -79,7 +82,7 @@ final class ContractsExport extends DefaultValueBinder implements FromGenerator,
 
     public function columnFormats(): array
     {
-        return [$this->letter('posted_at') => 'dd.mm.yyyy hh:mm', $this->letter('answered_at') => 'dd.mm.yyyy hh:mm'];
+        return array_fill_keys(array_map($this->letter(...), ['posted_at', 'answered_at', 'crm_sent_at']), 'dd.mm.yyyy hh:mm');
     }
 
     public function columnWidths(): array
