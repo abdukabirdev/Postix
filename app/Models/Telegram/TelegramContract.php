@@ -31,6 +31,8 @@ class TelegramContract extends Model
             'rest_days' => 'integer',
             'under_control' => 'boolean',
             'needs_review' => 'boolean',
+            'crm_id' => 'integer',
+            'crm_sent_at' => 'datetime',
         ];
     }
 

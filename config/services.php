@@ -47,6 +47,8 @@ return [
         'api_url' => env('CRM_API_URL', 'https://crm.zanjeer.uz/api'),
         'email' => env('CRM_API_EMAIL'),
         'password' => env('CRM_API_PASSWORD'),
+        /* The lawyer's terms into the contragent cards (Contracts\ContractCrm): a token of its own, the login's is not taken there. Empty - nothing is sent. */
+        'contragents_token' => env('CONTRAGENTS_API_TOKEN'),
     ],
     
     'telegram' => [

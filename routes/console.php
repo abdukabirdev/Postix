@@ -87,3 +87,12 @@ Schedule::command('telegram:bot-payments')
         ->contains(fn (string $bot) => app(\App\Application\Telegram\Payments\BotPaymentSettings::class)->ready($bot)))
     ->runInBackground()
     ->withoutOverlapping(10);
+
+// The lawyer's terms of the contracts group into the CRM's contragent cards
+// (Driver Check -> Contracts): what is new or changed. Quiet without the
+// CRM's token for it (CONTRAGENTS_API_TOKEN).
+Schedule::command('telegram:contracts-crm')
+    ->everyMinute()
+    ->when(fn () => app(\App\Application\Telegram\Contracts\ContractCrm::class)->configured())
+    ->runInBackground()
+    ->withoutOverlapping(10);
