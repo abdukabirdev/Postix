@@ -33,6 +33,7 @@ class TelegramContract extends Model
             'needs_review' => 'boolean',
             'crm_id' => 'integer',
             'crm_sent_at' => 'datetime',
+            'crm_flags' => 'array',
         ];
     }
 

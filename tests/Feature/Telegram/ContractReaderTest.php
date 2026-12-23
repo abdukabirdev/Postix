@@ -76,6 +76,7 @@ class ContractReaderTest extends TestCase
 
         (require base_path('database/migrations/2026_12_22_120000_create_telegram_contracts_tables.php'))->up();
         (require base_path('database/migrations/2026_12_23_120000_add_crm_to_telegram_contracts_table.php'))->up();
+        (require base_path('database/migrations/2026_12_23_140000_add_crm_flags_to_telegram_contracts_table.php'))->up();
 
         $this->history = new FakeContractsHistory();
         $this->telegram = (object) ['messages' => $this->history];

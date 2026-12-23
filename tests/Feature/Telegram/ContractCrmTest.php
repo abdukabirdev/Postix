@@ -45,6 +45,7 @@ class ContractCrmTest extends TestCase
 
         (require base_path('database/migrations/2026_12_22_120000_create_telegram_contracts_tables.php'))->up();
         (require base_path('database/migrations/2026_12_23_120000_add_crm_to_telegram_contracts_table.php'))->up();
+        (require base_path('database/migrations/2026_12_23_140000_add_crm_flags_to_telegram_contracts_table.php'))->up();
 
         config(['services.crm.api_url' => 'https://crm.test/api', 'services.crm.contragents_token' => 'zjc_test']);
         $this->travelTo('2026-12-23 12:00:00');
@@ -141,6 +142,58 @@ class ContractCrmTest extends TestCase
 
         $this->assertSame([40], array_column($this->sent[1], 'prepayment_percent'));
         $this->assertSame(['replaced', 'sent'], [$this->place($new), $this->place($next)]);
+    }
+
+    public function test_a_yes_or_no_the_lawyer_did_not_write_is_left_out(): void
+    {
+        $all = $this->contract(1, '300000001', ['answer_text' => 'Работать с предоплатой 100%', 'prepayment_percent' => 100, 'prepayment_minimum' => false, 'vehicle_after_payment' => null, 'rest_percent' => null, 'rest_due' => null, 'rest_days' => null]);
+        $this->contract(2, '300000002', ['answer_text' => 'Работать с разрешения руководства', 'decision' => 'approval', 'prepayment_percent' => null, 'prepayment_minimum' => null, 'vehicle_after_payment' => null]);
+
+        $this->sync();
+
+        $sent = array_column($this->sent[0], null, 'tin');
+        $this->assertFalse($sent['300000001']['prepayment_minimum']);
+        $this->assertArrayNotHasKey('vehicle_after_payment', $sent['300000001']);
+        $this->assertArrayNotHasKey('prepayment_minimum', $sent['300000002']);
+        $this->assertNull($sent['300000002']['prepayment_percent'], 'the CRM takes a null elsewhere');
+
+        /* Changed, still not a word about the vehicle: still left out. */
+        $all->update(['under_control' => true]);
+        $this->sync();
+        $this->assertArrayNotHasKey('vehicle_after_payment', $this->sent[1][0]);
+        $this->assertSame(0, $this->sync());
+    }
+
+    public function test_a_yes_that_stands_in_the_crm_is_taken_away_by_a_no(): void
+    {
+        $contract = $this->contract(1, '300000001');
+        $this->sync();
+        $this->assertTrue($this->sent[0][0]['vehicle_after_payment']);
+
+        /* The lawyer wrote again to the same contract. */
+        $contract->update(['prepayment_percent' => 100, 'prepayment_minimum' => false, 'vehicle_after_payment' => null]);
+        $this->sync();
+        $this->assertFalse($this->sent[1][0]['vehicle_after_payment']);
+        $this->assertSame(0, $this->sync());
+
+        /* And to another contract of the same INN. */
+        $this->contract(2, '300 000 001', ['answered_at' => '2026-12-23 11:00:00', 'prepayment_percent' => 90, 'vehicle_after_payment' => null]);
+        $this->sync();
+        $this->assertFalse($this->sent[2][0]['vehicle_after_payment']);
+        $this->assertSame(0, $this->sync());
+    }
+
+    public function test_what_was_sent_before_the_flags_were_kept(): void
+    {
+        $old = $this->contract(1, '300000001');
+        $this->contract(2, '300000002', ['vehicle_after_payment' => null]);
+        TelegramContract::query()->where('id', $old->id)->update(['crm_status' => 'sent', 'crm_id' => 5766]);
+
+        $flags = require base_path('database/migrations/2026_12_23_140000_add_crm_flags_to_telegram_contracts_table.php');
+        $flags->down();
+        $flags->up();
+
+        $this->assertSame([['prepayment_minimum' => true, 'vehicle_after_payment' => true], null], TelegramContract::query()->orderBy('id')->get()->pluck('crm_flags')->all());
     }
 
     public function test_what_the_crm_did_not_take_is_kept_and_asked_again_a_day_later(): void

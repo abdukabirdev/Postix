@@ -7,6 +7,7 @@ namespace App\Application\Telegram\Contracts;
 use App\Models\Telegram\TelegramContract;
 use App\Models\Telegram\TelegramSetting;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -76,6 +77,13 @@ final class ContractCrm
         'decision', 'prepayment_percent', 'prepayment_minimum', 'vehicle_after_payment', 'rest_percent',
         'rest_due', 'rest_days', 'under_control', 'extra_terms', 'answer_text', 'answered_by',
     ];
+
+    /**
+     * Yes or no only, the CRM refuses a null here. "Prepayment 100%" says
+     * nothing about the vehicle, and a "no" would be read as "send it before
+     * the money": what the lawyer did not write is left out.
+     */
+    private const FLAGS = ['prepayment_minimum', 'vehicle_after_payment'];
 
     public function __construct(private readonly ContractReader $reader) {}
 
@@ -216,8 +224,9 @@ final class ContractCrm
             ->whereNotNull('answered_at')
             ->orderByDesc('answered_at')
             ->orderByDesc('message_id')
-            ->get(['id', 'inn', 'answered_at', 'crm_status', 'crm_hash', 'crm_sent_at', ...self::TERMS]);
+            ->get(['id', 'inn', 'answered_at', 'crm_status', 'crm_hash', 'crm_sent_at', 'crm_flags', ...self::TERMS]);
 
+        $held = $this->held($contracts);
         $taken = [];
         $due = [];
         $moved = [];
@@ -233,7 +242,7 @@ final class ContractCrm
 
             if ($status === null) {
                 $taken[$inn] = true;
-                $review = ['tin' => $inn] + $contract->only(self::TERMS) + ['answered_at' => $contract->answered_at->toIso8601String()];
+                $review = $this->review($contract, (string) $inn, $held[$inn] ?? []);
                 $hash = sha1((string) json_encode($review));
                 $sent = $contract->crm_hash === $hash;
 
@@ -262,6 +271,51 @@ final class ContractCrm
         }
 
         return $due;
+    }
+
+    /**
+     * The yes/no terms the CRM holds from any answer about an INN.
+     *
+     * @param Collection<int, TelegramContract> $contracts
+     *
+     * @return array<int|string, array<string, true>> INN => the terms
+     */
+    private function held(Collection $contracts): array
+    {
+        $held = [];
+
+        foreach ($contracts as $contract) {
+            foreach (array_keys($contract->crm_flags ?? []) as $flag) {
+                $held[(string) self::inn($contract->inn)][$flag] = true;
+            }
+        }
+
+        return $held;
+    }
+
+    /**
+     * @param array<string, true> $held
+     *
+     * @return array<string, mixed>
+     */
+    private function review(TelegramContract $contract, string $inn, array $held): array
+    {
+        $review = ['tin' => $inn] + $contract->only(self::TERMS) + ['answered_at' => $contract->answered_at->toIso8601String()];
+
+        foreach (self::FLAGS as $flag) {
+            if ($review[$flag] !== null) {
+                continue;
+            }
+
+            /* The CRM keeps what is not sent: an earlier "yes" is taken away by a "no". */
+            if (isset($held[$flag])) {
+                $review[$flag] = false;
+            } else {
+                unset($review[$flag]);
+            }
+        }
+
+        return $review;
     }
 
     /**
@@ -301,7 +355,7 @@ final class ContractCrm
                 'crm_id' => is_numeric($result['crm_id'] ?? null) ? (int) $result['crm_id'] : null,
                 'crm_error' => $status === self::INVALID ? $this->errors($result['errors'] ?? null) : null,
                 'crm_sent_at' => now(),
-            ]);
+            ] + ($status === self::SENT ? ['crm_flags' => json_encode(array_intersect_key($sent['review'], array_flip(self::FLAGS)))] : []));
 
             $done++;
         }
